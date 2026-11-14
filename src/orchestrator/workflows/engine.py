@@ -334,7 +334,10 @@ def continuation_checkpoint(workflow, record):
             and checkpoint['next_step'] != 'ux-compatibility'):
         checkpoint['next_step'] = 'ux-mapping-recovery'
     elif workflow.ux_policy_version and failure.get('owning_step'):
-        owner = {'ux-legacy-assessment': 'ux-compatibility'}.get(failure['owning_step'], failure['owning_step'])
+        child_owners = {'ux-legacy-assessment': 'ux-compatibility'}
+        if workflow.name == 'pr-completion':
+            child_owners['repair-ux-applicability'] = 'repair'
+        owner = child_owners.get(failure['owning_step'], failure['owning_step'])
         if workflow.get_step(owner) is None:
             raise ValueError('Failed UX child gate has no supported owning workflow step: ' + owner)
         # Nested validation review/consultation must finish before QA can resume.

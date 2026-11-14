@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
+from orchestrator.state.models import now
+
 from orchestrator.workflows.merge_request import (
     CreateMergeRequestStep, PrepareMergeRequestStep, _run,
 )
@@ -28,7 +30,9 @@ async def _checkpoint(ctx, step_id: str, output: dict) -> None:
     record = await ctx.store.get_workflow_run(ctx.run_id)
     if record:
         record.state.update(current_step=step_id, variables=dict(ctx.variables))
-        await ctx.store.save_workflow_run(record)
+        if record.state.get('checkpoint'):
+            record.state['checkpoint'].update(variables=ctx.variables, threads=ctx._threads)
+        await ctx.save_owned_run(record)
     await ctx.bus.publish("workflow.mr.ci", {
         "run_id": ctx.run_id, "mr_url": ctx.variables.get("mr_url", ""), **output,
     }, source=step_id)
@@ -59,6 +63,8 @@ class PrepareCompletionStep(PrepareMergeRequestStep):
             v.setdefault("review_revision_count", 0)
             resume = v.get("resume_run")
             if resume:
+                if str(resume) == ctx.run_id:
+                    return _blocked('resume_run must identify a different stopped run')
                 previous = await ctx.store.get_workflow_run(str(resume))
                 if not previous or previous.workflow_name != "pr-completion":
                     return _blocked("resume_run must identify a saved pr-completion run")
@@ -70,8 +76,15 @@ class PrepareCompletionStep(PrepareMergeRequestStep):
                     try:
                         os.kill(int(pid), 0)
                     except ProcessLookupError:
-                        previous.status = "interrupted"
-                        await ctx.store.save_workflow_run(previous)
+                        # This is another run, so use its captured revision rather
+                        # than the active context's checkpoint authority.
+                        async with ctx.store.transaction() as db:
+                            updated = await db.execute(
+                                "UPDATE workflow_runs SET status='interrupted',updated_at=? "
+                                "WHERE run_id=? AND updated_at=? AND status='running'",
+                                (now(), previous.run_id, previous.updated_at))
+                            if updated.rowcount != 1:
+                                return _blocked('The previous run changed; refresh before resuming')
                     else:
                         return _blocked("The previous run's owner process is still alive; stop it before resuming")
                 root = str(Path(v.get("cwd") or Path.cwd()).expanduser().resolve())
@@ -337,7 +350,11 @@ class RepairCompletionStep(AssignStep):
     async def execute(self, ctx) -> StepResult:
         v = ctx.variables
         from orchestrator.workflows.ux_contract import UXApplicabilityStep, require_ux_ready
-        if not v.get('ux_contract') or (v['ux_contract'].get('applicability') or {}).get('impact') == 'unresolved':
+        try:
+            require_ux_ready(ctx, 'PR completion source repair')
+        except ValueError:
+            # One read-only attempt per explicit repair entry, including absent or
+            # incomplete applicability. No source assignment can repair this gate.
             assessment = await ctx.execute_step(UXApplicabilityStep(step_id='repair-ux-applicability'))
             v.update(assessment.output)
             if not assessment.success:

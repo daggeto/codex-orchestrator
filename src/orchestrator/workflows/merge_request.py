@@ -317,7 +317,9 @@ class VerifyMergeRequestStep(AssignStep):
             record = await ctx.store.get_workflow_run(ctx.run_id)
             if record:
                 record.state.update(current_step=self.step_id, variables=ctx.variables)
-                await ctx.store.save_workflow_run(record)
+                if record.state.get('checkpoint'):
+                    record.state['checkpoint'].update(variables=ctx.variables, threads=ctx._threads)
+                await ctx.save_owned_run(record)
             await ctx.bus.publish("workflow.mr.ci", {
                 "run_id": ctx.run_id, "mr_url": url, "status": status, "report": report,
             }, source="verify-mr")

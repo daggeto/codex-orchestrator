@@ -83,6 +83,7 @@ COMMANDS = (
             "Legacy workflow runs without an owning task must restart as workspace tasks. "
             "Checkouts reserved for a local-main merge or merge recovery reject task execution. "
             "Feature includes UX and technical planning followed by mandatory developer plan approval in the web task page. "
+            "Feedback planning, backend architecture and bug investigation require saved read-only roles before applicability assessment. Startup recovery reserves the stopped task and run before assessment or retained-commit review; it does not replay interrupted mutations. "
             "Plans show short section summaries with expandable details; approval passes the complete saved plan to implementers. "
             "The readable plan remains available if preparation fails; feedback can return it to planning. "
             "Planning accepts existing uncommitted edits and binds approval to checkout contents. Implementation handoff, source review, and specialist consultation bind to the task commit, preserve unrelated working edits, and inspect committed content; final QA runs on the selected checkout including local edits, and publication pushes only approved commits. Existing local edits do not block workflow stages. "

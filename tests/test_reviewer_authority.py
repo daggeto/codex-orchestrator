@@ -215,3 +215,20 @@ class UXRepairHandoffTests(unittest.TestCase):
         self.assertEqual(assignment_kind(ctx, workflow.get_step('revise')), 'implementation_mapping')
         self.assertEqual(workflow.review_policy, 'reviewer-v1')
         self.assertIsNone(workflow.get_step('plan-approval'))
+
+
+class CanonicalReviewDecisionTests(unittest.IsolatedAsyncioTestCase):
+    context = ReviewerAuthorityTests.context
+    async def test_case_and_indentation_share_the_routed_decision(self):
+        from orchestrator.workflows.steps import review_marker
+        for marker in ('approved', '  ApPrOvEd  ', '\tAPPROVED'):
+            with self.subTest(marker=marker):
+                ctx, _ = self.context('Source review complete.\n' + marker)
+                step = ReviewStep('review', role='reviewer', review_template='{source}',
+                    source_key='implementation', strict_decision=True, on_approve='done')
+                with patch('orchestrator.workflows.steps.task_snapshot', AsyncMock(return_value='head')):
+                    result = await step.execute(ctx)
+                self.assertTrue(result.success)
+                self.assertEqual(result.output['review_decision'], 'approved')
+                self.assertEqual(result.next_step, 'done')
+                self.assertEqual(review_marker(marker), 'APPROVED')

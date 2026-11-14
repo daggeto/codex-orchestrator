@@ -224,7 +224,7 @@ class StateStore(OwnershipStore):
 
     # ── Agents ──────────────────────────────────────────────────────────
 
-    async def claim_workflow_continuation(self, rec: WorkflowRunRecord) -> bool:
+    async def claim_workflow_continuation(self, rec: WorkflowRunRecord, *, expected_task_revision=None) -> bool:
         """Claim the run and queue its task atomically against archive requests."""
         # A dedicated connection keeps unrelated shared-connection commits from
         # exposing only half of this reservation.
@@ -250,7 +250,9 @@ class StateStore(OwnershipStore):
                     """UPDATE tasks SET status='queued', phase='Continuation accepted',
                        completed_at=NULL, updated_at=?
                        WHERE task_id=(SELECT task_id FROM workflow_runs WHERE run_id=?)
-                       AND archived_at IS NULL""", (timestamp, rec.run_id))
+                       AND archived_at IS NULL
+                       AND (? IS NULL OR (updated_at=? AND status IN ('failed','interrupted','waiting_input')))
+                       """, (timestamp, rec.run_id, expected_task_revision, expected_task_revision))
                 if task.rowcount != 1:
                     await db.rollback()
                     return False

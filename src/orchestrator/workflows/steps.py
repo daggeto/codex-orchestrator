@@ -15,6 +15,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def review_marker(text):
+    """Canonical final marker shared by review routing and UX protocol checks."""
+    return text.strip().splitlines()[-1].strip().upper() if text.strip() else ''
+
+
 @dataclass
 class StepResult:
     success: bool
@@ -140,7 +145,7 @@ class AssignStep(Step):
             assignment_kind, begin_attempt, finish_attempt, gate_failure, require_ux_ready)
         kind = assignment_kind(ctx, self)
         if not kind:
-            if ctx.variables.get('_ux_policy_version') and self.step_id in {'plan', 'investigate'}:
+            if ctx.variables.get('_ux_policy_version') and self.step_id in {'plan', 'investigate', 'feedback-plan'}:
                 agent = ctx.get_agent_for_role(self.role)
                 if not agent or agent.role.sandbox != 'read-only':
                     return gate_failure(ctx, self.step_id, 'Pre-edit planning/investigation requires a saved read-only role')
@@ -374,7 +379,7 @@ class ReviewStep(Step):
                 text,
                 re.MULTILINE,
             ))
-            final = text.strip().splitlines()[-1].strip() if text.strip() else ""
+            final = review_marker(result.full_text)
             approved = markers == {self.approve_keyword.upper()} and final == self.approve_keyword.upper()
             rejected = markers == {self.reject_keyword.upper()} and final == self.reject_keyword.upper()
 
@@ -384,7 +389,7 @@ class ReviewStep(Step):
             f"{self.output_namespace}_decision": decision,
             f"{self.output_namespace}_text": result.full_text,
         }
-        final = result.full_text.strip().splitlines()[-1] if result.full_text.strip() else ""
+        final = review_marker(result.full_text)
         if decision == "unclear" and final not in getattr(self, "consultation_routes", {}):
             return StepResult(success=False, output=output,
                               error="Reviewer returned no clear decision. End with APPROVED or CHANGES_REQUESTED; no implementation revision was requested.")

@@ -402,3 +402,103 @@ class UXChildContinuationTests(unittest.TestCase):
         result = asyncio.run(FinalValidationStep(step_id='validate', reviews=[]).execute(ctx))
         self.assertFalse(result.success)
         self.assertEqual(result.output['ux_gate_failure'], failure)
+
+
+class UXSecondRevisionTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = UXAttemptTests.asyncSetUp
+    exempt = UXAttemptTests.exempt
+
+    async def test_canonical_approval_cannot_defer_required_advice(self):
+        for marker in ('approved', '  ApPrOvEd  ', '\tAPPROVED'):
+            with self.subTest(marker=marker):
+                await self.exempt()
+                self.ctx.variables['ux_contract']['consultations'] = [{
+                    'id': 'advice', 'record': {'recommendations': [{'id': 'R1', 'required': True}]}}]
+                step = SimpleNamespace(step_id='review', output_key='review_text')
+                aid = await begin_attempt(self.ctx, step, 'review_mapping')
+                record = {'version': 1, 'kind': 'review_mapping', 'plan_id': None, 'criteria': [],
+                          'consultations': [{'consultation_id': 'advice', 'recommendation_id': 'R1',
+                              'disposition': 'deferred', 'rationale': 'Needs further source changes.'}]}
+                result = await finish_attempt(self.ctx, step, 'review_mapping', aid,
+                    StepResult(True, {'review_text': response(record, marker), 'review_decision': 'approved'}))
+                self.assertFalse(result.success)
+                self.assertIn('Required advice', result.error)
+                self.assertIsNone(result.output['review_decision'])
+
+    async def test_canonical_approval_cannot_ignore_required_criterion_changes(self):
+        self.ctx.variables['_ux_workflow'] = 'feature'
+        step = SimpleNamespace(step_id='ux-assess', output_key='ux_assessment')
+        aid = await begin_attempt(self.ctx, step, 'plan')
+        result = await finish_attempt(self.ctx, step, 'plan', aid,
+            StepResult(True, {'ux_assessment': response(plan_record())}))
+        self.assertTrue(result.success, result.error)
+        self.ctx.variables.update(result.output)
+        step = SimpleNamespace(step_id='review', output_key='review_text')
+        aid = await begin_attempt(self.ctx, step, 'review_mapping')
+        record = {'version': 1, 'kind': 'review_mapping', 'plan_id': self.ctx.variables['ux_contract']['active_plan_id'],
+                  'criteria': [{'id': 'UX-1', 'disposition': 'changes_required',
+                    'rationale': 'Recovery is still hidden.', 'evidence': ['view.py:1'], 'uncertainty': 'Source only.'}]}
+        result = await finish_attempt(self.ctx, step, 'review_mapping', aid,
+            StepResult(True, {'review_text': response(record, '  approved  '), 'review_decision': 'approved'}))
+        self.assertFalse(result.success)
+        self.assertIn('required criterion corrections', result.error)
+
+    async def test_writable_feedback_planner_stops_before_dispatch(self):
+        from orchestrator.workflows.steps import AssignStep
+        workflow = SimpleNamespace(name='feedback-implementation', ux_policy_version=1)
+        roles = {'reviewer': {'sandbox': 'read-only'}, 'planner': {'sandbox': 'workspace-write'}}
+        with self.assertRaisesRegex(ValueError, 'read-only role planner'):
+            validate_readonly_roles(workflow, roles)
+        self.ctx.get_agent_for_role = lambda role: SimpleNamespace(role=SimpleNamespace(sandbox='workspace-write'))
+        step = AssignStep('feedback-plan', role='planner', message_template='Plan')
+        with patch.object(step, '_execute', AsyncMock()) as dispatch:
+            result = await step.execute(self.ctx)
+        self.assertFalse(result.success)
+        dispatch.assert_not_awaited()
+
+    async def test_pr_repair_retries_absent_applicability_without_editing(self):
+        from orchestrator.workflows.pr_completion import RepairCompletionStep
+        self.ctx.variables['ux_contract'] = {'version': 1, 'task_id': 'task', 'run_id': 'run',
+                                           'applicability': None, 'artifacts': []}
+        failure = StepResult(False, {'ux_gate_failure': {'owning_step': 'repair-ux-applicability'}}, error='Incomplete')
+        self.ctx.execute_step = AsyncMock(return_value=failure)
+        result = await RepairCompletionStep('repair').execute(self.ctx)
+        self.assertIs(result, failure)
+        self.ctx.execute_step.assert_awaited_once()
+        self.assertEqual(self.ctx.execute_step.call_args.args[0].step_id, 'repair-ux-applicability')
+
+    def test_pr_applicability_child_resumes_through_repair_parent(self):
+        from orchestrator.state.store import WorkflowRunRecord
+        from orchestrator.workflows.engine import Workflow, continuation_checkpoint
+        from orchestrator.workflows.pr_completion import RepairCompletionStep
+        workflow = Workflow('pr-completion', ux_policy_version=1, steps=[RepairCompletionStep('repair')])
+        record = WorkflowRunRecord('run', 'pr-completion', status='failed', state={'checkpoint': {
+            'next_step': 'repair', 'iteration': 2, 'ux_policy_version': 1,
+            'variables': {'ux_gate_failure': {'owning_step': 'repair-ux-applicability', 'mapping_kind': 'applicability'}}}})
+        self.assertEqual(continuation_checkpoint(workflow, record)['next_step'], 'repair')
+
+
+class UXActiveCheckpointWriterTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = UXPersistenceRevisionTests.asyncSetUp
+
+    async def test_ci_checkpoint_keeps_context_revision_current(self):
+        from orchestrator.workflows.pr_completion import _checkpoint
+        self.ctx.bus = SimpleNamespace(publish=AsyncMock())
+        await _checkpoint(self.ctx, 'monitor', {'mr_ci_status': 'pending'})
+        await self.ctx.persist()
+        saved = await self.store.get_workflow_run('run')
+        self.assertEqual(saved.updated_at, self.ctx._persist_revision)
+        self.assertEqual(saved.state['checkpoint']['variables']['mr_ci_status'], 'pending')
+
+    async def test_publication_verification_keeps_context_revision_current(self):
+        from orchestrator.workflows.merge_request import VerifyMergeRequestStep
+        from orchestrator.workflows.steps import AssignStep
+        self.ctx.bus = SimpleNamespace(publish=AsyncMock())
+        self.ctx.variables.update(mr_status='created', mr_url='https://example.test/pr/1')
+        with patch.object(AssignStep, 'execute', AsyncMock(return_value=StepResult(True, {'mr_ci_report': 'CI_GREEN'}))):
+            result = await VerifyMergeRequestStep('verify-mr').execute(self.ctx)
+        self.assertTrue(result.success)
+        await self.ctx.persist()
+        saved = await self.store.get_workflow_run('run')
+        self.assertEqual(saved.updated_at, self.ctx._persist_revision)
+        self.assertEqual(saved.state['checkpoint']['variables']['mr_ci_status'], 'green')

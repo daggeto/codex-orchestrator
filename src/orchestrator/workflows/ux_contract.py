@@ -7,7 +7,7 @@ import re
 import uuid
 from pathlib import Path
 
-from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot
+from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot, review_marker
 
 VERSION = 1
 WORKFLOWS = {'feature', 'ui-small', 'small-change', 'feedback-implementation',
@@ -501,14 +501,16 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
                     if kind != 'architecture_mapping':
                         source_refs(ctx, row['evidence'])
                 if kind == 'review_mapping':
-                    final = result.output[step.output_key].strip().splitlines()[-1]
+                    final = review_marker(result.output[step.output_key])
+                    namespace = step.output_key.removesuffix('_text')
+                    approving = result.output.get(namespace + '_decision') == 'approved'
                     if final in {'CONSULT_UX', 'CONSULT_ARCHITECT'}:
                         content(record.get('question'), 'material consultation question')
                         refs = strings(record.get('criterion_ids'), 'affected consultation criteria', nonempty=bool(state['criteria']))
                         if set(refs) - {c['id'] for c in state['criteria']}:
                             raise ValueError('Unknown affected consultation criteria')
-                    validate_consultation_dispositions(record, state['consultations'], approving=final == 'APPROVED')
-                    if final == 'APPROVED':
+                    validate_consultation_dispositions(record, state['consultations'], approving=approving)
+                    if approving:
                         if any(row['disposition'] == 'changes_required' for row in record['criteria']):
                             raise ValueError('APPROVED conflicts with required criterion corrections')
                     state['review_dispositions'] = record.get('consultations', [])
@@ -631,6 +633,8 @@ def validate_readonly_roles(workflow, roles):
         needed.add('senior-ux-designer')
     if workflow.name in {'feature', 'backend-feature', 'bugfix'}:
         needed.add('architect')
+    if workflow.name == 'feedback-implementation':
+        needed.add('planner')
     for name in needed:
         role = roles.get(name)
         sandbox = role.get('sandbox') if isinstance(role, dict) else getattr(role, 'sandbox', None)

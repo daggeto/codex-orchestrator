@@ -78,6 +78,10 @@ with `id` and `rationale` for each superseded consultation. Saved advice is reta
 Material plan changes return through developer approval; specialists never approve
 source.
 
+Source routing and UX validation consume the same parsed reviewer decision.
+Accepted case or whitespace variations cannot bypass blocking criteria or required
+advice dispositions.
+
 Consultation requests name a material question and affected criterion IDs. Advice
 must answer that exact question at the requested source commit, include concrete
 recommendations and mark each recommendation's `required` flag. A successful
@@ -132,6 +136,14 @@ incompatible saved sandboxes stop without changing their configuration.
 Backend architects and bug investigators must also be read-only before applicability
 assessment. That assessment receives their current directions and the approved
 scope; changed directions invalidate the exemption before affected source edits.
+Feedback planners must be read-only before their pre-edit handoff as well.
+
+Active CI monitoring and publication verification save through the owning workflow
+context. Explicit recovery carries the exact accepted revision into execution.
+Startup recovery first reserves the stopped run and owning task against their
+captured revisions; it schedules assessment or retained-commit review rather than
+replaying an interrupted mutation. A failed PR repair applicability assessment
+returns through the repair parent for one explicit read-only retry before edits.
 
 ## Acceptance mapping and QA handoff
 

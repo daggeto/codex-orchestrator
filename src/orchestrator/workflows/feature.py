@@ -1,6 +1,6 @@
 """Feature-specific planning, selective consultation, and completion reporting."""
 
-from orchestrator.workflows.steps import AssignStep, ReviewStep, Step, StepResult, task_snapshot
+from orchestrator.workflows.steps import AssignStep, ReviewStep, Step, StepResult, task_snapshot, review_marker
 
 
 def has_marker(text, marker):
@@ -31,7 +31,7 @@ class FeatureReviewStep(ReviewStep):
         if not result.success:
             return result
         text = result.output["review_text"]
-        final = text.strip().splitlines()[-1] if text.strip() else ""
+        final = review_marker(text)
         routes = self.consultation_routes
         if final in routes:
             # Decisions and consultation requests are mutually exclusive.
