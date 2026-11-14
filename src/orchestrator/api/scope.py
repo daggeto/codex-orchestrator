@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 from pathlib import Path
 
@@ -32,8 +33,29 @@ async def presentation(orch, task, run):
     if not run:
         return None
     items, error = saved_proposals(run)
-    if not items and not error:
+    variables = saved_variables(run)
+    is_scope = bool(items or error or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', ''))
+                    or 'exceeds the selected workflow' in str(variables.get('checkpoint_reason', '')))
+    if not is_scope:
         return None
+    options_task = await orch.store.one(
+        "SELECT * FROM tasks WHERE json_extract(settings_json,'$.scope_options_origin.run_id')=? ORDER BY created_at DESC LIMIT 1", (run['run_id'],))
+    if options_task:
+        options_run = await orch.store.one('SELECT * FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (options_task['task_id'],))
+        if options_run:
+            generated, generated_error = saved_proposals({**options_run, 'workflow_name': 'small-change'})
+            if generated:
+                items, error = generated, ''
+            elif generated_error:
+                error = generated_error
+    # This option carries the original scope, never planner-expanded implementation directions.
+    full = {'title': 'Start the full request in Feature', 'disposition': 'separate',
+        'workflow': 'feature', 'reason': 'Feature provides planning and developer approval for broader work.',
+        'prompt': task['prompt'], 'context': 'Preserve the original approved scope and restrictions. Reassess the retained source report before implementation.',
+        'required_inputs': []}
+    full['id'] = hashlib.sha256(('full-feature:' + task['prompt']).encode()).hexdigest()[:20]
+    full['full_request'] = True
+    items = [full, *items]
     source = await orch.store.workspace_record(task['workspace_id'])
     destination = await orch.store.one(
         "SELECT * FROM workspaces WHERE repository_id=? AND kind='main'", (source['repository_id'],)
@@ -50,6 +72,7 @@ async def presentation(orch, task, run):
     variables = saved_variables(run)
     return {
         'run_id': run['run_id'], 'suggestions': items, 'error': error,
+        'options_task': {'task_id': options_task['task_id'], 'status': options_task['status']} if options_task else None,
         'source_path': source['path'] if source else None,
         'source_branch': source['branch'] if source else None,
         'source_commit': variables.get('task_commit') or variables.get('task_baseline'),
@@ -119,3 +142,40 @@ async def accept(request):
          'scope_origin': {'task_id': task_id, 'run_id': run_id, 'suggestion_id': suggestion_id}},
         isolation='always', idempotency_key=key, copy_from_task_id=task_id)
     return web.json_response({'task_id': task['task_id']}, status=202)
+
+
+async def prepare_options(request):
+    return await asyncio.shield(own_task(request.app, accept_options(request)))
+
+
+async def accept_options(request):
+    from orchestrator.api.tasks import body
+    orch = request.app['orch']
+    data = await body(request)
+    token = data.get('request_id')
+    if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', token):
+        raise ValueError('A durable request identity is required')
+    task = await orch.store.task(request.match_info['task_id'])
+    if not task:
+        raise LookupError('Source task not found')
+    run = await orch.store.one('SELECT * FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (task['task_id'],))
+    key = 'options-' + hashlib.sha256((task['task_id'] + ':' + token).encode()).hexdigest()[:48]
+    prior = await orch.store.one('SELECT task_id FROM tasks WHERE idempotency_key=?', (key,))
+    if prior:
+        return web.json_response({'task_id': prior['task_id']}, status=202)
+    if not run or run['run_id'] != data.get('run_id'):
+        raise Conflict('The run changed. Refresh recovery options.')
+    view = await presentation(orch, task, run)
+    if not view or not view['can_start']:
+        raise Conflict('Recovery planning requires a stopped, unarchived task and active repository Main workspace')
+    if view['options_task'] and view['options_task']['status'] in {'queued', 'active', 'waiting_input'}:
+        raise Conflict('Recovery planning is already running. Open its task instead.')
+    source = await orch.store.workspace_record(task['workspace_id'])
+    destination = await orch.store.one("SELECT * FROM workspaces WHERE repository_id=? AND kind='main'", (source['repository_id'],))
+    result = await orch.tasks.submit(destination['workspace_id'],
+        'Prepare recovery options for this approved request. Source task: ' + task['task_id'] + '\n' + task['prompt']
+        + '\nSaved source report:\n' + str(saved_variables(run).get('feedback_plan') or saved_variables(run).get('summary') or ''),
+        'workflow', {'workflow': 'scope-options', 'variables': {'create_mr': False},
+                     'scope_options_origin': {'task_id': task['task_id'], 'run_id': run['run_id']}},
+        isolation='always', idempotency_key=key, copy_from_task_id=task['task_id'])
+    return web.json_response({'task_id': result['task_id']}, status=202)

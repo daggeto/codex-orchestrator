@@ -129,14 +129,14 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "Built-ins are small-change, ui-small, backend-feature, feature, bugfix, review, research, pr-completion, and feedback-analysis (read-only feedback assessment), and feedback-implementation (approved feedback in an isolated worktree).",
+            "Built-ins are small-change, ui-small, backend-feature, feature, bugfix, review, research, pr-completion, and feedback-analysis (read-only feedback assessment), feedback-implementation (approved feedback in an isolated worktree), and scope-options (read-only recovery planning).",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
-            "feedback-implementation adds a read-only planner to small-change after explicit Feedback Loop approval, requires an isolated Orch worktree, and retains changes for review without publication or live-service restart. "
+            "scope-options prepares structured task splits without editing or checks; the dashboard previews explicit follow-up launches with publication disabled. feedback-implementation adds a read-only planner with structured scope escalation to small-change after explicit Feedback Loop approval, requires an isolated Orch worktree, and retains changes for review without publication or live-service restart. "
             "Its approval guard ignores surrounding prompt whitespace and reports the specific approval or isolation mismatch. "
             "small-change implements directly, combines correctness and usability review, permits up to 10 source revisions, "
             "and generates its summary without another model call. It never publishes. small-change and ui-small "

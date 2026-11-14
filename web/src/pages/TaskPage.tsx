@@ -64,6 +64,41 @@ function TaskContent({ taskId }: { taskId: string }) {
     finally { lock.current = false; setPending(''); }
   }
   return <section className="task-page"><TaskContext task={task} />
+    {data.failure_recovery && <section className="execution-details" aria-label="Task recovery">
+      <h2>{data.failure_recovery.problem}</h2>
+      <p>{data.failure_recovery.progress}</p>
+      <p><strong>Recommended next step:</strong> {data.failure_recovery.next_step}</p>
+      {task.archived_at && <p>Restore this task before starting recovery.</p>}
+    {data.scope_split && <ScopeSuggestions taskId={taskId} split={data.scope_split} disabled={!!error || !!pending}
+      onStarted={() => { refresh(); navigation.refresh(); }} />}
+    {!data.scope_split && workflow && workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(workflow.status) && <section aria-label="Workflow recovery">
+      <ValidationRecovery state={workflow.state} />
+      <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} />
+      <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at}
+        select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
+    </section>}
+      <RecoveryHistory key={`${taskId}:current`} incidents={(data.recoveries || []).filter(item => ['working', 'needs_input', 'repair_applied', 'replanning', 'awaiting_approval'].includes(item.status)).slice(0, 1)}
+        retryBase={!error && !task.archived_at ? `/api/tasks/${encodeURIComponent(taskId)}/recoveries` : undefined}
+        refresh={() => { refresh(); navigation.refresh(); }} />
+      <details><summary>Failure details and recovery history</summary>
+        <MessageContent text={data.failure_recovery.details} />
+    <RecoveryHistory key={taskId} incidents={data.recoveries}
+      historyUrl={`/api/tasks/${encodeURIComponent(taskId)}/recoveries`}
+      retryBase={!error && !task.archived_at && ['failed', 'interrupted', 'waiting_input'].includes(task.status) ? `/api/tasks/${encodeURIComponent(taskId)}/recoveries` : undefined}
+      refresh={() => { refresh(); navigation.refresh(); }} />
+      </details>
+    </section>}
+    {!data.failure_recovery && workflow && workflow.status === 'paused' && workflow.state?.phase !== 'waiting_for_plan_approval' && <section aria-label="Workflow recovery">
+      <ContinueRun run={workflow} disabled={!!error || !!pending || !!task.archived_at} />
+      <RestartRun run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_id, id) => navigate(id ? `/tasks/${encodeURIComponent(id)}` : '/monitor')} />
+    </section>}
+    {!data.failure_recovery && <>
+    <RecoveryHistory key={taskId} incidents={data.recoveries}
+      historyUrl={`/api/tasks/${encodeURIComponent(taskId)}/recoveries`}
+      retryBase={!error && !task.archived_at && ['failed', 'interrupted', 'waiting_input'].includes(task.status) ? `/api/tasks/${encodeURIComponent(taskId)}/recoveries` : undefined}
+      refresh={() => { refresh(); navigation.refresh(); }} />
+    </>}
+
     {closed && workspace?.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance
       key={workspace.workspace_id} workspaceId={workspace.workspace_id}
       disabled={!!error || !!navigation.error || workspace.status !== 'active'} />}
@@ -71,27 +106,15 @@ function TaskContent({ taskId }: { taskId: string }) {
       disabled={!!error || !!navigation.error || !!pending} />}
     {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
     {[...retained, ...pending_input.filter(input => !retained.some(old => old.request_id === input.request_id))].filter(input => !dismissed.includes(input.request_id)).map(input => <PendingInput key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); refresh(); }} />)}
-    <RecoveryHistory key={taskId} incidents={data.recoveries}
-      historyUrl={`/api/tasks/${encodeURIComponent(taskId)}/recoveries`}
-      retryBase={!error && !task.archived_at && ['failed', 'interrupted', 'waiting_input'].includes(task.status) ? `/api/tasks/${encodeURIComponent(taskId)}/recoveries` : undefined}
-      refresh={() => { refresh(); navigation.refresh(); }} />
     {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
     {data.plan_approval?.status !== 'approved' && data.plan_approval && <details className="execution-details"><summary>Original request for this plan</summary><MessageContent text={task.prompt} /></details>}
     {data.plan_approval && <PlanApproval key={`${taskId}:${data.plan_approval.id}`} taskId={taskId} plan={data.plan_approval} disabled={!!error || closed} refresh={() => { refresh(); navigation.refresh(); }} />}
-    {data.scope_split && <ScopeSuggestions taskId={taskId} split={data.scope_split} disabled={!!error || !!pending}
-      onStarted={() => { refresh(); navigation.refresh(); }} />}
-    {workflow && workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(workflow.status) && <section aria-label="Workflow recovery">
-      <ValidationRecovery state={workflow.state} />
-      <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending} />
-      <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending}
-        select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
-    </section>}
     {progress && <WorkflowProgress progress={progress} agents={agents} taskId={task.task_id} selected={participant?.agent_id} onSelect={setSelected} />}
     {!progress && <ParticipantStrip agents={agents} taskId={task.task_id} selected={participant?.agent_id} onSelect={setSelected} />}
     <section className="conversation-panel" aria-label="Task conversation">{participant ? <AgentHistory key={`${task.task_id}:${participant.agent_id}`} agentId={participant.agent_id} taskId={task.task_id} attachments={data.attachments} label={participant.role} /> : <ResourceState>{closed ? 'No recorded agent conversation.' : 'Waiting for an agent to join…'}</ResourceState>}
       {task.kind === 'agent' && <TaskReply taskId={taskId} workspaceId={task.workspace_id} messages={data.messages} disabled={!!error} unavailable={closed || busy || !!pending} refresh={refresh} />}
     </section>
-    {report && <details open className="execution-details"><summary>Implementation report and follow-up work</summary><MessageContent text={report} /></details>}
+    {report && <details className="execution-details"><summary>Implementation report and follow-up work</summary><MessageContent text={report} /></details>}
     {!!data.attachments?.length && <section aria-label="Task attachments"><h2>Task files</h2><p>Available to every task role. Removing this worktree permanently deletes these files.</p><AttachmentList taskId={taskId} attachments={data.attachments} />
       <details><summary>Files by message</summary>{data.messages?.filter(message => message.attachment_ids.length).map(message => <article key={message.message_id}><strong>{message.origin === 'initial' ? 'Original request' : message.origin === 'input_response' ? 'Question response' : 'Follow-up'}</strong><MessageContent text={message.text} /><AttachmentList taskId={taskId} attachments={data.attachments.filter(file => message.attachment_ids.includes(file.attachment_id))} /></article>)}</details></section>}
     <div className="task-controls">

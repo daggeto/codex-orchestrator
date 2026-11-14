@@ -11,18 +11,43 @@ import { MessageContent } from './MessageContent';
 export function ScopeSuggestions({ taskId, split, disabled, onStarted }: {
   taskId: string; split: ScopeSplit; disabled: boolean; onStarted: () => void;
 }) {
+  const [planning, setPlanning] = useState(false);
+  const operation = useOperation<{ run_id: string }>(`scope-options:${taskId}:${split.run_id}`, 'scope-options');
+  const [error, setError] = useState('');
+  const lock = useRef(false);
+  async function prepare() {
+    if (lock.current || disabled) return;
+    lock.current = true; setPlanning(true); setError('');
+    let attempt;
+    try {
+      attempt = operation.unresolved ? operation.current! : operation.prepare({ run_id: split.run_id });
+      const result = await post<{ task_id: string }>(`/api/tasks/${encodeURIComponent(taskId)}/scope-options`, { ...attempt.request, request_id: attempt.id });
+      operation.settle(attempt, 'accepted', result); onStarted();
+    } catch (reason) {
+      if (attempt) operation.settle(attempt, 'uncertain', undefined, String(reason));
+      setError(String(reason));
+    } finally { lock.current = false; setPlanning(false); }
+  }
   return <section className="execution-details scope-suggestions" aria-label="Suggested task split">
-    <h2>Split this request into tasks</h2>
-    <p>Keep the smaller change in the requested workflow and start broader work separately. Choose which tasks to start.</p>
+    <h2>Choose how to proceed</h2>
+    <p>Review the full request in Feature, or choose smaller independent tasks.</p>
+    <details><summary>Source and destination details</summary>
     <p>New tasks start in separate worktrees from repository Main{split.destination_path && <> at <code>{split.destination_path}</code></>}. Source changes are not copied automatically. Available source attachments are copied; unavailable files block creation. Publication is disabled.</p>
     {split.source_path && <p>Source context: <code>{split.source_path}</code>{split.source_branch && <> · <code>{split.source_branch}</code></>}</p>}
     {split.source_commit && <p>Source commit: <code>{split.source_commit}</code></p>}
-    {split.error && <p role="alert" className="error">The saved report has no valid task split: {split.error}. Review the agent report before creating a task manually.</p>}
+    </details>
+    {split.error && <p>The planner did not provide usable split options. You can prepare them without starting implementation.</p>}
+    <details><summary>Prepare task split</summary><p>Starts a separate read-only planning task. It does not edit source or run checks.</p>
+      {split.options_task && <p><Link to={`/tasks/${encodeURIComponent(split.options_task.task_id)}`}>Recovery planning: {split.options_task.status}</Link></p>}
+      <Button disabled={disabled || !split.can_start || planning || ['active', 'queued', 'waiting_input'].includes(split.options_task?.status || '')} onClick={() => void prepare()}>{planning ? 'Starting…' : operation.unresolved ? 'Check saved planning request' : 'Prepare recovery options'}</Button>
+      {!operation.durable && <p role="alert">Request recovery is held only in memory. Keep this page open.</p>}
+      {error && <p role="alert">{error}</p>}
+    </details>
     {!split.can_start && !!split.suggestions.length && <p>Starting suggestions requires a stopped, unarchived source task and an active repository Main workspace.</p>}
     {(['keep', 'separate'] as const).map(disposition => {
       const items = split.suggestions.filter(item => item.disposition === disposition);
       return items.length ? <div key={disposition}>
-        <h3>{disposition === 'keep' ? 'Fits the requested workflow' : 'Suggested separate work'}</h3>
+        <h3>{disposition === 'keep' ? 'Smaller tasks' : 'Available workflows and tasks'}</h3>
         {items.map(item => <Suggestion key={`${split.run_id}:${item.id}`} taskId={taskId} runId={split.run_id}
           item={item} disabled={disabled || !split.can_start} onStarted={onStarted} />)}
       </div> : null;
@@ -65,7 +90,7 @@ function Suggestion({ taskId, runId, item, disabled, onStarted }: {
     <h4>{item.title}</h4>
     <p>Workflow: <strong>{item.workflow}</strong></p>
     <p>{item.reason}</p>
-    <details open><summary>Proposed prompt</summary><MessageContent text={item.prompt} /></details>
+    <details><summary>Proposed prompt</summary><MessageContent text={item.prompt} /></details>
     <details><summary>Context and dependencies</summary><MessageContent text={item.context} /></details>
     {!!item.required_inputs.length && <FieldSet disabled={busy || !!created}>
       <legend>Information needed before starting</legend>
@@ -80,7 +105,7 @@ function Suggestion({ taskId, runId, item, disabled, onStarted }: {
     {(!durable || !operation.durable) && <p role="alert">Draft and request recovery are held only in memory. Keep this page open.</p>}
     {error && !created && <p role="alert" className="error">{error}</p>}
     {created ? <p role="status">Task created. <Link to={`/tasks/${encodeURIComponent(created)}`}>Open {item.title}</Link></p> :
-      <Button variant="primary" disabled={disabled || busy || !item.available || answers.some(answer => !answer.trim())}
-        onClick={() => void start()}>{busy ? 'Starting…' : uncertain || operation.unresolved ? 'Check saved task creation' : 'Start this task'}</Button>}
+      <details><summary>{item.full_request ? 'Review recommended workflow' : 'Review this option'}</summary><p>Starts a new task in a separate worktree from Main. Existing source edits are retained in the original checkout and are not copied. Available attachments are copied. Publication is disabled. The original restrictions and destination approval gates apply.</p><Button variant="primary" disabled={disabled || busy || !item.available || answers.some(answer => !answer.trim())}
+        onClick={() => void start()}>{busy ? 'Starting…' : uncertain || operation.unresolved ? 'Check saved task creation' : `Start ${item.workflow} task`}</Button></details>}
   </article>;
 }

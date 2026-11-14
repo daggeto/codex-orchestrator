@@ -121,3 +121,30 @@ decisions, invalid JSON, timeout, cancellation, duplicate incidents, nested step
 failures, merge progress and ownership checks, isolated installation, and startup
 selection/ownership handling, assigned-path source repairs, reviewer routing,
 pre-workflow failures, retry idempotency and cancellation, and history pagination.
+
+## Task failure recovery
+
+Stopped tasks show a short problem statement, retained progress and a recommended
+next step above worktree utilities. Technical evidence and older assessments remain
+in details. These explanations are derived from saved state; refreshing never starts
+an agent. Unknown causes remain unknown rather than inferred from a transcript.
+
+Continue and Restart retain their existing checkpoint and publication rules. Review
+the inline explanation before submitting. Accepted requests are not proof of repair.
+Scope checkpoints require a workflow choice instead of replaying the same handoff.
+The full-request Feature option preserves the original request and starts with fresh
+planning and approval, with publication disabled. Separate tasks start from Main;
+source edits remain in the original worktree and are not automatically transferred.
+
+When the saved split is missing, Prepare recovery options starts a separate read-only
+`scope-options` task using normal task ownership and durable request identity. It
+performs no implementation or checks. Its saved proposals appear on the source task.
+Malformed output stops without an automatic retry. Follow-up launches retain source
+identity, copy available attachments and revalidate current eligibility.
+
+Manual acceptance, when authorized: inspect a scope stop with malformed output,
+prepare its options, preview Feature and a split task, and verify the resulting task
+link. Inspect validation, interruption, preparation and unknown stops. Check archived
+tasks, partial source work, unavailable attachments, keyboard navigation and narrow
+layouts. Repeated clicks, reloads and lost responses must recover the same accepted
+request. No tests or live service changes are required merely to read the panel.

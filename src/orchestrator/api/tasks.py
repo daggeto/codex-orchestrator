@@ -69,7 +69,8 @@ async def detail(request):
             recover_plan(plan, variables, step.sources)
     from orchestrator.api.workflow_progress import presentation as workflow_progress
     steps = await orch.store.rows('SELECT * FROM step_executions WHERE task_id=? ORDER BY created_at', (tid,))
-    return web.json_response(public_workflow({'task': task, 'agents': agents,
+    from orchestrator.api.failure_recovery import presentation as failure_recovery
+    return web.json_response(public_workflow({'failure_recovery': failure_recovery(task, workflow, steps), 'task': task, 'agents': agents,
         'workflow': workflow,
         'workflow_progress': await workflow_progress(orch, task, workflow, agents, steps),
         'scope_split': await presentation(orch, task, workflow),
@@ -171,7 +172,8 @@ def register(app):
     app.router.add_get('/api/tasks/{task_id}/recoveries', recoveries)
     from orchestrator.workflows.plan_approval import action as plan_action
     app.router.add_post('/api/tasks/{task_id}/plan-approval/actions', plan_action)
-    from orchestrator.api.scope import start as start_scope_task
+    from orchestrator.api.scope import start as start_scope_task, prepare_options
+    app.router.add_post('/api/tasks/{task_id}/scope-options', prepare_options)
     app.router.add_get('/api/tasks', listing)
     app.router.add_post('/api/tasks', submit)
     app.router.add_post('/api/tasks/{task_id}/archive', archive)

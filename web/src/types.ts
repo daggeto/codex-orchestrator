@@ -69,6 +69,7 @@ export interface InputRequest {
   request_id: string; kind: string; prompt: string; options: unknown[];
 }
 export interface TaskView {
+  failure_recovery?: { run_id: string | null; category: string; problem: string; next_step: string; details: string; progress: string } | null;
   workflow_progress?: WorkflowProgress | null;
   recoveries?: RecoveryIncident[];
   plan_approval?: import('./components/PlanApproval').PlanApprovalState | null;
@@ -93,11 +94,13 @@ export interface RecoveryIncident {
 }
 
 export interface ScopeSuggestion {
+  full_request?: boolean;
   id: string; title: string; disposition: 'keep' | 'separate'; workflow: string;
   reason: string; prompt: string; context: string; required_inputs: string[];
   task_id: string | null; available: boolean;
 }
 export interface ScopeSplit {
+  options_task?: { task_id: string; status: string } | null;
   run_id: string; suggestions: ScopeSuggestion[]; error: string;
   source_path: string | null; source_branch: string | null; source_commit: string | null;
   destination_path: string | null; can_start: boolean;

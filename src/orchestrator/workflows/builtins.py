@@ -514,3 +514,26 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
 # Build after the default factory is defined to reuse all default review/validation gates.
 from orchestrator.workflows.feedback import feedback_implementation_workflow
 BUILTIN_WORKFLOWS['feedback-implementation'] = feedback_implementation_workflow()
+
+
+from orchestrator.workflows.steps import Step, StepResult
+from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, extract_proposals
+
+class SaveScopeOptions(Step):
+    async def execute(self, ctx):
+        try:
+            items = extract_proposals(ctx.variables.get('scope_report', ''), 'small-change')
+        except (ValueError, TypeError) as exc:
+            return StepResult(False, output={'scope_suggestions_error': str(exc)},
+                              error='Recovery options were incomplete. Review the report or explicitly try again.')
+        return StepResult(True, output={'scope_suggestions': items})
+
+BUILTIN_WORKFLOWS['scope-options'] = Workflow(
+    name='scope-options', description='Prepare scope recovery options without implementation',
+    steps=[AssignStep(step_id='propose', name='Prepare recovery options', role='planner',
+        message_template='Read source only. Do not edit files, run checks, install, or change services. '
+        'Preserve all restrictions in the original request. Prepare independently actionable alternatives. '
+        '{task_description}\n' + SCOPE_PROPOSAL_INSTRUCTIONS, output_key='scope_report'),
+        SaveScopeOptions(step_id='save-options', name='Save recovery options')],
+    role_overrides={'planner': {'sandbox': 'read-only', 'approval_policy': 'never'}},
+)

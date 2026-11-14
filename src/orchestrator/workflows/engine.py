@@ -191,6 +191,11 @@ def continuation_checkpoint(workflow, record):
             raise ValueError("This older run stopped during preparation; inspect its files and restart")
         checkpoint = {"next_step": step, "variables": saved, "threads": {},
                       "iteration": max(0, record.state.get("iteration", 1) - 1)}
+    saved_scope = checkpoint.get('variables', {})
+    if (saved_scope.get('scope_suggestions') or saved_scope.get('scope_suggestions_error')
+            or 'SCOPE_ESCALATION' in str(saved_scope.get('feedback_plan', ''))
+            or 'exceeds the selected workflow' in str(saved_scope.get('checkpoint_reason', ''))):
+        raise ValueError('This scope checkpoint requires a workflow choice. Review recovery options on the task dashboard.')
     checkpoint = dict(checkpoint)
     if not isinstance(checkpoint.get("variables"), dict):
         raise ValueError("The saved checkpoint has no workflow variables")
