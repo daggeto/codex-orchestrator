@@ -180,3 +180,25 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(CreateMergeRequestStep('create').require_ux_approval)
         for workflow in (bugfix_workflow(), review_workflow()):
             self.assertNotIn('senior-ux-designer', workflow.required_roles)
+
+
+class UXRoutingContractTests(unittest.TestCase):
+    def test_applicability_follows_the_relevant_readonly_handoff(self):
+        from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+        for name, predecessor, writable in (
+            ('small-change', 'prepare-worktree', 'implement'),
+            ('feedback-implementation', 'feedback-handoff', 'implement'),
+            ('bugfix', 'investigate', 'fix'),
+            ('backend-feature', 'plan', 'implement'),
+        ):
+            with self.subTest(workflow=name):
+                workflow = BUILTIN_WORKFLOWS[name]
+                ids = [step.step_id for step in workflow.steps]
+                self.assertLess(ids.index(predecessor), ids.index('ux-applicability'))
+                self.assertLess(ids.index('ux-applicability'), ids.index(writable))
+                self.assertEqual(workflow.get_step('ux-applicability').role, 'reviewer')
+                self.assertEqual(workflow.ux_policy_version, 1)
+        for name in ('feature', 'ui-small'):
+            self.assertIsNone(BUILTIN_WORKFLOWS[name].get_step('ux-applicability'))
+        for name in ('review', 'research'):
+            self.assertEqual(BUILTIN_WORKFLOWS[name].ux_policy_version, 0)

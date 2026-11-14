@@ -5,6 +5,7 @@ import json
 import uuid
 from datetime import datetime, timezone
 from orchestrator.workflows.steps import Step, StepResult, task_snapshot
+from orchestrator.workflows.ux_contract import protocol
 
 
 PLAN_READING_FORMAT = (
@@ -30,7 +31,8 @@ def recover_plan(state, variables, sources):
         return
     supporting = [str(variables[key]) for key in sources[:-1] if variables.get(key)]
     if supporting:
-        text += '\n\n## Supporting planning criteria\n\n' + '\n\n'.join(supporting)
+        from orchestrator.workflows.ux_contract import BLOCK
+        text += '\n\n## Supporting planning criteria\n\n' + '\n\n'.join(BLOCK.sub('', item).strip() for item in supporting)
     revise(state, text, state['author'])
     if state.get('error') and state.get('snapshot') is None:
         state['error'] = 'Saved planning output recovered. Approval will verify the selected checkout before starting implementation.'
@@ -100,8 +102,22 @@ class PlanApprovalStep(Step):
                 if action['action'] == 'approve':
                     if not state.get('markdown', '').strip():
                         raise ValueError('Save a nonempty plan before approving')
+                    if ctx.variables.get('_ux_policy_version'):
+                        from orchestrator.workflows.ux_contract import validate_approval
+                        state['ux_plan_id'] = validate_approval({**ctx.variables, 'plan_approval': state}, ctx.run_id)
+                    projection = {}
+                    target = self.next_step
+                    if ctx.variables.get('_ux_policy_version'):
+                        from orchestrator.workflows.ux_contract import approve_mapping
+                        projection['ux_contract'] = approve_mapping(ctx.variables, state)
+                        resume = projection['ux_contract'].get('resume_target')
+                        if resume is not None and resume not in {'review', 'verify'}:
+                            raise ValueError('Unsupported engine-owned post-approval resume destination')
+                        target = resume or target
+                        projection['ux_contract']['resume_target'] = None
                     state.update(status='approved', approved_revision=state['revision'])
-                    return StepResult(True, {'plan_approval': state, 'approved_plan': state['markdown']}, next_step=self.next_step)
+                    return StepResult(True, {**projection, '_ux_resume_review': None,
+                        'plan_approval': state, 'approved_plan': state['markdown']}, next_step=target)
                 if action['action'] == 'chat':
                     agent = ctx.get_agent_for_role(self.author_role)
                     thread = await ctx.acquire_thread(agent, self.step_id + '-discussion', cwd=ctx.variables.get('cwd'))
@@ -111,6 +127,7 @@ class PlanApprovalStep(Step):
                         'Preserve developer edits and original intent; make substitutions and scope reductions explicit.\nOriginal request:\n'
                         + ctx.variables['task_description'] + '\nCurrent plan:\n' + state['markdown']
                         + '\nDiscussion:\n' + json.dumps(state['messages'])
+                        + (protocol('architecture_mapping') if ctx.variables.get('_ux_policy_version') else '')
                         + PLAN_READING_FORMAT + '\nKeep the required JSON response envelope; apply the plan reading format inside its markdown string only.')
                     before = snapshot
                     response = await agent.send_message(thread, message)
@@ -134,6 +151,8 @@ class PlanApprovalStep(Step):
 def revise(state, markdown, author):
     state['revision'] = state.get('revision', 0) + 1
     state['markdown'] = markdown
+    state.pop('ux_plan_id', None)
+    state.pop('approved_revision', None)
     state.setdefault('revisions', []).append({'revision': state['revision'], 'markdown': markdown,
         'author': author, 'at': datetime.now(timezone.utc).isoformat()})
 
@@ -194,6 +213,9 @@ async def _accept_action(request):
             raise ValueError('Invalid planning target')
         if kind in {'chat', 'send_back'} and (not isinstance(data.get('message'), str) or not data['message'].strip()):
             raise ValueError('Feedback is required')
+        if kind == 'approve' and workflow.ux_policy_version:
+            from orchestrator.workflows.ux_contract import validate_approval
+            validate_approval(variables, run.run_id)
         if kind == 'approve' and state.get('snapshot') is None:
             # Older gates could fail before recording their first snapshot (for
             # example, on a dirty main checkout). Bind this explicit approval to

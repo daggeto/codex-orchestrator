@@ -92,7 +92,10 @@ def reviewer_criteria(variables) -> str:
         "and every applicable UX and architecture acceptance criterion. Identify omissions and "
         "unapproved deviations with file/line evidence and concrete required fixes. Send those "
         "findings directly to the implementer; approve when they are resolved. Specialists advise "
-        "on plans and tradeoffs; they do not grant approval. Do not invent missing planning stages."
+        "on plans and tradeoffs; they do not grant approval. Do not invent missing planning stages. "
+        "When versioned UX evidence is supplied, assess each stable criterion explicitly, cite source "
+        "lines and disposition deviations and every saved specialist recommendation. Source evidence "
+        "must remain separate from checks actually run and observed browser behavior."
     ]
     for key, label in (("ux_assessment", "UX plan"), ("plan", "Architecture plan"),
                        ("investigation", "Bug investigation"), ("ux_consultation", "UX advice"),
@@ -132,15 +135,49 @@ class AssignStep(Step):
             self.thread_key = thread_key
 
     async def execute(self, ctx: WorkflowContext) -> StepResult:
+        from orchestrator.workflows.ux_contract import (
+            assignment_kind, begin_attempt, finish_attempt, gate_failure, require_ux_ready)
+        kind = assignment_kind(ctx, self)
+        if not kind:
+            return await self._execute(ctx)
+        try:
+            if self.role == 'implementer' and (ctx.variables.get('ux_gate_failure') or {}).get('mapping_kind') == 'implementation_mapping':
+                raise ValueError('Implementation mapping is incomplete; Continue performs read-only mapping recovery against retained commits')
+            if kind not in {'plan', 'applicability'}:
+                require_ux_ready(ctx, kind)
+            agent = ctx.get_agent_for_role(self.role)
+            if self.role != 'implementer' and agent and agent.role.sandbox != 'read-only':
+                raise ValueError('UX assessment/planning/consultation requires a read-only saved role; configuration retained')
+            attempt = await begin_attempt(ctx, self, kind)
+        except (ValueError, OSError, RuntimeError) as exc:
+            return gate_failure(ctx, self.step_id, exc)
+        result = await self._execute(ctx)
+        return await finish_attempt(ctx, self, kind, attempt, result)
+
+    async def _execute(self, ctx: WorkflowContext) -> StepResult:
         if self.role == 'implementer' and ctx.variables.get('_requires_plan_approval'):
             approval = ctx.variables.get('plan_approval') or {}
             if approval.get('status') != 'approved' or not ctx.variables.get('approved_plan'):
                 return StepResult(False, error='Developer plan approval is required before implementation')
+            if ctx.variables.get('_ux_policy_version'):
+                from orchestrator.workflows.ux_contract import validate_approval
+                if (approval.get('approved_revision') != approval.get('revision')
+                        or approval.get('ux_plan_id') != validate_approval(ctx.variables, ctx.run_id)
+                        or approval.get('markdown') != ctx.variables['approved_plan']):
+                    return StepResult(False, error='Developer approval no longer matches the current UX artifact and plan revision')
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(success=False, error=f"No running agent with role '{self.role}'")
 
         message = self.message_template.format(**ctx.variables)
+        from orchestrator.workflows.ux_contract import assignment_kind, handoff, protocol
+        kind = assignment_kind(ctx, self)
+        if kind:
+            message += protocol(kind)
+            if kind not in {'plan', 'applicability'}:
+                message += handoff(ctx)
+            if ctx.variables.get('ux_legacy_reassessment'):
+                message += '\n' + ctx.variables['ux_legacy_reassessment']
         if ctx.variables.get('_recovery_capabilities'):
             message += '\nIncident-local installed capabilities (use documented absolute paths; do not modify global configuration):\n' + ctx.variables['_recovery_capabilities']
         if ctx.variables.get("planning_feedback") and self.step_id in ctx.variables.get("planning_targets", []):
@@ -172,9 +209,9 @@ class AssignStep(Step):
         await ctx.persist_step_thread(agent, thread)
         result = await agent.send_message(thread, message, model=self.model)
         if not result.ok:
-            return StepResult(success=False, error=result.error or "Agent turn did not complete")
+            return StepResult(success=False, output={self.output_key: result.full_text}, error=result.error or "Agent turn did not complete")
 
-        identity = {}
+        identity = {"consultation_commit": before, self.step_id + "_commit": before} if self.stable_snapshot else {}
         if (self.role == "implementer" or self.stable_snapshot) and ctx.variables.get("task_worktree"):
             from orchestrator.workflows.merge_request import _run
             try:
@@ -187,7 +224,7 @@ class AssignStep(Step):
                 await _run(root, "git", "merge-base", "--is-ancestor",
                            ctx.variables["task_baseline"], head)
             except (OSError, RuntimeError, ValueError) as exc:
-                return StepResult(success=False, error=f"Invalid task worktree: {exc}")
+                return StepResult(success=False, output={self.output_key: result.full_text}, error=f"Invalid task worktree: {exc}")
 
         if (self.role == "implementer" and identity.get("task_commit")
                 and ctx.variables.get("review_decision") == "changes_requested"
@@ -242,14 +279,39 @@ class ReviewStep(Step):
             self.thread_key = thread_key
 
     async def execute(self, ctx: WorkflowContext) -> StepResult:
+        from orchestrator.workflows.ux_contract import (
+            VERSION, begin_attempt, finish_attempt, gate_failure, require_ux_ready)
+        if self.role != 'reviewer' or self.advisory or ctx.variables.get('_ux_policy_version') != VERSION:
+            return await self._execute(ctx)
+        try:
+            require_ux_ready(ctx, 'source review')
+            agent = ctx.get_agent_for_role(self.role)
+            if agent and agent.role.sandbox != 'read-only':
+                raise ValueError('Source review requires a read-only role')
+            # Use a projection rather than changing the shared workflow definition.
+            from types import SimpleNamespace
+            projection = SimpleNamespace(step_id=self.step_id, output_key=self.output_namespace + '_text')
+            attempt = await begin_attempt(ctx, projection, 'review_mapping')
+        except (ValueError, OSError, RuntimeError) as exc:
+            return gate_failure(ctx, self.step_id, exc)
+        result = await self._execute(ctx)
+        return await finish_attempt(ctx, projection, 'review_mapping', attempt, result)
+
+    async def _execute(self, ctx: WorkflowContext) -> StepResult:
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
+            if self.advisory:
+                return StepResult(True, output={f'{self.output_namespace}_status': 'unavailable',
+                    f'{self.output_namespace}_text': 'Selected advisory report unavailable: no running specialist. UX assessment remains outstanding.'}, next_step=self.on_approve)
             return StepResult(success=False, error=f"No running agent with role '{self.role}'")
 
         source = ctx.variables.get(self.source_key, "")
         message = self.review_template.format(**{**ctx.variables, "source": source})
         if self.role == "reviewer":
             message += reviewer_criteria(ctx.variables)
+            from orchestrator.workflows.ux_contract import VERSION, protocol, handoff
+            if ctx.variables.get('_ux_policy_version') == VERSION:
+                message += protocol('review_mapping') + handoff(ctx)
 
         thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id, cwd=ctx.variables.get("cwd"))
 
@@ -272,7 +334,10 @@ class ReviewStep(Step):
             except (OSError, RuntimeError, ValueError) as exc:
                 return StepResult(success=False, error=str(exc))
         if not result.ok:
-            return StepResult(success=False, error=result.error or "Review failed")
+            if self.advisory:
+                return StepResult(True, output={**reviewed, f'{self.output_namespace}_status': 'unavailable',
+                    f'{self.output_namespace}_text': result.full_text or 'Selected advisory report failed; UX assessment remains outstanding.'}, next_step=self.on_approve)
+            return StepResult(success=False, output={f'{self.output_namespace}_text': result.full_text}, error=result.error or "Review failed")
         if self.advisory:
             return StepResult(success=True, output={
                 **reviewed,

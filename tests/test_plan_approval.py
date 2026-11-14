@@ -90,3 +90,25 @@ class PlanApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.output['plan_approval']['markdown'], original)
         self.assertTrue(result.output['plan_approval']['error'])
         self.assertNotIn('approved_plan', result.output)
+
+
+class UXApprovalContractTests(unittest.TestCase):
+    def test_incomplete_developer_draft_is_retained_but_cannot_be_approved(self):
+        from orchestrator.workflows.plan_approval import revise
+        from orchestrator.workflows.ux_contract import validate_approval
+        state = {'revision': 0, 'markdown': '', 'revisions': []}
+        revise(state, '# Developer draft\nKeep the recovery button visible.', 'developer')
+        variables = {'_ux_policy_version': 1, 'plan_approval': state}
+        with self.assertRaisesRegex(ValueError, 'Missing or unsupported UX evidence'):
+            validate_approval(variables)
+        self.assertIn('Keep the recovery button visible.', state['markdown'])
+        self.assertEqual(state['revision'], 1)
+
+    def test_revising_a_plan_invalidates_its_ux_approval_binding(self):
+        from orchestrator.workflows.plan_approval import revise
+        state = {'revision': 3, 'markdown': 'Old plan', 'revisions': [],
+                 'ux_plan_id': 'previous-artifact', 'approved_revision': 3}
+        revise(state, 'Changed plan', 'developer')
+        self.assertEqual(state['revision'], 4)
+        self.assertNotIn('ux_plan_id', state)
+        self.assertNotIn('approved_revision', state)

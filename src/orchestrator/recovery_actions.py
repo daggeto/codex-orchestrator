@@ -16,6 +16,37 @@ from orchestrator.workflows.steps import AssignStep, ReviewStep, StepResult, tas
 
 
 async def source_repair(service, ctx, decision, incident, attempt, expected_snapshot):
+    """Give bespoke assistant writes the same evidence-attempt lifecycle as implementers."""
+    if not ctx.variables.get('_ux_policy_version'):
+        return await _source_repair(service, ctx, decision, incident, attempt, expected_snapshot)
+    from orchestrator.workflows.steps import Step
+    from orchestrator.workflows.ux_contract import begin_attempt, finish_attempt, protocol, handoff
+    class RepairStep(Step):
+        role = 'implementer'
+        output_key = 'implementation'
+
+        async def execute(self, context):
+            artifact = await begin_attempt(context, self, 'implementation_mapping')
+            report, commit, stopped = await _source_repair(
+                service, context, decision, incident, attempt, expected_snapshot,
+                ux_instructions=protocol('implementation_mapping') + handoff(context))
+            result = await finish_attempt(context, self, 'implementation_mapping', artifact,
+                StepResult(True, {'implementation': report, 'task_commit': commit}))
+            result.output['_stopped_repair_agents'] = [a.agent_id for a in stopped]
+            return result
+    result = await ctx.execute_step(RepairStep('recovery-source-repair'))
+    ctx.variables.update({key: value for key, value in result.output.items() if key != '_stopped_repair_agents'})
+    if not result.success:
+        raise ValueError(result.error)
+    stopped = [service.orch.registry.agents[aid] for aid in result.output['_stopped_repair_agents']
+               if aid in service.orch.registry.agents]
+    return result.output['implementation'], result.output['task_commit'], stopped
+
+
+async def _source_repair(service, ctx, decision, incident, attempt, expected_snapshot, *, ux_instructions=''):
+    from orchestrator.workflows.ux_contract import require_ux_ready
+    if ctx.variables.get('_ux_policy_version'):
+        require_ux_ready(ctx, 'workflow assistant source repair')
     root = Path(ctx.variables['task_worktree']).resolve()
     task = await ctx.store.task(ctx.variables['task_id'])
     workspace = await ctx.store.workspace_record(task['workspace_id'])
@@ -68,7 +99,7 @@ async def source_repair(service, ctx, decision, incident, attempt, expected_snap
                 'request': ctx.variables['task_description'], 'plan': ctx.variables.get('approved_plan') or ctx.variables.get('plan'),
                 'ux_plan': ctx.variables.get('ux_assessment'), 'allowed_paths': paths,
                 'blocker': decision['summary'], 'instructions': decision['next_action'],
-            }) + service.skill_instructions(role.name, {'cwd': str(root), 'bug_description': decision['summary']}))
+            }) + service.skill_instructions(role.name, {'cwd': str(root), 'bug_description': decision['summary']}) + ux_instructions)
     finally:
         await service.orch.registry.stop_agent(agent.agent_id)
     for path in paths:
@@ -109,6 +140,9 @@ async def source_repair(service, ctx, decision, incident, attempt, expected_snap
 
 async def recover_step(service, ctx, workflow, step, failure):
     """Never replay an arbitrary step or grant a missing developer approval."""
+    if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
+        # This is an explicit planning/protocol boundary, never a repairable source defect.
+        return failure
     if ctx.variables.get('validation_stop'):
         # Final QA owns its own bounded repair policy and explicit continuation.
         await service.assess(ctx, step.step_id, failure.error or 'Validation stopped', {'boundary': 'validation_stop'})
@@ -172,6 +206,9 @@ async def recover_step(service, ctx, workflow, step, failure):
                 if kind == 'retry' and not safe_retry:
                     raise ValueError('The failed operation may have side effects; inspect its effects before an explicit Continue')
                 if kind in {'repair', 'review'}:
+                    if workflow.ux_policy_version:
+                        from orchestrator.workflows.ux_contract import require_ux_ready
+                        require_ux_ready(ctx, 'workflow recovery source repair/review')
                     if review is None or not ctx.variables.get('task_worktree'):
                         raise ValueError('Source repair requires a selected checkout and a reviewer route')
                     if (ctx.variables.get('_requires_plan_approval') or any(s.__class__.__name__ == 'PlanApprovalStep' for s in workflow.steps)) and (ctx.variables.get('plan_approval') or {}).get('status') != 'approved':

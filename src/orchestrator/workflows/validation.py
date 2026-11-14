@@ -103,6 +103,7 @@ class FinalValidationStep(Step):
                 step_id='validation-repair', role='implementer', output_key='implementation',
                 message_template=(
                     'Make one focused repair for final validation failures, then commit. '
+                    'Preserve active UX criteria and consultation dispositions in the shared implementation mapping. '
                     'Do not run checks or publish. Preserve task scope; stop with SCOPE_ESCALATION if it must expand. '
                     'For small-change and ui-small keep one clear outcome, straightforward acceptance criteria, '
                     'a localized change using existing patterns and contracts, and a comfortably reviewable diff. '

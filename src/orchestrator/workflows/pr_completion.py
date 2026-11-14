@@ -140,6 +140,8 @@ class CompletionReviewStep(ReviewStep):
                 step_id=self.step_id, role=self.role, cwd="{mr_repo}", output_key="review_text",
                 message_template=self.review_template.replace("{source}", "{implementation}") + "\n{review_criteria}",
             )
+            if ctx.variables.get('ux_contract'):
+                assignment.ux_kind = 'review_mapping'
             ctx.variables['review_criteria'] = reviewer_criteria(ctx.variables)
             result = await ctx.execute_step(assignment)
             if not result.success:
@@ -334,6 +336,17 @@ class RepairCompletionStep(AssignStep):
 
     async def execute(self, ctx) -> StepResult:
         v = ctx.variables
+        from orchestrator.workflows.ux_contract import UXApplicabilityStep, require_ux_ready
+        if not v.get('ux_contract') or (v['ux_contract'].get('applicability') or {}).get('impact') == 'unresolved':
+            assessment = await ctx.execute_step(UXApplicabilityStep(step_id='repair-ux-applicability'))
+            v.update(assessment.output)
+            if not assessment.success:
+                return assessment
+        try:
+            require_ux_ready(ctx, 'PR completion source repair')
+        except ValueError as exc:
+            from orchestrator.workflows.ux_contract import gate_failure
+            return gate_failure(ctx, self.step_id, exc)
         ci = v.get("completion_repair_reason") == "ci"
         count_key, limit_key = ("ci_repair_count", "max_ci_repairs") if ci else ("review_revision_count", "max_review_revisions")
         if int(v[count_key]) >= v[limit_key]:

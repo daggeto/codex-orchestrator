@@ -70,7 +70,7 @@ validation, then end with a standalone SMALL_CHANGE_READY line.""" + "\n\n" + SC
 
 
 class SmallChangeAssignment(AssignStep):
-    """An escalation or missing completion marker cannot proceed into review."""
+    """Shared UX prerequisites apply before edits; scope/completion markers follow mapping."""
 
     async def execute(self, ctx):
         result = await super().execute(ctx)

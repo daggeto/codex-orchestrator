@@ -315,6 +315,16 @@ class TaskService:
                     if step is None:
                         raise ValueError('Saved recovery step is unavailable')
                     roles = settings.get('roles') or {name: self.role({'role': name}) for name in workflow.required_roles}
+                    from orchestrator.workflows.ux_contract import validate_readonly_roles
+                    validate_readonly_roles(workflow, roles)
+                    ctx.variables['_ux_policy_version'] = workflow.ux_policy_version
+                    ctx.variables['_ux_workflow'] = workflow.name
+                    if workflow.ux_policy_version:
+                        from orchestrator.workflows.ux_contract import require_ux_ready
+                        require_ux_ready(ctx, 'retained recovery repair/review')
+                        continuation.status = 'running'
+                        continuation.state['phase'] = 'recovering'
+                        await self.store.save_workflow_run(continuation)
                     team = await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                     ctx._threads = dict(checkpoint.get('threads', {}))
                     incident = await self.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (recovery_request['incident_id'],)) if recovery_request else (
@@ -358,6 +368,8 @@ class TaskService:
             if task['kind'] == 'workflow':
                 settings = task['settings']
                 roles = settings.get('roles') or {name: self.role({'role': name}) for name in self.orch.workflows[settings['workflow']].required_roles}
+                from orchestrator.workflows.ux_contract import validate_readonly_roles
+                validate_readonly_roles(self.orch.workflows[settings['workflow']], roles)
                 team = team if team is not None else await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                 variables = {**settings.get('variables', {}), 'task_description': task['prompt'],
                              'cwd': workspace['path'], 'workspace_resolved': True, 'task_id': task_id, 'workspace_kind': workspace['kind']}

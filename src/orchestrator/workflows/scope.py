@@ -30,8 +30,8 @@ def proposals(value, workflow):
     """Reject malformed model output as a whole; never silently launch a partial split."""
     if workflow == 'feedback-implementation':
         workflow = 'small-change'
-    if workflow not in {'small-change', 'ui-small'} or not isinstance(value, list) or not 1 <= len(value) <= 6:
-        raise ValueError('Expected 1 to 6 scope proposals for a small workflow')
+    if workflow not in {'small-change', 'ui-small', 'feature', 'backend-feature', 'bugfix', 'pr-completion'} or not isinstance(value, list) or not 1 <= len(value) <= 6:
+        raise ValueError('Expected 1 to 6 scope proposals for an implementation workflow')
     result = []
     for item in value:
         if not isinstance(item, dict):
@@ -46,7 +46,7 @@ def proposals(value, workflow):
             raise ValueError('Invalid scope disposition')
         if clean['workflow'] == 'current':
             clean['workflow'] = workflow
-        if clean['workflow'] not in {'small-change', 'ui-small', 'backend-feature', 'feature'}:
+        if clean['workflow'] not in {'small-change', 'ui-small', 'backend-feature', 'feature', workflow}:
             raise ValueError('Unsupported suggested workflow')
         if clean['disposition'] == 'keep' and clean['workflow'] != workflow:
             raise ValueError('The retained subset must use the requested workflow')

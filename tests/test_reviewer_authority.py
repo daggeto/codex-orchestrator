@@ -115,7 +115,8 @@ class ReviewerAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 before = deepcopy(record)
                 checkpoint = continuation_checkpoint(workflow, record)
                 self.assertEqual(record, before)  # Availability checks must be read-only.
-                self.assertEqual(checkpoint['next_step'], 'review')
+                self.assertEqual(checkpoint['next_step'], 'ux-compatibility')
+                self.assertEqual(checkpoint['variables']['_ux_legacy_target'], 'review')
                 self.assertEqual(checkpoint['iteration'], 40)
                 self.assertEqual(checkpoint['variables']['implementation'], 'Committed work')
                 for key in ('task_worktree', 'task_branch', 'task_baseline', 'create_mr',
@@ -133,11 +134,13 @@ class ReviewerAuthorityTests(unittest.IsolatedAsyncioTestCase):
         workflow = ui_small_workflow()
         record = WorkflowRunRecord(run_id='run', workflow_name=workflow.name, status='failed',
             state={'checkpoint': {'next_step': 'implement', 'variables': {'plan': 'Saved plan'}, 'iteration': 3}})
-        self.assertEqual(continuation_checkpoint(workflow, record)['next_step'], 'implement')
+        checkpoint = continuation_checkpoint(workflow, record)
+        self.assertEqual(checkpoint['next_step'], 'ux-compatibility')
+        self.assertEqual(checkpoint['variables']['_ux_legacy_target'], 'implement')
 
     def test_current_policy_keeps_saved_validation_and_review_threads(self):
         workflow = ui_small_workflow()
-        checkpoint = {'next_step': 'validate', 'variables': {'review_decision': 'approved'},
+        checkpoint = {'next_step': 'validate', 'ux_policy_version': 1, 'variables': {'review_decision': 'approved'},
                       'threads': {'reviewer:codex:review': 'current-thread'}, 'iteration': 12}
         record = WorkflowRunRecord(run_id='run', workflow_name=workflow.name,
             config={'review_policy': workflow.review_policy}, state={'checkpoint': checkpoint})
@@ -200,3 +203,15 @@ class ReviewerAuthorityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stages, ['validation-prepare', 'validation-qa', 'validation-repair', 'review',
                                   'validation-source-revision', 'review', 'validation-prepare', 'validation-qa'])
         self.assertEqual(result.output['validation_commit'], 'review-fix')
+
+
+class UXRepairHandoffTests(unittest.TestCase):
+    def test_dynamic_repair_assignments_use_shared_ux_contract(self):
+        from orchestrator.workflows.ux_contract import assignment_kind
+        workflow = backend_feature_workflow()
+        repair = workflow.get_step('validate').sub_steps[1]
+        ctx = SimpleNamespace(variables={'_ux_policy_version': 1, '_ux_workflow': workflow.name})
+        self.assertEqual(assignment_kind(ctx, repair), 'implementation_mapping')
+        self.assertEqual(assignment_kind(ctx, workflow.get_step('revise')), 'implementation_mapping')
+        self.assertEqual(workflow.review_policy, 'reviewer-v1')
+        self.assertIsNone(workflow.get_step('plan-approval'))

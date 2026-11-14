@@ -173,7 +173,7 @@ class WorkflowContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(info['available'])
         self.assertTrue(info['review_refresh_required'])
         self.assertTrue(info['requires_extension'])
-        self.assertEqual(info['step'], 'review')
+        self.assertEqual(info['step'], 'ux-compatibility')
         self.assertEqual(409, (await accept_continuation(self.request)).status)
         self.request.json.return_value = {'request_id': 'retry', 'additional_steps': 20}
         with patch.object(self.orch.tasks, 'schedule') as schedule:
@@ -182,7 +182,8 @@ class WorkflowContinuationTests(unittest.IsolatedAsyncioTestCase):
         saved = await self.store.get_workflow_run('run')
         self.assertEqual(saved.config['iteration_limit'], 60)
         self.assertEqual(saved.state['checkpoint']['iteration'], 40)
-        self.assertEqual(saved.state['checkpoint']['next_step'], 'review')
+        self.assertEqual(saved.state['checkpoint']['next_step'], 'ux-compatibility')
+        self.assertEqual(saved.state['checkpoint']['variables']['_ux_legacy_target'], 'review')
         self.assertEqual(saved.state['checkpoint']['variables']['implementation'], 'Saved work')
         self.assertNotIn('review_decision', saved.state['checkpoint']['variables'])
         self.assertEqual(saved.state['checkpoint']['variables']['validation_resume_request'], 'retry')
@@ -244,3 +245,37 @@ class SharedAttachmentContextTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(current, resumed.attachments)
             self.assertEqual('read-only', agent.role.sandbox)
             self.assertEqual(2, agent.attachment_resolver.await_count)
+
+
+class UXContinuationPolicyTests(unittest.TestCase):
+    def test_legacy_work_is_preserved_and_preview_matches_execution(self):
+        from orchestrator.workflows.engine import continuation_checkpoint
+        workflow = ui_small_workflow()
+        record = WorkflowRunRecord('legacy', workflow.name, status='failed',
+            config={'review_policy': 'reviewer-v1'}, state={'checkpoint': {
+                'next_step': 'review', 'iteration': 7, 'threads': {'implementer:codex:implement': 'saved'},
+                'variables': {'implementation': 'Committed result', 'plan': 'Saved draft'}}})
+        checkpoint = continuation_checkpoint(workflow, record)
+        self.assertEqual(checkpoint['next_step'], 'ux-compatibility')
+        self.assertEqual(checkpoint['variables']['_ux_legacy_target'], 'review')
+        self.assertEqual(checkpoint['variables']['implementation'], 'Committed result')
+        self.assertEqual(checkpoint['iteration'], 7)
+        self.assertEqual(checkpoint['threads']['implementer:codex:implement'], 'saved')
+        record.state['checkpoint'] = checkpoint
+        self.assertEqual(continuation_checkpoint(workflow, record), checkpoint)
+
+    def test_unknown_ux_version_blocks_and_missing_mapping_recovers_readonly(self):
+        from orchestrator.workflows.engine import continuation_checkpoint
+        workflow = ui_small_workflow()
+        record = WorkflowRunRecord('run', workflow.name, status='failed', config={'review_policy': 'reviewer-v1'},
+            state={'checkpoint': {'next_step': 'implement', 'iteration': 5, 'ux_policy_version': 99,
+                'variables': {'implementation': 'Existing commit'}}})
+        with self.assertRaisesRegex(ValueError, 'Unsupported UX policy'):
+            continuation_checkpoint(workflow, record)
+        checkpoint = record.state['checkpoint']
+        checkpoint['ux_policy_version'] = 1
+        checkpoint['variables']['ux_gate_failure'] = {'mapping_kind': 'implementation_mapping'}
+        resumed = continuation_checkpoint(workflow, record)
+        self.assertEqual(resumed['next_step'], 'ux-mapping-recovery')
+        self.assertEqual(workflow.get_step(resumed['next_step']).role, 'reviewer')
+        self.assertEqual(resumed['variables']['implementation'], 'Existing commit')
