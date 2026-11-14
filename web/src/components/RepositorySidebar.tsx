@@ -8,7 +8,9 @@ export function RepositorySidebar() {
   const { data, error, expanded, toggle, selected, selectedId } = useNavigation();
   const { pathname, search } = useLocation();
   const tasks = [...(data?.tasks || [])];
-  if (selectedId && selected.data?.task.task_id === selectedId && !tasks.some(t => t.task_id === selectedId)) tasks.unshift(selected.data.task);
+  if (selectedId && selected.data?.task.task_id === selectedId && !selected.data.task.archived_at
+    && data?.workspaces.some(workspace => workspace.workspace_id === selected.data?.task.workspace_id)
+    && !tasks.some(t => t.task_id === selectedId)) tasks.unshift(selected.data.task);
   const selectedTask = tasks.find(task => task.task_id === selectedId);
   const contextWorkspace = data?.workspaces.find(workspace => workspace.workspace_id === selectedTask?.workspace_id || pathname === `/workspaces/${workspace.workspace_id}`);
   const repositoryId = pathname.startsWith('/repositories/') ? pathname.slice('/repositories/'.length) : contextWorkspace?.repository_id || new URLSearchParams(search).get('repository_id');
