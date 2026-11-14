@@ -39,6 +39,29 @@ async def workspaces(request):
     return web.json_response({'workspaces': records})
 
 
+async def detail(request):
+    store = request.app['orch'].store
+    wid = request.match_info['workspace_id']
+    record = await store.one('''SELECT w.*, (
+        SELECT t.title FROM tasks t WHERE t.workspace_id=w.workspace_id
+        ORDER BY t.created_at,t.task_id LIMIT 1
+    ) AS originating_task_title FROM workspaces w WHERE w.workspace_id=?''', (wid,))
+    if not record:
+        raise LookupError('Workspace not found')
+    record['available'] = Path(record['path']).is_dir()
+    record['archive'] = await store.one('SELECT * FROM archives WHERE workspace_id=? ORDER BY created_at DESC LIMIT 1', (wid,))
+    return web.json_response({'workspace': record})
+
+
+async def archived_workspaces(request):
+    records = await request.app['orch'].store.rows('''SELECT w.*, (
+        SELECT t.title FROM tasks t WHERE t.workspace_id=w.workspace_id
+        ORDER BY t.created_at,t.task_id LIMIT 1
+    ) AS originating_task_title FROM workspaces w
+    WHERE w.status IN ('archiving', 'archived') ORDER BY w.path,w.workspace_id''')
+    return web.json_response({'workspaces': records})
+
+
 async def delete(request):
     async def accept():
         service = request.app['orch'].archives
@@ -116,6 +139,8 @@ def register(app):
     app.router.add_post('/api/workspaces/{workspace_id}/merge', merge)
     app.router.add_get('/api/workspaces/{workspace_id}/merges/{operation_id}', merge_status)
     app.router.add_get('/api/navigation', navigation)
+    app.router.add_get('/api/workspaces/archived', archived_workspaces)
+    app.router.add_get('/api/workspaces/{workspace_id}', detail)
     app.router.add_get('/api/workspaces/{workspace_id}/archive', archive_status)
     app.router.add_get('/api/repositories', repositories)
     app.router.add_post('/api/repositories', register_repository)
