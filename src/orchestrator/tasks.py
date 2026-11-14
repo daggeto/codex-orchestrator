@@ -306,6 +306,9 @@ class TaskService:
                 saved = dict(continuation.state.get('checkpoint', {}).get('variables', {}))
                 saved.update(task_id=task_id, cwd=workspace['path'])
                 ctx = WorkflowContext(continuation.run_id, self.orch.registry, self.store, self.orch.bus, saved)
+                ctx._persist_revision = continuation.updated_at
+                ctx._persist_generation = continuation.state.get('_operation_generation')
+                continuation.state['_operation_generation'] = uuid.uuid4().hex
                 if assistance_only in {'recover', 'review'}:
                     from orchestrator.recovery_actions import recover_step
                     from orchestrator.workflows.steps import ReviewStep, StepResult, task_snapshot
@@ -324,7 +327,7 @@ class TaskService:
                         require_ux_ready(ctx, 'retained recovery repair/review')
                         continuation.status = 'running'
                         continuation.state['phase'] = 'recovering'
-                        await self.store.save_workflow_run(continuation)
+                        await ctx.save_owned_run(continuation)
                     team = await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                     ctx._threads = dict(checkpoint.get('threads', {}))
                     incident = await self.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (recovery_request['incident_id'],)) if recovery_request else (
@@ -353,11 +356,11 @@ class TaskService:
                                           iteration=checkpoint['iteration'] + 1)
                         continuation.status = 'accepted'
                         continuation.state.update(phase='accepted', error=None)
-                        await self.store.save_workflow_run(continuation)
+                        await ctx.save_owned_run(continuation)
                     else:
                         continuation.status = 'failed'
                         continuation.state.update(phase='failed', error=result.error or reason)
-                        await self.store.save_workflow_run(continuation)
+                        await ctx.save_owned_run(continuation)
                         await self.store.task_status(task_id, 'failed', 'Recovery needs your input; see attempt history', expected=('active',))
                         return
                 else:

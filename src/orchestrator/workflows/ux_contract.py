@@ -82,6 +82,8 @@ def parse_ux_record(text, expected_kind):
 
 
 def validate_applicability(record):
+    if not isinstance(record, dict):
+        raise ValueError('Applicability must be an object')
     if record.get('impact') not in {'material', 'exempt', 'unresolved'}:
         raise ValueError('Applicability impact must be material, exempt or unresolved')
     for key in ('rationale', 'assessed_scope'):
@@ -133,6 +135,54 @@ def validate_ux_plan(record):
     if missing:
         raise ValueError('Criteria unlinked to decisions: ' + ', '.join(sorted(missing)))
     return criteria
+
+
+def validate_plan_lineage(record, previous):
+    """Reconcile every preceding requirement before replacing a complete plan."""
+    if not previous:
+        if any('predecessor' in row for row in record['criteria']):
+            raise ValueError('Initial criteria cannot claim predecessors')
+        return
+    old = {row['id']: row for row in previous['record']['criteria']}
+    new = {row['id']: row for row in record['criteria']}
+    rows = objects(record.get('reconciliation'), 'preceding criterion reconciliation')
+    seen = set()
+    for row in rows:
+        cid = identifier(row.get('id'), 'preceding criterion ID')
+        if cid not in old or cid in seen:
+            raise ValueError('Unknown or duplicate preceding criterion: ' + cid)
+        seen.add(cid)
+        content(row.get('rationale'), 'criterion lineage rationale')
+        disposition = row.get('disposition')
+        if disposition == 'retained':
+            if cid not in new or any(new[cid].get(k) != old[cid].get(k)
+                                     for k in ('statement', 'applicable', 'reason')):
+                raise ValueError('Retained criterion changed: ' + cid)
+        elif disposition == 'refined':
+            if cid not in new:
+                raise ValueError('Refinement must preserve criterion ID: ' + cid)
+        elif disposition == 'replaced':
+            target = identifier(row.get('replacement_id'), 'replacement criterion ID')
+            if cid in new or target not in new or new[target].get('predecessor') != cid:
+                raise ValueError('Replacement requires a new ID linked to predecessor: ' + cid)
+        elif disposition == 'removed':
+            if cid in new:
+                raise ValueError('Removed criterion still present: ' + cid)
+        else:
+            raise ValueError('Expected retained, refined, replaced or removed criterion disposition')
+    if seen != old.keys():
+        raise ValueError('Missing preceding criterion reconciliation: ' + ', '.join(sorted(old.keys() - seen)))
+    for row in new.values():
+        if row['id'] in old and row.get('predecessor') == old[row['id']].get('predecessor'):
+            continue
+        if 'predecessor' in row and not any(r.get('replacement_id') == row['id']
+                and r['id'] == row['predecessor'] and r['disposition'] == 'replaced' for r in rows):
+            raise ValueError('Unreconciled predecessor: ' + row['id'])
+
+
+def assessed_directions(ctx):
+    return {key: ctx.variables.get(key) for key in
+            ('task_description', 'plan', 'investigation', 'feedback_plan', 'approved_plan')}
 
 
 def validate_criterion_mapping(record, criteria):
@@ -199,6 +249,9 @@ def require_ux_ready(ctx, purpose):
     state = state_for(ctx)
     if state.get('assessed_request') != ctx.variables.get('task_description'):
         raise ValueError('Request changed since UX assessment; reassess before affected edits')
+    if (ctx.variables.get('_ux_workflow') not in {'feature', 'ui-small'}
+            and state.get('assessed_directions') != assessed_directions(ctx)):
+        raise ValueError('Implementation directions changed since UX assessment; reassess before affected edits')
     assessment = state.get('applicability') or {}
     if assessment.get('impact') == 'exempt':
         validate_applicability(assessment)
@@ -235,7 +288,11 @@ def protocol(kind):
         return common + ('kind is plan for material work, or applicability for a source-supported exemption. '
             + applicability + 'For plan place these applicability fields inside applicability. '
             'A plan has criteria:[{id:"UX-1",statement:"observable outcome",applicable:true}] '
-            '(false requires reason; replacements include predecessor). dimensions is an object with keys '
+            '(false requires reason; replacements include predecessor). For a preceding plan include reconciliation '
+            'covering every old ID with id, disposition (retained, refined, replaced, removed), rationale, and replacement_id '
+            'for replacements. Retained statements and applicability must be unchanged. Replacements use new IDs. '
+            'Refinement/removal/replacement needs renewed feature developer approval or ui-small scope recovery. '
+            'dimensions is an object with keys '
             + ', '.join(DIMENSIONS) + '. Each dimension has decision (concrete choices, placement and reasons), '
             'criterion_ids (array), or not_applicable:true and a specific reason. Include primary users/tasks, '
             'existing source assessment, ordered layout/interaction proposal, component rationale, primary/secondary/'
@@ -335,10 +392,15 @@ async def begin_attempt(ctx, step, kind):
         attempt['supersedes'] = previous['id']
         if previous['outcome'] in {'assessing', 'planning'}:
             previous.update(outcome='blocked', missing_requirements=['Superseded by an explicit new assessment attempt'])
+    if kind == 'review_mapping':
+        namespace = step.output_key.removesuffix('_text')
+        ctx.variables[namespace + '_decision'] = None
+        ctx.variables[namespace + '_commit'] = None
     state['artifacts'].append(attempt)
     state['active_execution'] = eid
     if kind in {'plan', 'applicability'}:
         state['assessed_request'] = ctx.variables.get('task_description')
+        state['assessed_directions'] = assessed_directions(ctx)
         state['active_plan_id'] = None
         state['applicability'] = None
     ctx.variables['ux_contract'] = state
@@ -352,7 +414,12 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
     state = copy.deepcopy(state_for(ctx))
     attempt = next(a for a in state['artifacts'] if a['id'] == attempt_id)
     if state.get('active_execution') != _execution.get() or attempt['execution_id'] != _execution.get() or attempt['outcome'] not in {'assessing', 'planning'}:
+        if kind == 'review_mapping':
+            namespace = step.output_key.removesuffix('_text')
+            result.output[namespace + '_decision'] = None
+            result.output[namespace + '_commit'] = None
         return gate_failure(ctx, step.step_id, 'Stale or terminal UX attempt cannot be promoted', result.output)
+    baseline = copy.deepcopy(state)
     try:
         if not result.success:
             raise ValueError(result.error or 'Assignment unavailable')
@@ -370,10 +437,24 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
             state['applicability'] = {**applicability, 'artifact_id': attempt_id,
                                       'source_snapshot': attempt['source_snapshot']}
             if record['kind'] == 'plan':
-                state['criteria'] = validate_ux_plan(record)
+                state['criteria'] = copy.deepcopy(validate_ux_plan(record))
+                previous = next((a for a in reversed(state['artifacts'])
+                    if a['id'] != attempt_id and a['kind'] == 'plan' and a['outcome'] == 'complete'), None)
+                # Include developer-approved refinements, not just the original UX prose.
+                validate_plan_lineage(record, {'record': {'criteria': baseline['criteria']}} if previous else None)
+                if previous and any(r['disposition'] != 'retained' for r in record['reconciliation']):
+                    if ctx.variables['_ux_workflow'] != 'feature':
+                        raise ValueError('Changed UX requirements require scope recovery before implementation')
+                    result.output['approved_plan'] = ''
+                    if ctx.variables.get('plan_approval'):
+                        result.output['plan_approval'] = {**ctx.variables['plan_approval'], 'status': 'rerouting'}
+                state['plan_lineage'] = {'predecessor_plan_id': previous['id'] if previous else None,
+                                         'reconciliation': record.get('reconciliation', [])}
                 state['active_plan_id'] = attempt_id
                 attempt['outcome'] = 'complete'
             elif record['impact'] == 'exempt':
+                if any(a['kind'] == 'plan' and a['outcome'] == 'complete' for a in state['artifacts']):
+                    raise ValueError('A preceding UX plan cannot be discarded through exemption; use scope recovery')
                 state['active_plan_id'] = None
                 state['criteria'] = []
                 attempt['outcome'] = 'exempt'
@@ -437,7 +518,20 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
         if await task_snapshot(ctx, require_clean=False) != attempt['source_snapshot'] and (kind != 'implementation_mapping' or getattr(step, 'role', None) != 'implementer'):
             raise ValueError('Source changed during read-only UX evidence assignment')
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as exc:
-        attempt['outcome'] = 'blocked' if (state.get('applicability') or {}).get('impact') in {'material', 'unresolved'} and kind == 'applicability' else 'incomplete'
+        # Roll back the projection, retaining invalid output only in attempt history.
+        failed_record = attempt.get('record')
+        state = baseline
+        attempt = next(a for a in state['artifacts'] if a['id'] == attempt_id)
+        if failed_record is not None:
+            attempt['record'] = failed_record
+        if failed_record and failed_record.get('material_question'):
+            state['applicability'] = {**(state.get('applicability') or {}), 'impact': 'unresolved'}
+        if kind == 'review_mapping':
+            namespace = step.output_key.removesuffix('_text')
+            result.output[namespace + '_decision'] = None
+            result.output[namespace + '_commit'] = None
+        impact = failed_record.get('impact') if failed_record else None
+        attempt['outcome'] = 'blocked' if kind == 'applicability' and impact in ('material', 'unresolved') else 'incomplete'
         attempt['missing_requirements'] = [str(exc)]
         if kind == 'plan':
             state['active_plan_id'] = None
@@ -449,6 +543,8 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
             result.output['ux_gate_failure']['requires_planning'] = True
         if kind == 'implementation_mapping':
             result.output['ux_gate_failure']['permitted_action'] = 'Continue requests read-only reconstruction of the missing mapping against retained commits; it does not rerun implementation.'
+    if result.success:
+        result.output['ux_gate_failure'] = None
     result.output['ux_contract'] = state
     return result
 
@@ -533,7 +629,7 @@ def validate_readonly_roles(workflow, roles):
     needed = {'reviewer'}
     if workflow.name in {'feature', 'ui-small'}:
         needed.add('senior-ux-designer')
-    if workflow.name == 'feature':
+    if workflow.name in {'feature', 'backend-feature', 'bugfix'}:
         needed.add('architect')
     for name in needed:
         role = roles.get(name)

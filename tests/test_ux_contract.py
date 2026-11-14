@@ -221,3 +221,184 @@ class UXScopeAndConsultationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.success)
         self.assertNotIn('ux-consult_commit', result.output)
         self.assertEqual(result.output['ux_consultation'], 'COMPLETE')
+
+
+class UXRevisionRecordTests(unittest.TestCase):
+    def test_nested_applicability_is_an_object(self):
+        for value in ([], None, 'material', True):
+            record = plan_record()
+            record['applicability'] = value
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'object'):
+                validate_ux_plan(record)
+
+    def test_replanning_reconciles_every_old_criterion(self):
+        from orchestrator.workflows.ux_contract import validate_plan_lineage
+        previous = {'record': plan_record()}
+        record = plan_record()
+        with self.assertRaisesRegex(ValueError, 'reconciliation'):
+            validate_plan_lineage(record, previous)
+        record['reconciliation'] = [{'id': 'UX-1', 'disposition': 'retained',
+                                     'rationale': 'The recovery requirement is unchanged.'}]
+        validate_plan_lineage(record, previous)
+        record['criteria'][0]['statement'] = 'Recovery can be hidden.'
+        with self.assertRaisesRegex(ValueError, 'Retained criterion changed'):
+            validate_plan_lineage(record, previous)
+        record['criteria'][0].update(id='UX-2', predecessor='UX-1')
+        record['reconciliation'][0].update(disposition='replaced', replacement_id='UX-2')
+        validate_plan_lineage(record, previous)
+        record['reconciliation'][0]['replacement_id'] = 'UX-3'
+        with self.assertRaisesRegex(ValueError, 'Replacement requires'):
+            validate_plan_lineage(record, previous)
+
+    def test_writable_architect_cannot_plan_before_applicability(self):
+        for name in ('backend-feature', 'bugfix'):
+            workflow = SimpleNamespace(ux_policy_version=1, name=name)
+            with self.subTest(workflow=name), self.assertRaisesRegex(ValueError, 'architect'):
+                validate_readonly_roles(workflow, {'reviewer': {'sandbox': 'read-only'},
+                                                 'architect': {'sandbox': 'workspace-write'}})
+
+
+class UXRevisionAttemptTests(unittest.IsolatedAsyncioTestCase):
+    asyncSetUp = UXAttemptTests.asyncSetUp
+    exempt = UXAttemptTests.exempt
+    async def test_malformed_plan_retains_raw_output_as_gate_failure(self):
+        step = SimpleNamespace(step_id='ux-assess', output_key='ux_assessment')
+        aid = await begin_attempt(self.ctx, step, 'plan')
+        record = plan_record()
+        record['applicability'] = []
+        raw = response(record)
+        result = await finish_attempt(self.ctx, step, 'plan', aid,
+                                      StepResult(True, {'ux_assessment': raw}))
+        self.assertFalse(result.success)
+        self.assertEqual(result.output['ux_assessment'], raw)
+        self.assertEqual(result.output['ux_gate_failure']['owning_step'], 'ux-assess')
+        self.assertEqual(result.output['ux_contract']['artifacts'][-1]['outcome'], 'incomplete')
+
+    async def test_failed_review_revokes_approval_and_preserves_handoffs(self):
+        await self.exempt()
+        self.ctx.variables.update(review_decision='approved', review_commit='snapshot')
+        step = SimpleNamespace(step_id='review', output_key='review_text')
+        aid = await begin_attempt(self.ctx, step, 'review_mapping')
+        self.assertIsNone(self.ctx.variables['review_decision'])
+        result = await finish_attempt(self.ctx, step, 'review_mapping', aid,
+            StepResult(True, {'review_text': 'APPROVED', 'review_decision': 'approved', 'review_commit': 'snapshot'}))
+        self.assertFalse(result.success)
+        self.assertIsNone(result.output['review_decision'])
+        self.assertIsNone(result.output['review_commit'])
+        self.assertEqual(result.output['ux_contract']['handoffs'], [])
+
+    async def test_snapshot_failure_does_not_promote_advice(self):
+        await self.exempt()
+        state = self.ctx.variables['ux_contract']
+        state['pending_consultation'] = {'question': 'Which action is primary?', 'criterion_ids': [],
+                                        'source_commit': 'snapshot', 'plan_id': None}
+        step = SimpleNamespace(step_id='ux-consult', output_key='ux_consultation')
+        aid = await begin_attempt(self.ctx, step, 'consultation')
+        record = {'version': 1, 'kind': 'consultation', 'question': 'Which action is primary?',
+                  'criterion_ids': [], 'advice': 'Keep recovery beside the blocker.', 'source': ['view.py:1'],
+                  'recommendations': [{'id': 'R1', 'advice': 'Expose recovery.', 'required': True}]}
+        with patch('orchestrator.workflows.ux_contract.task_snapshot', AsyncMock(return_value='changed')):
+            result = await finish_attempt(self.ctx, step, 'consultation', aid,
+                StepResult(True, {'ux_consultation': response(record), 'consultation_commit': 'snapshot'}))
+        self.assertFalse(result.success)
+        self.assertEqual(result.output['ux_contract']['consultations'], [])
+        self.assertNotIn('ux-consult_commit', result.output)
+        self.assertEqual(result.output['ux_contract']['artifacts'][-1]['record'], record)
+
+    async def test_changed_architecture_invalidates_exemption(self):
+        self.ctx.variables['plan'] = 'Keep established API behavior.'
+        await self.exempt()
+        self.ctx.variables['plan'] = 'Add a confirmation screen.'
+        with self.assertRaisesRegex(ValueError, 'directions changed'):
+            require_ux_ready(self.ctx, 'implementation')
+
+
+class UXPersistenceRevisionTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from orchestrator.state.store import StateStore, WorkflowRunRecord
+        from orchestrator.workflows.engine import WorkflowContext
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.store = StateStore(Path(directory.name) / 'state.db')
+        await self.store.init()
+        self.addAsyncCleanup(self.store.close)
+        self.record = WorkflowRunRecord('run', 'small-change', status='running',
+            state={'_operation_generation': 'operation-1', 'checkpoint': {'next_step': 'review'}})
+        await self.store.save_workflow_run(self.record)
+        self.record = await self.store.get_workflow_run('run')
+        self.ctx = WorkflowContext('run', None, self.store, None, {'_ux_policy_version': 1})
+        self.ctx._persist_revision = self.record.updated_at
+        self.ctx._persist_generation = 'operation-1'
+        token = _execution.set(None)
+        self.addCleanup(_execution.reset, token)
+
+    async def execution(self, eid, step='review', parent=None):
+        await self.store.write(
+            'INSERT INTO step_executions '
+            '(execution_id,run_id,step_id,attempt,parent_id,dependencies_json,status,created_at,updated_at) '
+            "VALUES (?,'run',?,1,?,'[]','active','now','now')", (eid, step, parent))
+
+    async def test_reloading_newer_record_cannot_rebase_old_context(self):
+        from orchestrator.workflows.engine import WorkflowContext
+        newer = WorkflowContext('run', None, self.store, None, {'_ux_policy_version': 1})
+        newer._persist_revision = self.record.updated_at
+        newer._persist_generation = 'operation-1'
+        await newer.save_owned_run(await self.store.get_workflow_run('run'))
+        with self.assertRaisesRegex(ValueError, 'ownership changed'):
+            await self.ctx.save_owned_run(await self.store.get_workflow_run('run'))
+
+    async def test_generation_is_checked_even_with_matching_timestamp(self):
+        await self.store.write("UPDATE workflow_runs SET state_json=? WHERE run_id='run'",
+            (json.dumps({'_operation_generation': 'operation-2'}),))
+        with self.assertRaisesRegex(ValueError, 'ownership changed'):
+            await self.ctx.save_owned_run(await self.store.get_workflow_run('run'))
+
+    async def test_new_root_with_different_step_invalidates_delayed_child(self):
+        await self.execution('root-1', 'validate')
+        await self.execution('child-1', 'ux-consult', 'root-1')
+        await self.execution('root-2', 'review')
+        token = _execution.set('child-1')
+        try:
+            with self.assertRaisesRegex(ValueError, 'superseded'):
+                await self.ctx.save_owned_run(self.record)
+        finally:
+            _execution.reset(token)
+
+    async def test_terminal_attempt_cannot_persist_delayed_success(self):
+        await self.execution('child')
+        await self.store.write("UPDATE step_executions SET status='failed' WHERE execution_id='child'")
+        token = _execution.set('child')
+        try:
+            with self.assertRaisesRegex(ValueError, 'Terminal execution'):
+                await self.ctx.save_owned_run(self.record)
+        finally:
+            _execution.reset(token)
+
+
+class UXChildContinuationTests(unittest.TestCase):
+    def test_failed_child_gate_resumes_at_its_owner(self):
+        from orchestrator.state.store import WorkflowRunRecord
+        from orchestrator.workflows.engine import Workflow, continuation_checkpoint
+        from orchestrator.workflows.steps import AssignStep
+        workflow = Workflow('feature', ux_policy_version=1, steps=[
+            AssignStep('review', role='reviewer', message_template='Review'),
+            AssignStep('ux-consult', role='senior-ux-designer', message_template='Consult'),
+            AssignStep('validate', role='qa', message_template='Validate')])
+        for owner in ('review', 'ux-consult'):
+            record = WorkflowRunRecord('run', 'feature', status='failed', state={
+                'checkpoint': {'next_step': 'validate', 'iteration': 5, 'ux_policy_version': 1,
+                               'variables': {'ux_gate_failure': {'owning_step': owner,
+                                              'mapping_kind': 'review_mapping' if owner == 'review' else 'consultation'}}}})
+            with self.subTest(owner=owner):
+                self.assertEqual(continuation_checkpoint(workflow, record)['next_step'], owner)
+
+    def test_validation_cannot_resume_over_an_unfinished_child(self):
+        from orchestrator.workflows.validation import FinalValidationStep
+        failure = {'owning_step': 'ux-consult', 'requirement': 'Advice is incomplete',
+                   'mapping_kind': 'consultation'}
+        # No cwd, agents or environment: the gate must stop before accessing them.
+        ctx = SimpleNamespace(variables={'ux_gate_failure': failure})
+        import asyncio
+        result = asyncio.run(FinalValidationStep(step_id='validate', reviews=[]).execute(ctx))
+        self.assertFalse(result.success)
+        self.assertEqual(result.output['ux_gate_failure'], failure)

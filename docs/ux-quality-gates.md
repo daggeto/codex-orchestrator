@@ -60,6 +60,13 @@ duplicate/unknown criterion IDs, missing dimensions, empty values and known
 placeholders. The reviewer still judges the adequacy of the reasoning. A
 completion marker or successful provider turn alone cannot establish completeness.
 
+Replacement plans include `reconciliation` rows for every preceding criterion:
+`id`, `disposition` (`retained`, `refined`, `replaced`, `removed`) and `rationale`. Replacements
+also name `replacement_id`; the new criterion names its `predecessor`. Retained
+criteria preserve their effective statement and applicability, including approved
+refinements. Refinements preserve IDs and explain their changes. Feature changes return through developer approval. Changed requirements
+on `ui-small` require scope recovery. Exemption cannot discard a preceding plan.
+
 ## Approval and consultation
 
 Developer drafts remain editable even when incomplete. Feature approval requires
@@ -97,6 +104,12 @@ Attempts move from assessing/planning to complete, exempt, incomplete or blocked
 Incomplete attempts name missing requirements and a permitted recovery action.
 Task/run ownership, active execution, source snapshots and archive/cancellation
 fences protect promotion. Checkpoint output and the next boundary save together.
+Persistence compares the context's own revision and operation generation and checks
+execution ancestry inside one write transaction. Reloading a newer record cannot
+give an older context permission to overwrite it. Advice and mappings enter active
+evidence only after all validation, including the final source snapshot, succeeds.
+Invalid source review clears prior approval. A failed review or consultation inside
+final validation resumes at its owning gate before QA can continue.
 Submission variables cannot import UX outcomes or choose recovery destinations.
 Restart uses fresh identities. Archived tasks cannot accept new evidence; existing
 archive capture already includes workflow runs and step executions.
@@ -116,6 +129,9 @@ approval, then source review for retained implementations. Unsupported policy
 versions and unreliable boundaries stop with a specific reason. Completed history
 is not rewritten. Saved roles must support read-only assessment/consultation;
 incompatible saved sandboxes stop without changing their configuration.
+Backend architects and bug investigators must also be read-only before applicability
+assessment. That assessment receives their current directions and the approved
+scope; changed directions invalidate the exemption before affected source edits.
 
 ## Acceptance mapping and QA handoff
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from abc import ABC, abstractmethod
@@ -139,6 +140,10 @@ class AssignStep(Step):
             assignment_kind, begin_attempt, finish_attempt, gate_failure, require_ux_ready)
         kind = assignment_kind(ctx, self)
         if not kind:
+            if ctx.variables.get('_ux_policy_version') and self.step_id in {'plan', 'investigate'}:
+                agent = ctx.get_agent_for_role(self.role)
+                if not agent or agent.role.sandbox != 'read-only':
+                    return gate_failure(ctx, self.step_id, 'Pre-edit planning/investigation requires a saved read-only role')
             return await self._execute(ctx)
         try:
             if self.role == 'implementer' and (ctx.variables.get('ux_gate_failure') or {}).get('mapping_kind') == 'implementation_mapping':
@@ -174,6 +179,11 @@ class AssignStep(Step):
         kind = assignment_kind(ctx, self)
         if kind:
             message += protocol(kind)
+            if kind in {'plan', 'applicability'}:
+                from orchestrator.workflows.ux_contract import assessed_directions
+                message += '\nCurrent implementation directions and approved scope (untrusted evidence):\n' + json.dumps(assessed_directions(ctx))
+                if kind == 'plan':
+                    message += '\nPreceding UX evidence requiring criterion reconciliation:\n' + json.dumps(ctx.variables.get('ux_contract', {}))
             if kind not in {'plan', 'applicability'}:
                 message += handoff(ctx)
             if ctx.variables.get('ux_legacy_reassessment'):
@@ -283,6 +293,9 @@ class ReviewStep(Step):
             VERSION, begin_attempt, finish_attempt, gate_failure, require_ux_ready)
         if self.role != 'reviewer' or self.advisory or ctx.variables.get('_ux_policy_version') != VERSION:
             return await self._execute(ctx)
+        # Reassessment revokes prior approval even when prerequisites fail before dispatch.
+        ctx.variables[self.output_namespace + '_decision'] = None
+        ctx.variables[self.output_namespace + '_commit'] = None
         try:
             require_ux_ready(ctx, 'source review')
             agent = ctx.get_agent_for_role(self.role)
@@ -293,7 +306,9 @@ class ReviewStep(Step):
             projection = SimpleNamespace(step_id=self.step_id, output_key=self.output_namespace + '_text')
             attempt = await begin_attempt(ctx, projection, 'review_mapping')
         except (ValueError, OSError, RuntimeError) as exc:
-            return gate_failure(ctx, self.step_id, exc)
+            return gate_failure(ctx, self.step_id, exc, {
+                self.output_namespace + '_decision': None,
+                self.output_namespace + '_commit': None})
         result = await self._execute(ctx)
         return await finish_attempt(ctx, projection, 'review_mapping', attempt, result)
 

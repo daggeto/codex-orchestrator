@@ -120,6 +120,10 @@ class FinalValidationStep(Step):
 
     async def execute(self, ctx):
         v = ctx.variables
+        if v.get('ux_gate_failure'):
+            failure = v['ux_gate_failure']
+            return StepResult(False, {'ux_gate_failure': failure},
+                              error='UX gate: ' + failure['requirement'])
         root = v['cwd']
         v.pop('validation_commit', None)
         async def stop(kind, reason, actions, checks=None):

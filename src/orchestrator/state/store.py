@@ -255,6 +255,7 @@ class StateStore(OwnershipStore):
                     await db.rollback()
                     return False
                 await db.commit()
+                rec.updated_at = timestamp
                 return True
             except BaseException:
                 await db.rollback()

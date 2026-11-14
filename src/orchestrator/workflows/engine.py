@@ -33,6 +33,8 @@ class WorkflowContext:
     variables: dict[str, Any] = field(default_factory=dict)
     _threads: dict[str, str] = field(default_factory=dict)  # "role:backend:step_id" -> thread_id
     _attached: set[str] = field(default_factory=set)
+    _persist_revision: str | None = None
+    _persist_generation: str | None = None
 
     async def persist(self):
         record = await self.store.get_workflow_run(self.run_id)
@@ -47,16 +49,39 @@ class WorkflowContext:
             return
         timestamp = datetime.now(timezone.utc).isoformat()
         async with self.store.transaction() as db:
+            # Check the execution and every parent inside the same write transaction.
+            # A newer root operation also supersedes children with different step IDs.
+            eid = _execution.get() or self.variables.get('_last_execution')
+            while eid:
+                cursor = await db.execute('SELECT rowid AS sequence,* FROM step_executions WHERE execution_id=?', (eid,))
+                execution = await cursor.fetchone()
+                if (not execution or execution['run_id'] != self.run_id
+                        or execution['task_id'] != self.variables.get('task_id')):
+                    raise ValueError('Workflow execution ownership changed before persistence')
+                cursor = await db.execute(
+                    'SELECT execution_id FROM step_executions WHERE run_id=? AND parent_id IS ? '
+                    'AND (? IS NULL OR step_id=?) ORDER BY rowid DESC LIMIT 1',
+                    (self.run_id, execution['parent_id'], execution['parent_id'], execution['step_id']))
+                latest = await cursor.fetchone()
+                if not latest or latest['execution_id'] != eid:
+                    raise ValueError('Newer workflow execution superseded this persistence operation')
+                if _execution.get() and execution['status'] != 'active':
+                    raise ValueError('Terminal execution cannot promote UX evidence')
+                eid = execution['parent_id']
             cursor = await db.execute(
                 "UPDATE workflow_runs SET status=?,config_json=?,state_json=?,updated_at=?,completed_at=? "
                 "WHERE run_id=? AND updated_at=? AND status IN ('running','accepted') "
+                "AND json_extract(state_json, '$._operation_generation') IS ? "
                 "AND NOT EXISTS (SELECT 1 FROM tasks WHERE task_id=? AND "
                 "(archived_at IS NOT NULL OR status IN ('cancelled','stopped','archived')))",
                 (record.status, json.dumps(record.config), json.dumps(record.state), timestamp,
-                 record.completed_at, self.run_id, record.updated_at, self.variables.get("task_id")))
+                 record.completed_at, self.run_id, self._persist_revision,
+                 self._persist_generation, self.variables.get("task_id")))
             if cursor.rowcount != 1:
                 raise ValueError("Workflow ownership changed; late UX output cannot replace saved evidence")
         record.updated_at = timestamp
+        self._persist_revision = timestamp
+        self._persist_generation = record.state.get('_operation_generation')
 
     async def acquire_thread(self, agent, step_id, cwd=None, model=None):
         # Role identity survives replacement of a stopped backend process.
@@ -308,6 +333,12 @@ def continuation_checkpoint(workflow, record):
     elif (workflow.ux_policy_version and failure.get('mapping_kind') == 'implementation_mapping'
             and checkpoint['next_step'] != 'ux-compatibility'):
         checkpoint['next_step'] = 'ux-mapping-recovery'
+    elif workflow.ux_policy_version and failure.get('owning_step'):
+        owner = {'ux-legacy-assessment': 'ux-compatibility'}.get(failure['owning_step'], failure['owning_step'])
+        if workflow.get_step(owner) is None:
+            raise ValueError('Failed UX child gate has no supported owning workflow step: ' + owner)
+        # Nested validation review/consultation must finish before QA can resume.
+        checkpoint['next_step'] = owner
     checkpoint['ux_policy_version'] = workflow.ux_policy_version
     step = checkpoint.get("next_step")
     if step != "__end__" and not workflow.get_step(step):
@@ -361,11 +392,12 @@ class WorkflowEngine:
                 raise ValueError("No accepted submission for this run")
         else:
             record = WorkflowRunRecord(
-                run_id=rid, workflow_name=workflow.name,
+                run_id=rid, workflow_name=workflow.name, status='accepted',
                 config={"variables": merged_vars},
             )
             if not await self._store.reserve_workflow_run(record):
                 raise ValueError("Workflow run ID already exists")
+            record = await self._store.get_workflow_run(rid)
         if continuing:
             checkpoint = continuation_checkpoint(workflow, record)
             ctx.variables = dict(checkpoint["variables"])
@@ -373,6 +405,9 @@ class WorkflowEngine:
         else:
             checkpoint = {"next_step": workflow.steps[0].step_id if workflow.steps else "__end__",
                           "iteration": 0, "variables": ctx.variables, "threads": {}}
+        ctx._persist_revision = record.updated_at
+        ctx._persist_generation = record.state.get('_operation_generation')
+        record.state['_operation_generation'] = uuid.uuid4().hex
         if workflow.name == "feature":
             record.config["plan_approval_policy"] = 1
             ctx.variables["_requires_plan_approval"] = True
@@ -387,7 +422,7 @@ class WorkflowEngine:
         record.completed_at = None
         record.state.update(phase="executing", required_roles=workflow.required_roles)
         iteration_limit = record.config.setdefault("iteration_limit", workflow.max_iterations)
-        await self._store.save_workflow_run(record)
+        await ctx.save_owned_run(record)
         self._active_runs[rid] = ctx
 
         step_results: list[tuple[str, StepResult]] = []
@@ -500,7 +535,7 @@ class WorkflowEngine:
             record.status = "interrupted"
             record.state.update(phase="interrupted", error="Service stopped during execution")
             record.state["final_variables"] = ctx.variables
-            await self._store.save_workflow_run(record)
+            await ctx.save_owned_run(record)
             await self._bus.publish("workflow.interrupted", {"run_id": rid}, source="engine")
             raise
         except Exception as e:
