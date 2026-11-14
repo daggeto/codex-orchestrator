@@ -62,15 +62,19 @@ async def navigation(request):
     workspaces = await store.rows('''SELECT w.*, (
         SELECT t.title FROM tasks t WHERE t.workspace_id=w.workspace_id
         ORDER BY t.created_at,t.task_id LIMIT 1
-    ) AS originating_task_title FROM workspaces w ORDER BY w.kind,w.path''')
+    ) AS originating_task_title FROM workspaces w
+    WHERE w.status NOT IN ('archiving', 'archived') ORDER BY w.kind,w.path''')
     for workspace in workspaces:
         workspace['archive'] = await store.one('SELECT * FROM archives WHERE workspace_id=? ORDER BY created_at DESC LIMIT 1', (workspace['workspace_id'],))
     return web.json_response({'repositories': await store.repositories(), 'workspaces': workspaces,
-        'tasks': await store.rows('''SELECT * FROM tasks WHERE archived_at IS NULL AND (
+        'tasks': await store.rows('''WITH eligible_tasks AS (
+            SELECT t.* FROM tasks t JOIN workspaces w ON w.workspace_id=t.workspace_id
+            WHERE t.archived_at IS NULL AND w.status NOT IN ('archiving', 'archived')
+        ) SELECT * FROM eligible_tasks WHERE (
             status='waiting_input' OR task_id IN (
                 SELECT task_id FROM (SELECT task_id, ROW_NUMBER() OVER (
                     PARTITION BY workspace_id ORDER BY created_at DESC,task_id DESC
-                ) AS position FROM tasks WHERE archived_at IS NULL) WHERE position<=20
+                ) AS position FROM eligible_tasks) WHERE position<=20
             )) ORDER BY created_at DESC,task_id DESC'''),
         'agents': await store.rows('SELECT agent_id,task_id,role,status,retired_at FROM agents WHERE task_id IS NOT NULL UNION SELECT a.agent_id,p.task_id,a.role,a.status,a.retired_at FROM task_agents p JOIN agents a USING(agent_id)')})
 
