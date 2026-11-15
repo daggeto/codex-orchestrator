@@ -68,7 +68,7 @@ COMMANDS = (
             "starts task-owned workflow agents, waits for the result, and prints the run ID. "
             "Uses the service's project directory unless --cwd is supplied. --workflow selects a workflow "
             "(small-change by default); --api-url selects another service port. Repeat --var/-v KEY=VALUE for inputs. "
-            "small-change uses implementer and reviewer at medium effort, combined review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. "
+            "small-change uses implementer and reviewer at medium effort, read-only UX applicability before edits, combined source review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. "
             "Small tasks have one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small; file count alone does not stop work. "
             "Migrations, new background services or recovery systems, substantial contract or architectural changes, "
@@ -84,6 +84,7 @@ COMMANDS = (
             "Legacy workflow runs without an owning task must restart as workspace tasks. "
             "Checkouts reserved for a local-main merge or merge recovery reject task execution. "
             "Feature includes UX and technical planning followed by mandatory developer plan approval in the web task page. "
+            "Feedback planning, backend architecture and bug investigation require saved read-only roles before applicability assessment. Startup recovery reserves the stopped task and run before assessment or retained-commit review; it does not replay interrupted mutations. "
             "Plans show short section summaries with expandable details; approval passes the complete saved plan to implementers. "
             "The readable plan remains available if preparation fails; feedback can return it to planning. "
             "Planning accepts existing uncommitted edits and binds approval to checkout contents. Implementation handoff, source review, and specialist consultation bind to the task commit, preserve unrelated working edits, and inspect committed content; final QA runs on the selected checkout including local edits, and publication pushes only approved commits. Existing local edits do not block workflow stages. "
@@ -139,7 +140,7 @@ COMMANDS = (
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
             "scope-options prepares structured task splits without editing or checks; the dashboard previews explicit follow-up launches with publication disabled. Feedback approval selects a source-assessed local workflow; feedback-feature, feedback-ui-small and feedback-backend-feature preserve feedback isolation. feedback-implementation adds a read-only planner with structured scope escalation to small-change after explicit Feedback Loop approval, requires an isolated Orch worktree, and retains changes for review without publication or live-service restart. "
             "Its approval guard ignores surrounding prompt whitespace and reports the specific approval or isolation mismatch. "
-            "small-change implements directly, combines correctness and usability review, permits up to 10 source revisions, "
+            "small-change first records a read-only reviewer UX applicability assessment; a justified exemption permits implementation and correctness/usability review with up to 10 source revisions, "
             "and generates its summary without another model call. It never publishes. small-change and ui-small "
             "require one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small and continue if those conditions hold. "
@@ -157,7 +158,7 @@ COMMANDS = (
             "Feedback can return to planning even when checkout validation fails. "
             "Existing uncommitted edits do not block planning; approval detects checkout content changes. Recovered plans without an initial snapshot "
             "capture the current checkout on explicit approval and verify it again before implementation. "
-            "In every implementation flow the reviewer owns source approval and checks the request against all supplied UX and architecture criteria. "
+            "In every implementation flow the reviewer owns source approval. UX applicability or planning is required before edits; versioned records preserve criterion mappings through planning, approval, implementation, consultation, review and repairs. Missing records stop with retained evidence; legacy runs receive explicit reassessment. Developer drafts may be incomplete, but feature approval requires complete current criterion coverage. "
             "Revisions, including source revisions after QA repairs, return directly to the reviewer until approval, subject to revision and step limits. "
             "Before final QA, the implementer prepares checkout-local dependencies and correct Python imports, supplies tool paths, and preserves source and existing edits. Dependency/import-path-only QA blockers permit one setup repair and fresh check pass per cycle without a new source commit. In-scope source, manifest or lockfile blockers from setup or QA use the existing three-round repair budget, then fresh source approval, preparation and QA; external or persistent setup blockers stop with recovery guidance. Installation and testing restrictions still apply. "
             "Unclear decisions stop without requesting implementation; unchanged rejected commits stop with the implementer report. "
@@ -217,7 +218,7 @@ COMMANDS = (
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
             "Before QA, the implementer prepares checkout-local dependencies and Python source resolution and hands off tool paths. Dependency/import-path-only blockers permit one setup repair per validation cycle without a source commit. In-scope source, manifest or lockfile blockers from setup or QA enter the existing bounded implementation repair and source review path before fresh preparation and QA; installation restrictions remain in force. "
-            "ui-small adds a brief UX plan, reviewer-owned approval, optional advisory UX reporting, and up to 10 source revision rounds; backend-feature omits UX stages and discloses UI edits. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; repeated failures or unresolved blockers stop with task-page recovery guidance. Publication is opt-in for feature/backend-feature and "
+            "ui-small adds a brief UX plan, reviewer-owned approval, optional advisory UX reporting, and up to 10 source revision rounds; backend-feature assesses UX applicability after architecture and before implementation; material UX impact stops with ui-small/feature scope proposals. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; repeated failures or unresolved blockers stop with task-page recovery guidance. Publication is opt-in for feature/backend-feature and "
             "required for pr-completion. The monitor remains read-only.",
             ("make dev", 'make dev ARGS="--port 5174"')),
     Command("preview", "Serve the production web build locally.", "npm", ("run", "preview"),

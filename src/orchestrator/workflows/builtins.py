@@ -366,10 +366,16 @@ def research_workflow() -> Workflow:
     )
 
 
+def _completion_mapping_recovery():
+    from orchestrator.workflows.ux_contract import UXMappingRecoveryStep
+    return UXMappingRecoveryStep()
+
+
 def pr_completion_workflow() -> Workflow:
     """Complete committed branch work, repairing CI failures after review."""
     return Workflow(
         name="pr-completion",
+        ux_policy_version=1,
         review_policy="reviewer-v1",
         publication_policy="required",
         description="Review → existing/new PR/MR → poll CI → repair/review/push until green",
@@ -382,11 +388,21 @@ def pr_completion_workflow() -> Workflow:
             PublishCompletionStep(step_id="publish", name="Push Approved PR/MR Changes"),
             MonitorCompletionStep(step_id="monitor", name="Monitor Latest Commit CI"),
             RepairCompletionStep(step_id="repair", name="Diagnose and Repair CI or Review Feedback"),
+            _completion_mapping_recovery(),
         ],
     )
 
 
 def _final_checks(workflow):
+    from orchestrator.workflows.ux_contract import UXApplicabilityStep, UXCompatibilityStep, UXMappingRecoveryStep
+    workflow.ux_policy_version = 1
+    if workflow.name not in {'feature', 'ui-small'}:
+        boundary = 'fix' if workflow.name == 'bugfix' else 'implement'
+        index = next(i for i, step in enumerate(workflow.steps) if step.step_id == boundary)
+        workflow.steps.insert(index, UXApplicabilityStep())
+    first_step = workflow.steps[0].step_id
+    workflow.steps.insert(0, UXMappingRecoveryStep())
+    workflow.steps.insert(0, UXCompatibilityStep(first_step=first_step))
     workflow.review_policy = "reviewer-v1"
     workflow.initial_variables.setdefault('ux_assessment', 'No separate UX plan supplied; use applicable request criteria.')
     workflow.initial_variables.setdefault('plan', 'No separate architecture plan supplied; preserve existing contracts.')
@@ -493,15 +509,15 @@ def backend_feature_workflow():
     workflow.name = 'backend-feature'
     workflow.description = 'Backend feature: architecture plan → implement ⇄ reviewer approval → final checks → optional publication'
     workflow.steps = [s for s in workflow.steps if s.step_id not in {'ux-assess', 'ux-consult', 'ux-report', 'final-ux-gate'}]
-    workflow.initial_variables['ux_assessment'] = 'Backend task: no dedicated UX plan. Disclose any necessary UI changes and pending UX validation.'
+    workflow.initial_variables['ux_assessment'] = 'Backend task: reviewer applicability assessment is required before edits; material UX decisions require scope recovery.'
     for step in workflow.steps:
         if isinstance(step, AssignStep):
-            step.message_template += '\nIdentify UI changes and their rationale. Dedicated UX assessment was not performed.'
+            step.message_template += '\nPreserve the reviewer applicability decision. Stop new material UI decisions before affected edits; do not self-exempt.'
         if step.step_id == 'review':
             step.on_approve = 'done'
             step.consultation_routes = {'CONSULT_ARCHITECT': 'architect-consult'}
             step.review_template = step.review_template.replace('CONSULT_UX or CONSULT_ARCHITECT', 'CONSULT_ARCHITECT')
-            step.review_template += '\nNo UX specialist is assigned. Review applicable usability criteria yourself and disclose pending UX validation. Do not request UX consultation or a final UX report.'
+            step.review_template += '\nNo UX specialist is assigned. Material UX impact requires scope recovery to ui-small or feature before edits. Preserve the justified exemption and pending UX validation. Do not request UX consultation or a final UX report.'
     return _final_checks(workflow)
 
 

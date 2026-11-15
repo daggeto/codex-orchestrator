@@ -163,3 +163,10 @@ Manual acceptance, after the updated service is started by the operator:
 
 Automated regression coverage is in `tests/test_feedback_routing.py`; execution is
 separate from implementation and follows the repository's explicit-request rule.
+Approved feedback implementation passes the original brief and planner directions
+together to a read-only reviewer UX applicability assessment before editing. A
+source-supported exemption permits the existing small-change cycle. Material UX
+impact saves actionable ui-small/feature scope proposals and stops; uncertainty
+cannot establish exemption. Planner directions never authorize broader scope,
+publication, browser checks or live-service changes. Missing UX records remain
+protocol failures with retained evidence. See [UX quality gates](ux-quality-gates.md).

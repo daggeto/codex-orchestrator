@@ -105,7 +105,7 @@ class WorkflowRecovery:
                             continue
                         checkpoint['variables']['_plan_action'] = {'action': 'assess'}
                         run.state.update(checkpoint=checkpoint, phase='accepted', error=None)
-                        if not await store.claim_workflow_continuation(run):
+                        if not await store.claim_workflow_continuation(run, expected_task_revision=task['updated_at']):
                             continue
                         run.status = 'accepted'
                         job = self.orch.tasks.schedule(task['task_id'], self.orch.tasks.execute(task['task_id'], continuation=run))
@@ -119,6 +119,13 @@ class WorkflowRecovery:
                         if checkpoint and checkpoint.get('iteration', 0) >= run.config.get('iteration_limit', workflow.max_iterations):
                             continue
                         mode = 'review' if prior and prior['result'].get('repair_commit') else 'recover' if checkpoint and workflow.get_step(checkpoint.get('next_step')) else True
+                        # Reserve assessment/review, never replay the interrupted
+                        # mutating step. CAS also queues the owning task atomically.
+                        run.state.update(phase='accepted')
+                        if not await store.claim_workflow_continuation(run, expected_task_revision=task['updated_at']):
+                            continue
+                        run.status = 'accepted'
+                        run.completed_at = None
                         job = self.orch.tasks.schedule(task['task_id'], self.orch.tasks.execute(task['task_id'], continuation=run, assistance_only=mode))
                 await job  # Serialize startup recovery; no burst of model agents.
             except asyncio.CancelledError:

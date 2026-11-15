@@ -45,7 +45,7 @@ group is collapsed. Generic Continue
 cannot skip approval. Startup may assess a blocked approval and refresh planning,
 but does not approve implementation or replay interrupted mutations. Other
 interrupted accepted operations use explicit workflow recovery. Old unfinished feature
-runs require restart under the new policy. Completed historical records stay intact.
+runs pass through explicit UX compatibility reassessment and developer approval. Completed historical records stay intact.
 
 ## Manual acceptance (not executed during implementation)
 
@@ -110,3 +110,16 @@ or repository policy prohibits them.
 Regression cases for setup and QA routing, saved-stop recovery, external blockers,
 repair limits and missing repair commits are in `tests/test_validation_recovery.py`.
 They have not been run in this implementation session.
+## UX evidence prerequisites
+
+Feature approval also validates the current versioned UX artifact and the draft's
+`architecture_mapping` record. Saving or discussing an incomplete draft remains
+allowed. Approval identifies missing criterion IDs and retains the draft so it can
+be corrected or sent back through the existing planning controls. Approved changes
+retain criterion IDs, reasons and prior statements. Approval and subsequent source
+assignments must agree on both artifact identity and draft revision.
+
+Known policy-zero continuations with retained implementation receive explicit UX
+reassessment, planning and fresh developer approval before source review. This
+preserves existing commits and drafts without repeating implementation. Unsupported
+versions stop rather than inventing evidence. See [UX quality gates](ux-quality-gates.md).

@@ -266,9 +266,10 @@ async def _accept_continuation(request):
             if await _run(root, "git", "branch", "--show-current") != variables.get("task_branch"):
                 raise ValueError("The saved worktree is on a different branch")
             await _run(root, "git", "merge-base", "--is-ancestor", variables["task_baseline"], "HEAD")
-        if checkpoint["next_step"] == "validate" or (
+        if (checkpoint["next_step"] == "validate"
+            or (variables.get('validation_stop') and variables.get('ux_gate_failure')) or (
             workflow.review_policy and record.config.get("review_policy") != workflow.review_policy
-        ):
+        )):
             # Only an explicitly accepted Continue authorizes another QA pass.
             variables["validation_resume_request"] = token
         record.state["continuations"] = [*attempts, {

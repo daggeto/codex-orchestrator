@@ -65,17 +65,18 @@ async def accept(request):
             else:
                 mode = 'review' if incident['result'].get('repair_commit') else 'recover'
             run.state.update(checkpoint=checkpoint, phase='accepted')
+        accepted_at = now()
         async with orch.store.transaction() as db:
             queued = await db.execute("""UPDATE tasks SET status='queued',phase='Recovery accepted',completed_at=NULL,updated_at=?
                 WHERE task_id=? AND updated_at=? AND archived_at IS NULL AND status=?
                 AND EXISTS (SELECT 1 FROM workspaces w WHERE w.workspace_id=tasks.workspace_id AND w.status='active'
                   AND NOT EXISTS (SELECT 1 FROM workspace_leases l WHERE l.workspace_id=w.workspace_id))""",
-                (now(), tid, task['updated_at'], task['status']))
+                (accepted_at, tid, task['updated_at'], task['status']))
             if queued.rowcount != 1:
                 raise Conflict('Task or workspace changed while accepting recovery')
             if run:
-                saved = await db.execute("UPDATE workflow_runs SET status='accepted',state_json=?,updated_at=?,completed_at=NULL WHERE run_id=? AND updated_at=?",
-                    (json.dumps(run.state), now(), run.run_id, run.updated_at))
+                saved = await db.execute("UPDATE workflow_runs SET status='accepted',state_json=?,updated_at=?,completed_at=NULL WHERE run_id=? AND updated_at=? AND status=?",
+                    (json.dumps(run.state), accepted_at, run.run_id, run.updated_at, run.status))
                 if saved.rowcount != 1:
                     raise Conflict('Workflow changed while accepting recovery')
             await db.execute('INSERT INTO recovery_retry_requests (request_id,incident_id,task_id,created_at,updated_at) VALUES (?,?,?,?,?)',
@@ -83,6 +84,8 @@ async def accept(request):
             await db.execute("UPDATE workflow_recoveries SET status='superseded',updated_at=? WHERE incident_id=?", (now(), iid))
         if run:
             run.status = 'accepted'
+            run.updated_at = accepted_at
+            run.completed_at = None
         orch.tasks.schedule(tid, orch.tasks.execute(tid, continuation=run, assistance_only=mode,
             recovery_request={'request_id': token, 'incident_id': iid}))
         return web.json_response({'request_id': token, 'task_id': tid}, status=202)

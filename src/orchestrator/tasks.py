@@ -310,6 +310,9 @@ class TaskService:
                 saved = dict(continuation.state.get('checkpoint', {}).get('variables', {}))
                 saved.update(task_id=task_id, cwd=workspace['path'])
                 ctx = WorkflowContext(continuation.run_id, self.orch.registry, self.store, self.orch.bus, saved)
+                ctx._persist_revision = continuation.updated_at
+                ctx._persist_generation = continuation.state.get('_operation_generation')
+                continuation.state['_operation_generation'] = uuid.uuid4().hex
                 if assistance_only in {'recover', 'review'}:
                     from orchestrator.recovery_actions import recover_step
                     from orchestrator.workflows.steps import ReviewStep, StepResult, task_snapshot
@@ -319,6 +322,16 @@ class TaskService:
                     if step is None:
                         raise ValueError('Saved recovery step is unavailable')
                     roles = settings.get('roles') or {name: self.role({'role': name}) for name in workflow.required_roles}
+                    from orchestrator.workflows.ux_contract import validate_readonly_roles
+                    validate_readonly_roles(workflow, roles)
+                    ctx.variables['_ux_policy_version'] = workflow.ux_policy_version
+                    ctx.variables['_ux_workflow'] = workflow.name
+                    if workflow.ux_policy_version:
+                        from orchestrator.workflows.ux_contract import require_ux_ready
+                        require_ux_ready(ctx, 'retained recovery repair/review')
+                        continuation.status = 'running'
+                        continuation.state['phase'] = 'recovering'
+                        await ctx.save_owned_run(continuation)
                     team = await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                     ctx._threads = dict(checkpoint.get('threads', {}))
                     incident = await self.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (recovery_request['incident_id'],)) if recovery_request else (
@@ -347,11 +360,11 @@ class TaskService:
                                           iteration=checkpoint['iteration'] + 1)
                         continuation.status = 'accepted'
                         continuation.state.update(phase='accepted', error=None)
-                        await self.store.save_workflow_run(continuation)
+                        await ctx.save_owned_run(continuation)
                     else:
                         continuation.status = 'failed'
                         continuation.state.update(phase='failed', error=result.error or reason)
-                        await self.store.save_workflow_run(continuation)
+                        await ctx.save_owned_run(continuation)
                         await self.store.task_status(task_id, 'failed', 'Recovery needs your input; see attempt history', expected=('active',))
                         return
                 else:
@@ -362,6 +375,8 @@ class TaskService:
             if task['kind'] == 'workflow':
                 settings = task['settings']
                 roles = settings.get('roles') or {name: self.role({'role': name}) for name in self.orch.workflows[settings['workflow']].required_roles}
+                from orchestrator.workflows.ux_contract import validate_readonly_roles
+                validate_readonly_roles(self.orch.workflows[settings['workflow']], roles)
                 team = team if team is not None else await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                 variables = {**settings.get('variables', {}), 'task_description': task['prompt'],
                              'cwd': workspace['path'], 'workspace_resolved': True, 'task_id': task_id, 'workspace_kind': workspace['kind']}
