@@ -1,6 +1,5 @@
 import { Checkbox } from './ui/primitives/checkbox';
 import { NativeSelect } from './ui/primitives/native-select';
-import { Input } from './ui/primitives/input';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { get, post, submissionIdentity, clearSubmissionIdentity } from '../api';
@@ -13,18 +12,30 @@ import type { OperationAttempt } from '../operationState';
 import { useResource } from '../useResource';
 import type { Role, WorkflowDefinition, WorkspaceRecord } from '../types';
 
+const CODEX_MODELS = [
+  'gpt-6.1-sol',
+  'gpt-6-astra',
+  'gpt-6.1-terra',
+  'gpt-6-sol',
+  'gpt-6-luna',
+  'gpt-5.6-sol',
+  'gpt-5.6-terra',
+  'gpt-5.6-luna',
+];
+
 export function TaskComposer({ workspace, stale = false }: { workspace: WorkspaceRecord; stale?: boolean }) {
   const navigate = useNavigate();
   const [kind, setKind] = useState('workflow');
   const [workflow, setWorkflow] = useState('small-change');
   const [role, setRole] = useState('');
-  const [model, setModel] = useState('');
-  const [effort, setEffort] = useState('');
+  const [model, setModel] = useState('gpt-6.1-sol');
+  const [effort, setEffort] = useState('medium');
   const [recipe, setRecipe] = useState('');
   const [isolation, setIsolation] = useState('auto');
   const [publish, setPublish] = useState(false);
   const workflows = useResource<{ workflows: WorkflowDefinition[] }>('/api/workflows', 0);
   const roles = useResource<{ roles: Role[] }>('/api/roles', 0);
+  const models = [...new Set([...CODEX_MODELS, ...(roles.data?.roles.flatMap(item => item.model ? [item.model] : []) || [])])];
   const recipes = useResource<{ skills: { name: string; roles: string[] }[] }>('/api/skills', 0);
   const operation = useOperation<Record<string, unknown>>(`workspace:${workspace.workspace_id}:task`, 'task');
   const [recovering, setRecovering] = useState(false);
@@ -75,7 +86,7 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
           {selectedWorkflow?.publication_policy === 'optional' && <label><Checkbox checked={publish} onCheckedChange={setPublish} />Create draft PR/MR</label>}
           {selectedWorkflow?.publication_policy === 'required' && <p>This workflow publishes the approved commits.</p>}</> : <>
           <label>Role<NativeSelect value={role} onChange={event => { setRole(event.target.value); setRecipe(''); }}><option value="">Default Codex</option>{roles.data?.roles.map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
-          <label>Model<Input value={model} onChange={event => setModel(event.target.value)} placeholder="Role default" /></label>
+          <label>Model<NativeSelect value={model} onChange={event => setModel(event.target.value)}><option value="">Role default</option>{models.map(value => <option key={value} value={value}>{value}</option>)}</NativeSelect></label>
           <label>Effort<NativeSelect value={effort} onChange={event => setEffort(event.target.value)}><option value="">Role default</option>{['low','medium','high','xhigh'].map(value => <option key={value}>{value}</option>)}</NativeSelect></label>
           <label>Recipe<NativeSelect value={recipe} onChange={event => setRecipe(event.target.value)}><option value="">None</option>{recipes.data?.skills.filter(item => !item.roles?.length || item.roles.includes(role)).map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
         </>}

@@ -46,6 +46,7 @@ COMMANDS = (
             "Local edits do not block Merge to main and remain uncommitted; Git rejects overwrites. The optional Commit and merge action generates messages using the configured commit_model "
             "(gpt-6-luna by default), commits captured tracked/untracked changes in both checkouts, then merges locally. "
             "Conflicts get up to three progressing recovery attempts within ten minutes (conflict-resolver uses gpt-6-luna, low effort by default); "
+            "the resolver retains task ownership but reads the captured Git conflicts without loading task attachments while the workspaces are reserved. "
             "missing capabilities can be installed in an isolated incident directory within that same budget. Task and merge pages retain attempt reports. "
             "The service verifies the edits and creates the merge commit. Unresolved conflicts are aborted safely; "
             "interrupted or unexpected edits retain recovery reservations. No automatic model escalation occurs. "

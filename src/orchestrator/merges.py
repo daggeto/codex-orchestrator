@@ -532,6 +532,10 @@ class MergeService:
             system_prompt='Resolve assigned Git merge conflicts with minimal edits, preserving both branches intent.')
         owner = await self.store.one('SELECT task_id FROM workflow_recoveries WHERE incident_id=?', (incident,))
         agent = await self.orch.registry.create_agent(role, task_id=owner['task_id'])
+        # Merge reservations deliberately block task attachment delivery. This
+        # agent works only from the captured Git stages, while retaining task
+        # ownership for its transcript and lifecycle tracking.
+        agent.attachment_resolver = None
         try:
             async with asyncio.timeout(210):
                 await self.orch.registry.start_agent(agent.agent_id)
