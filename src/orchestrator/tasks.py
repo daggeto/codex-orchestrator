@@ -119,18 +119,20 @@ class TaskService:
                     role = settings['roles'][name]
                     role.update({key: value for key, value in overrides.items() if key != 'config_overrides'})
                     role['config_overrides'].update(overrides.get('config_overrides', {}))
-                if workflow.name == 'feedback-implementation':
+                if (workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety'):
                     from orchestrator.workflows.feedback import RUNTIME_SAFETY
                     for role in settings['roles'].values():
                         role['system_prompt'] += '\n\n' + RUNTIME_SAFETY
                 variables = settings.setdefault('variables', {})
+                if ((workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                    raise ValueError('Feedback successors never publish')
                 if workflow.name in {'small-change', 'ui-small', 'feedback-implementation'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('This local workflow never publishes; select feature or backend-feature for PR/MR publication')
                 if workflow.publication_policy == 'optional':
                     variables.setdefault('create_mr', False)
                 if workflow.publication_policy == 'required' and str(variables.get('create_mr', True)).lower() in {'false','0','no'}:
                     raise ValueError('This workflow requires PR/MR publication')
-                if workflow.name == 'feedback-implementation' and (isolation != 'always' or workspace['kind'] != 'main'):
+                if workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis' and (isolation != 'always' or workspace['kind'] != 'main'):
                     raise ValueError('Feedback implementation must start from Orch Main with mandatory isolation')
                 isolate = isolation == 'always' or isolation == 'auto' and any(r['sandbox'] != 'read-only' for r in settings['roles'].values())
             else:
@@ -287,6 +289,8 @@ class TaskService:
                 if workflow.publication_policy in {'required', 'optional'}:
                     source = await self.store.workspace_record(task['workspace_id'])
                     variables = settings.setdefault('variables', {})
+                if ((workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                    raise ValueError('Feedback successors never publish')
                     if not variables.get('publication_source'):
                         variables['publication_source'] = await resolve_publication_identity(source['path'], variables)
                         await self.store.write('UPDATE tasks SET settings_json=? WHERE task_id=?', (json.dumps(settings), task_id))
@@ -373,8 +377,8 @@ class TaskService:
                 await self.store.write('UPDATE workflow_runs SET task_id=? WHERE run_id=?', (task_id, run.run_id))
                 result = await self.orch.engine.run(self.orch.workflows[settings['workflow']], variables, run.run_id, accepted=True, continuing=continuation is not None)
                 saved_run = await self.store.get_workflow_run(run.run_id)
-                if saved_run.state.get('phase') == 'waiting_for_plan_approval':
-                    await self.store.task_status(task_id, 'waiting_input', 'Plan approval needed')
+                if saved_run.state.get('phase') in {'waiting_for_plan_approval', 'waiting_for_scope_decision'}:
+                    await self.store.task_status(task_id, 'waiting_input', 'Scope decision needed' if saved_run.state.get('phase') == 'waiting_for_scope_decision' else 'Plan approval needed')
                     await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
                     return
                 await self.store.task_status(task_id, 'completed' if result.success else 'failed', 'Completed' if result.success else result.error or 'Workflow failed', expected=('active','waiting_input'))

@@ -49,8 +49,12 @@ async def presentation(orch, task, run):
             elif generated_error:
                 error = generated_error
     # This option carries the original scope, never planner-expanded implementation directions.
-    full = {'title': 'Start the full request in Feature', 'disposition': 'separate',
-        'workflow': 'feature', 'reason': 'Feature provides planning and developer approval for broader work.',
+    routing = variables.get('routing') or {}
+    recommended = routing.get('workflow', 'feature')
+    if recommended in {'small-change', 'ui-small'}:
+        recommended = 'feature'
+    full = {'title': 'Continue the full request in ' + recommended, 'disposition': 'separate',
+        'workflow': recommended, 'reason': routing.get('rationale') or 'Broader planning is needed; specialist relevance will be assessed before implementation.',
         'prompt': task['prompt'], 'context': 'Preserve the original approved scope and restrictions. Reassess the retained source report before implementation.',
         'required_inputs': []}
     full['id'] = hashlib.sha256(('full-feature:' + task['prompt']).encode()).hexdigest()[:20]
@@ -79,7 +83,7 @@ async def presentation(orch, task, run):
         'destination_path': destination['path'] if destination else None,
         'can_start': bool(destination and destination['status'] == 'active'
                           and Path(destination['path']).is_dir()
-                          and not task['archived_at'] and task['status'] in {'failed', 'interrupted', 'cancelled'}
+                          and not task['archived_at'] and task['status'] in {'failed', 'interrupted', 'cancelled', 'waiting_input'}
                           and run['status'] in {'failed', 'interrupted', 'cancelled', 'paused'}),
     }
 
@@ -138,7 +142,8 @@ async def accept(request):
         raise Conflict('Repository Main workspace is no longer available. Refresh and retry.')
     task = await orch.tasks.submit(
         destination['workspace_id'], prompt, 'workflow',
-        {'workflow': item['workflow'], 'variables': {'create_mr': False},
+        {'workflow': item['workflow'], 'feedback_safety': source['settings'].get('feedback_safety', source['settings']['workflow'].startswith('feedback-')),
+         'variables': {'create_mr': False, **({'routing': saved_variables(run)['routing']} if item.get('full_request') and saved_variables(run).get('routing') else {})},
          'scope_origin': {'task_id': task_id, 'run_id': run_id, 'suggestion_id': suggestion_id}},
         isolation='always', idempotency_key=key, copy_from_task_id=task_id)
     return web.json_response({'task_id': task['task_id']}, status=202)

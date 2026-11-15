@@ -32,9 +32,17 @@ PREPARE_ENVIRONMENT = (
     'Do not change global environments, configuration, permissions, live services or runtime data. '
     'Honor task/repository installation restrictions and approval denials. If installation is prohibited '
     'or unavailable, report blocked with the exact command/error and required recovery action. '
+    'For blocked reports include blocker_kind: installation for a missing declared dependency, '
+    'source_change when an in-scope source, manifest or lockfile repair is required, or external '
+    'for access, installation restrictions, approval denials or infrastructure. Never classify '
+    'a restriction or denial as source_change to bypass it. Do not make source repairs during setup. '
+    'A missing or incorrect dependency declaration is source_change, not installation. '
+    'The workflow will assign that repair separately; do not request additional user authorization '
+    'for an in-scope repair already covered by the task. '
     'This setup-only assignment does not require a commit. '
     'Previous validation evidence: {validation_environment_evidence}\n'
-    'Return ONLY JSON with status (ready, blocked, skipped), reason, action, commands '
+    'Return ONLY JSON with status (ready, blocked, skipped), blocker_kind (required when blocked: '
+    'installation, source_change, or external), reason, action, commands '
     '(an array of commands actually executed), and qa_instructions (a string specifying absolute '
     'interpreter/tool paths and command environment needed by QA). Use skipped only when all checks '
     'are explicitly prohibited or the repository defines none; explain why. '
@@ -136,6 +144,13 @@ class FinalValidationStep(Step):
             resume_request = v.pop('validation_resume_request', None)
             if resume_request:
                 # Only explicit Continue grants another bounded repair cycle.
+                # Retain the diagnosis for setup without treating old checks as
+                # evidence for this newly authorized QA attempt.
+                v['validation_environment_evidence'] = json.dumps({
+                    'previous_qa_report': v.get('validation_report'),
+                    'previous_setup_report': v.get('validation_environment_report'),
+                    'previous_stop': v.get('validation_stop'),
+                })
                 v.setdefault('validation_history', []).append({
                     'request_id': resume_request,
                     'attempts': [deepcopy(v.get(f'validation_attempt_{i}')) for i in range(MAX_VALIDATION_ATTEMPTS)],
@@ -171,7 +186,8 @@ class FinalValidationStep(Step):
                 v[key] = {'attempt_id': attempt_id, 'commit': head, 'status': 'running'}
                 await ctx.persist()
                 # Runtime assignment preserves compatibility with saved workflow definitions.
-                v['validation_environment_evidence'] = v.get('validation_report', 'No previous QA report.')
+                v['validation_environment_evidence'] = v.get('validation_report') or v.get(
+                    'validation_environment_evidence', 'No previous QA report.')
                 v.pop('validation_environment_report', None)
                 before_setup = await _source_snapshot(root)
                 setup = await ctx.execute_step(AssignStep(
@@ -197,97 +213,110 @@ class FinalValidationStep(Step):
                     raise ValueError('Invalid environment preparation report')
                 v[key]['environment'] = environment
                 await ctx.persist()
-                if environment['status'] == 'blocked':
+                source_repair = (environment['status'] == 'blocked'
+                                 and environment.get('blocker_kind') == 'source_change')
+                if environment['status'] == 'blocked' and not source_repair:
                     return await stop('environment', environment['reason'] or 'Environment preparation is blocked.',
                                       [environment['action'] or 'Resolve the setup blocker, then choose Continue.'])
-                v['validation_qa_environment'] = environment['qa_instructions']
-                # Keep the step identity for durable history, but isolate the QA
-                # conversation from earlier passes and their once-only limits.
-                qa = self.sub_steps[0]
-                qa_pass = AssignStep(
-                    step_id=qa.step_id, role=qa.role, output_key=qa.output_key,
-                    # Apply the retry contract at execution time so the saved
-                    # workflow definition signature remains compatible.
-                    message_template=qa.message_template + (
-                        '\nThis is a newly authorized validation pass, attempt {validation_attempt_id}, '
-                        'for commit {validation_expected_commit}. Run checks afresh in this pass even if '
-                        'the same commit was checked earlier: dependencies or the environment may have changed. '
-                        'The once-only limit applies to this pass, with one exception: if a command '
-                        'cannot run because of a sandbox permission restriction, such as PermissionError '
-                        'binding a local test-server socket, use the execution tool approval mechanism '
-                        'to request permission for that exact command and retry it once in the same cwd. '
-                        'This scoped environment recovery is part of the current QA pass and does not '
-                        'consume a source repair round or require the user to run the command manually. '
-                        'First stop and reap any still-running process from the restricted invocation. '
-                        'Do not change sandbox configuration, grant persistent permissions, install '
-                        'dependencies, or request permissions for unrelated commands. Honor repository '
-                        'and task restrictions and any approval denial; never bypass them or retry '
-                        'a denied request. If the approval mechanism is unavailable, denied, or the '
-                        'single retry still cannot run, report blocked with the exact restriction '
-                        'and recovery attempt. Do not retry ordinary source/test failures this way. '
-                        'Do not reuse earlier check results. '
-                        'Include top-level attempt_id equal to {validation_attempt_id} and '
-                        'commit equal to {validation_expected_commit} in the JSON report. '
-                        'Report repairable source and test errors as failed, including stale test doubles. '
-                        'Report permission, dependency, service, credential, and infrastructure issues as blocked. '
-                        'If one command has both, return separate checks entries for its failures and blockers; '
-                        'an interruption must not hide failures already observed. '
-                        'For each failed or blocked entry include action with the concrete recovery step. '
-                        'If the scoped retry resolves the environment restriction, report the final '
-                        'command outcome and include both invocations in its evidence; preserve any '
-                        'independent source/test failures observed in either invocation. Only report '
-                        'unresolved environment restrictions as blocked. For remaining blockers identify '
-                        'what could not be recovered automatically and the minimum user action needed. '
-                        'For failed entries include fingerprint using stable test names and error types, '
-                        'without timestamps or temporary paths. Recheck the environment on every pass.'
-                        '\nImplementer environment handoff: {validation_qa_environment}\n'
-                        'Use the prepared absolute tool paths and environment for each check command. '
-                        'For dependency or wrong-checkout import blockers, include blocker_kind="dependencies" '
-                        'or blocker_kind="import_path" respectively. Other environment blockers must use '
-                        'blocker_kind="external". QA must not install dependencies; the implementer owns setup.'
-                    ),
-                    thread_key=f'{qa.step_id}:{attempt_id}',
-                )
-                result = await ctx.execute_step(qa_pass)
-                v.update(result.output)
-                if not result.success:
-                    return await stop('qa', result.error or 'QA did not complete.',
-                                      ['Resolve the QA agent error, then choose Continue to run fresh validation.'])
-                report = validation_report(v['validation_report'])
-                if report.get('attempt_id') != attempt_id or report.get('commit') != head:
-                    raise ValueError('QA report does not match the current validation attempt and commit')
-                checks = report['checks']
-                if (not isinstance(checks, list) or not checks
-                        or any(not isinstance(c, dict) for c in checks)
-                        or {c.get('category') for c in checks} != {'tests', 'typecheck', 'lint'}):
-                    raise ValueError('Validation must report tests, typecheck and lint')
-                if any(c['status'] not in {'passed', 'failed', 'skipped', 'blocked'} or
-                       not isinstance(c.get('command'), str) or not isinstance(c.get('reason'), str) or
-                       (c['status'] in {'passed', 'failed'} and not c['command'].strip()) or
-                       (c['status'] in {'skipped', 'blocked'} and not c['reason'].strip()) for c in checks):
-                    raise ValueError('Invalid validation evidence')
-                # Missing optional guidance must not prevent repairing valid
-                # failure evidence. Older agents may omit the new fields.
-                for check in checks:
-                    if not isinstance(check.get('action'), str) or not check['action'].strip():
-                        check['action'] = (
-                            f"Resolve the reported environment restriction for {check['command']} in {root}, then choose Continue."
-                            if check['status'] == 'blocked' else
-                            'Repair the reported source or test failure and commit the change.'
-                        )
-                    if not isinstance(check.get('fingerprint'), str) or not check['fingerprint'].strip():
-                        check['fingerprint'] = check['reason']
-                if await identity() != head:
-                    raise ValueError('Checkout changed during final validation')
-                v[key].update({'checks': checks, 'status': 'finished'})
-                await ctx.persist()
-                if all(c['status'] in {'passed', 'skipped'} for c in checks):
-                    v.pop('validation_stop', None)
-                    return StepResult(success=True, output={'validation_commit': head, 'validation_checks': checks,
-                        'validation_summary': json.dumps(report)})
-                failures = [c for c in checks if c['status'] == 'failed']
-                blockers = [c for c in checks if c['status'] == 'blocked']
-                if not failures:
+                checks, failures, blockers = [], [], []
+                if source_repair:
+                    # Setup must preserve source. Reuse the reviewed repair path
+                    # without inventing QA results for checks that did not run.
+                    v[key]['status'] = 'source_repair_required'
+                    v.setdefault('validation_report', 'No QA checks have run in this cycle.')
+                    await ctx.persist()
+                else:
+                    v['validation_qa_environment'] = environment['qa_instructions']
+                    # Keep the step identity for durable history, but isolate the QA
+                    # conversation from earlier passes and their once-only limits.
+                    qa = self.sub_steps[0]
+                    qa_pass = AssignStep(
+                        step_id=qa.step_id, role=qa.role, output_key=qa.output_key,
+                        # Apply the retry contract at execution time so the saved
+                        # workflow definition signature remains compatible.
+                        message_template=qa.message_template + (
+                            '\nThis is a newly authorized validation pass, attempt {validation_attempt_id}, '
+                            'for commit {validation_expected_commit}. Run checks afresh in this pass even if '
+                            'the same commit was checked earlier: dependencies or the environment may have changed. '
+                            'The once-only limit applies to this pass, with one exception: if a command '
+                            'cannot run because of a sandbox permission restriction, such as PermissionError '
+                            'binding a local test-server socket, use the execution tool approval mechanism '
+                            'to request permission for that exact command and retry it once in the same cwd. '
+                            'This scoped environment recovery is part of the current QA pass and does not '
+                            'consume a source repair round or require the user to run the command manually. '
+                            'First stop and reap any still-running process from the restricted invocation. '
+                            'Do not change sandbox configuration, grant persistent permissions, install '
+                            'dependencies, or request permissions for unrelated commands. Honor repository '
+                            'and task restrictions and any approval denial; never bypass them or retry '
+                            'a denied request. If the approval mechanism is unavailable, denied, or the '
+                            'single retry still cannot run, report blocked with the exact restriction '
+                            'and recovery attempt. Do not retry ordinary source/test failures this way. '
+                            'Do not reuse earlier check results. '
+                            'Include top-level attempt_id equal to {validation_attempt_id} and '
+                            'commit equal to {validation_expected_commit} in the JSON report. '
+                            'Report repairable source and test errors as failed, including stale test doubles. '
+                            'Report permission, dependency, service, credential, and infrastructure issues as blocked. '
+                            'If one command has both, return separate checks entries for its failures and blockers; '
+                            'an interruption must not hide failures already observed. '
+                            'For each failed or blocked entry include action with the concrete recovery step. '
+                            'If the scoped retry resolves the environment restriction, report the final '
+                            'command outcome and include both invocations in its evidence; preserve any '
+                            'independent source/test failures observed in either invocation. Only report '
+                            'unresolved environment restrictions as blocked. For remaining blockers identify '
+                            'what could not be recovered automatically and the minimum user action needed. '
+                            'For failed entries include fingerprint using stable test names and error types, '
+                            'without timestamps or temporary paths. Recheck the environment on every pass.'
+                            '\nImplementer environment handoff: {validation_qa_environment}\n'
+                            'Use the prepared absolute tool paths and environment for each check command. '
+                            'For dependency or wrong-checkout import blockers, include blocker_kind="dependencies" '
+                            'or blocker_kind="import_path" respectively. Use blocker_kind="source_change" when '
+                            'the evidence establishes that source, a dependency manifest or a lockfile must change. '
+                            'Other environment blockers must use '
+                            'blocker_kind="external". QA must not install dependencies; the implementer owns setup.'
+                        ),
+                        thread_key=f'{qa.step_id}:{attempt_id}',
+                    )
+                    result = await ctx.execute_step(qa_pass)
+                    v.update(result.output)
+                    if not result.success:
+                        return await stop('qa', result.error or 'QA did not complete.',
+                                          ['Resolve the QA agent error, then choose Continue to run fresh validation.'])
+                    report = validation_report(v['validation_report'])
+                    if report.get('attempt_id') != attempt_id or report.get('commit') != head:
+                        raise ValueError('QA report does not match the current validation attempt and commit')
+                    checks = report['checks']
+                    if (not isinstance(checks, list) or not checks
+                            or any(not isinstance(c, dict) for c in checks)
+                            or {c.get('category') for c in checks} != {'tests', 'typecheck', 'lint'}):
+                        raise ValueError('Validation must report tests, typecheck and lint')
+                    if any(c['status'] not in {'passed', 'failed', 'skipped', 'blocked'} or
+                           not isinstance(c.get('command'), str) or not isinstance(c.get('reason'), str) or
+                           (c['status'] in {'passed', 'failed'} and not c['command'].strip()) or
+                           (c['status'] in {'skipped', 'blocked'} and not c['reason'].strip()) for c in checks):
+                        raise ValueError('Invalid validation evidence')
+                    # Missing optional guidance must not prevent repairing valid
+                    # failure evidence. Older agents may omit the new fields.
+                    for check in checks:
+                        if not isinstance(check.get('action'), str) or not check['action'].strip():
+                            check['action'] = (
+                                f"Resolve the reported environment restriction for {check['command']} in {root}, then choose Continue."
+                                if check['status'] == 'blocked' else
+                                'Repair the reported source or test failure and commit the change.'
+                            )
+                        if not isinstance(check.get('fingerprint'), str) or not check['fingerprint'].strip():
+                            check['fingerprint'] = check['reason']
+                    if await identity() != head:
+                        raise ValueError('Checkout changed during final validation')
+                    v[key].update({'checks': checks, 'status': 'finished'})
+                    await ctx.persist()
+                    if all(c['status'] in {'passed', 'skipped'} for c in checks):
+                        v.pop('validation_stop', None)
+                        return StepResult(success=True, output={'validation_commit': head, 'validation_checks': checks,
+                            'validation_summary': json.dumps(report)})
+                    failures = [c for c in checks if c['status'] == 'failed']
+                    blockers = [c for c in checks if c['status'] == 'blocked']
+                    source_repair = any(c.get('blocker_kind') == 'source_change' for c in blockers)
+                if not failures and not source_repair:
                     recoverable = any(c.get('blocker_kind') in {'dependencies', 'import_path'} for c in blockers)
                     external = any(c.get('blocker_kind') not in {'dependencies', 'import_path'} for c in blockers)
                     environment_used = v.get('validation_environment_repairs_used', 0)
@@ -301,6 +330,10 @@ class FinalValidationStep(Step):
                                       [c.get('action') or c['reason'] for c in blockers] +
                                       ['After resolving these blockers, choose Continue to rerun QA.'], checks)
                 signature = sorted(c.get('fingerprint') or c['reason'] for c in failures)
+                if source_repair:
+                    signature += sorted(c['reason'] for c in blockers if c.get('blocker_kind') == 'source_change')
+                    if environment['status'] == 'blocked':
+                        signature.append(environment['reason'])
                 signatures = v.setdefault('validation_failure_signatures', [])
                 signatures.append(signature)
                 used = v.get('validation_repairs_used', int(bool(v.get('validation_repair_used'))))
@@ -320,10 +353,16 @@ class FinalValidationStep(Step):
                     step_id=repair_step.step_id, role=repair_step.role, output_key=repair_step.output_key,
                     message_template=repair_step.message_template + (
                         '\nRepair the failed source/test checks, including outdated test doubles. '
+                        'Repair in-scope source, dependency manifest and lockfile blockers too. '
+                        'This is a source repair assignment, not the earlier setup-only assignment. '
+                        'Manifest and lockfile edits needed for this in-scope repair are authorized. '
                         'Mixed environment blockers must not prevent these repairs. '
                         'Do not bypass tests, weaken assertions, change permissions, or conceal blockers. '
+                        'Honor installation restrictions and approval denials; do not bypass external blockers. '
                         'Commit the repair; QA will run checks again after source approval.'
+                        '\nEnvironment preparation evidence: {validation_environment_report}'
                     ),
+                    thread_key=f'validation-repair:{attempt_id}',
                 ))
                 v.update(repair.output)
                 if not repair.success:

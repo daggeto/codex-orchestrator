@@ -100,9 +100,9 @@ function TaskContent({ taskId }: { taskId: string }) {
     </>}
 
     {closed && workspace?.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance
-      key={workspace.workspace_id} workspaceId={workspace.workspace_id}
+      key={`instance:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}
       disabled={!!error || !!navigation.error || workspace.status !== 'active'} />}
-    {closed && workspace?.kind === 'worktree' && <MergeAndArchive key={workspace.workspace_id} workspaceId={workspace.workspace_id}
+    {closed && workspace?.kind === 'worktree' && <MergeAndArchive key={`merge:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}
       disabled={!!error || !!navigation.error || !!pending} />}
     {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
     {[...retained, ...pending_input.filter(input => !retained.some(old => old.request_id === input.request_id))].filter(input => !dismissed.includes(input.request_id)).map(input => <PendingInput key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); refresh(); }} />)}

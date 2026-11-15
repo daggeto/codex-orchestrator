@@ -6,10 +6,13 @@ import { MessageContent } from '../components/MessageContent';
 import { Button } from '../components/ui/Button';
 
 const categories: Record<string, string> = { dashboard_bug: 'Dashboard bug', dashboard_ux_ui: 'Dashboard UX/UI', new_feature: 'New feature', orchestrator_improvement: 'Orchestrator improvement' };
-interface Analysis { title: string; tldr: string; requirement: string; frustration: string; evidence: string; uncertainties: string; category: string; rationale: string; brief: string; questions: string[] }
+const changeTargets: Record<string, string> = { interface: 'Interface', agents_workflows: 'Agents and workflows', backend: 'Backend', mixed: 'Interface and system behavior' };
+const uxModes: Record<string, string> = { full: 'Full planning', consultation: 'Focused consultation', none: 'Exempt, with rationale' };
+interface Routing { change_target: string; workflow: string; ux_mode: string; rationale: string }
+interface Analysis { routing?: Routing; title: string; tldr: string; requirement: string; frustration: string; evidence: string; uncertainties: string; category: string; rationale: string; brief: string; questions: string[] }
 interface Implementation { task_id: string; status: string; phase: string; run_id: string | null; summary: string | null; workspace: { workspace_id: string; path: string; branch: string | null } | null }
 interface Feedback { feedback_id: string; situation: string; improvements: string; status: string; created_at: string; context: Record<string, unknown>; revision: number; analysis: Analysis | null; error?: string; analysis_task_id?: string; implementation_task_id?: string; implementation?: Implementation; implementation_request?: unknown; target?: { workspace_id: string; path: string; branch: string | null }; target_error?: string; approved?: { analysis: Analysis; target: { path: string }; revision: number }; completed_at?: string; history: { revision: number; kind: string; contents: unknown }[] }
-const labels: Record<string, string> = { submitted: 'Submitted', analysing: 'Analyst working', awaiting_input: 'Your answers needed', awaiting_review: 'Ready for review', failed: 'Analysis failed', interrupted: 'Analysis interrupted', cancelled: 'Cancelled', completed: 'Completed', implementing: 'Implementation working', implementation_failed: 'Implementation needs attention', implementation_interrupted: 'Implementation interrupted' };
+const labels: Record<string, string> = { submitted: 'Submitted', analysing: 'Analyst working', awaiting_input: 'Your answers needed', awaiting_review: 'Ready for review', failed: 'Analysis failed', interrupted: 'Analysis interrupted', cancelled: 'Cancelled', completed: 'Completed', implementing: 'Implementation working', implementation_waiting: 'Implementation awaiting your decision', implementation_failed: 'Implementation needs attention', implementation_interrupted: 'Implementation interrupted' };
 export function FeedbackListPage() {
   const [params] = useSearchParams();
   const completed = params.get('tab') === 'completed';
@@ -48,6 +51,7 @@ function FeedbackControls({ item, refresh }: { item: Feedback; refresh: () => vo
       <Button disabled={locked || !text.trim()} onClick={() => void act(item.status === 'awaiting_input' ? 'answer' : 'revise')}>{item.status === 'awaiting_input' ? 'Send answers' : 'Request revision'}</Button>
     </>}
     {item.status === 'awaiting_review' && <>
+      {item.analysis?.routing ? <p>Change target: {changeTargets[item.analysis.routing.change_target] || item.analysis.routing.change_target}. Workflow: {item.analysis.routing.workflow}. UX involvement: {uxModes[item.analysis.routing.ux_mode] || item.analysis.routing.ux_mode}. {item.analysis.routing.rationale}</p> : <p role="status">Request a revision to assess routing before approval.</p>}
       <Button disabled={locked} onClick={() => setDraft(item.analysis ? { ...item.analysis } : null)}>Change brief or category</Button>
       {draft && <div>
         <label>Category<select disabled={locked} value={draft.category} onChange={event => setDraft({ ...draft, category: event.target.value })}>{Object.entries(categories).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
@@ -55,8 +59,8 @@ function FeedbackControls({ item, refresh }: { item: Feedback; refresh: () => vo
         <label>Implementation brief<textarea className="feedback-editor" disabled={locked} value={draft.brief} onChange={event => setDraft({ ...draft, brief: event.target.value })} /></label>
         <Button disabled={locked || !draft.brief.trim() || !draft.rationale.trim()} onClick={() => void act('edit')}>Save changes</Button>
       </div>}
-      {item.target ? <p>Implementation target: <code>{item.target.path}</code>. Approval starts a planner and the default coding workflow in a new worktree. Changes stay there for review.</p> : <p role="alert">{item.target_error || 'Orch implementation target is unavailable.'}</p>}
-      <Button variant="primary" disabled={locked || !!draft || !item.target} onClick={() => void act('approve')}>Approve and implement</Button>
+      {item.target ? <p>Implementation target: <code>{item.target.path}</code>. Approval starts the reviewed workflow in a new worktree. Changes stay there for review.</p> : <p role="alert">{item.target_error || 'Orch implementation target is unavailable.'}</p>}
+      <Button variant="primary" disabled={locked || !!draft || !item.target || !item.analysis?.routing} onClick={() => void act('approve')}>Approve and implement</Button>
     </>}
     {['submitted', 'failed', 'interrupted'].includes(item.status) && <Button disabled={locked} onClick={() => void act('retry')}>Retry analysis</Button>}
     {['implementation_failed', 'implementation_interrupted'].includes(item.status) && !item.implementation_task_id && <Button disabled={locked} onClick={() => void act('retry_implementation')}>Retry saved implementation submission</Button>}

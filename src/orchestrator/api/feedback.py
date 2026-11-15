@@ -173,15 +173,28 @@ class FeedbackService:
             task = await self.store.task(row['implementation_task_id']) if row['implementation_task_id'] else await self.store.one(
                 'SELECT * FROM tasks WHERE idempotency_key=?', (request['idempotency_key'],))
             if task:
+                origin_id = task['task_id']
+                seen = set()
+                while task['task_id'] not in seen:
+                    seen.add(task['task_id'])
+                    candidates = await self.store.rows(
+                        "SELECT * FROM tasks WHERE json_extract(settings_json,'$.scope_origin.task_id')=?",
+                        (task['task_id'],))
+                    full_id = hashlib.sha256(('full-feature:' + task['prompt']).encode()).hexdigest()[:20]
+                    full = [t for t in candidates if t['settings'].get('scope_origin', {}).get('suggestion_id') == full_id]
+                    if len(full) != 1:
+                        break
+                    task = full[0]
                 workspace = await self.store.workspace_record(task['workspace_id'])
                 run = await self.store.one('SELECT run_id,status,state_json FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (task['task_id'],))
                 status = {'completed': 'completed', 'cancelled': 'cancelled', 'failed': 'implementation_failed',
-                          'interrupted': 'implementation_interrupted'}.get(task['status'], 'implementing')
-                if row['status'] != status or row['implementation_task_id'] != task['task_id']:
+                          'interrupted': 'implementation_interrupted', 'waiting_input': 'implementation_waiting'}.get(task['status'], 'implementing')
+                if row['status'] != status or not row['implementation_task_id']:
                     await self.store.write('UPDATE feedback SET status=?,implementation_task_id=?,error=?,completed_at=?,updated_at=? WHERE feedback_id=? AND revision=?',
-                        (status, task['task_id'], task['phase'] if status in {'implementation_failed', 'implementation_interrupted'} else None,
+                        (status, origin_id, task['phase'] if status in {'implementation_failed', 'implementation_interrupted'} else None,
                          task.get('completed_at') if status in {'completed', 'cancelled'} else None, now(), fid, row['revision']))
                     row = await self.store.one('SELECT * FROM feedback WHERE feedback_id=?', (fid,))
+                row['implementation_task_id'] = task['task_id']
                 row['implementation'] = {'task_id': task['task_id'], 'status': task['status'], 'phase': task['phase'],
                     'workspace': workspace, 'run_id': run['run_id'] if run else None,
                     'summary': (run['state'].get('final_variables', {}).get('summary') if run else None)}
@@ -238,6 +251,10 @@ class FeedbackService:
             raise Conflict('Orch target changed. Reload and review the destination')
         revision = row['revision'] + 1
         analysis = row['analysis']
+        from orchestrator.workflows.feedback import validate_routing
+        routing = validate_routing(analysis.get('routing'))
+        route = routing['workflow']
+        workflow = 'feedback-implementation' if route == 'small-change' else 'feedback-' + route
         approved = {'revision': row['revision'], 'analysis': analysis, 'target': self.target_cache, 'approved_at': now()}
         prompt = ('Feedback: ' + analysis['title'] + '\n\nApproved scope:\n' + analysis['brief'] +
             '\nCategory: ' + analysis['category'] + '\nReason: ' + analysis['rationale'] +
@@ -246,7 +263,7 @@ class FeedbackService:
             '\nEvidence: ' + analysis['evidence'] + '\nUncertainties: ' + analysis['uncertainties'] +
             '\n\n' + RUNTIME_SAFETY).strip()
         request = {'workspace_id': workspace['workspace_id'], 'prompt': prompt,
-            'settings': {'workflow': 'feedback-implementation', 'variables': {'feedback_id': row['feedback_id'],
+            'settings': {'workflow': workflow, 'variables': {'routing': routing, 'feedback_id': row['feedback_id'],
                 'approved_feedback_revision': revision, 'create_mr': False}},
             'isolation': 'always', 'idempotency_key': f"feedback-implementation-{row['feedback_id']}-{revision}"}
         async with self.store.transaction() as db:

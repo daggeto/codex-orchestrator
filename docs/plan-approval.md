@@ -77,3 +77,36 @@ Automated regression cases are in `tests/test_plan_approval.py`. They have not b
 run. Tests, typecheck, build, and browser acceptance require a separate explicit
 request under repository instructions. Install updated web dependencies before
 running the frontend, including the Markdown table plugin.
+
+Feature planning now records specialist applicability before UX input. Full interface planning, focused UX-agent consultation and justified exemptions all lead to technical planning and the existing developer approval gate. Saved checkpoints continue at their recorded step; completed planning is not replayed solely to add applicability.
+
+Final validation separates dependency installation from source repair. Setup may
+install declared dependencies in checkout-local ignored environments, but must
+preserve source, manifests and lockfiles. When setup or QA reports an in-scope
+source, manifest or lockfile change is needed, the implementer receives a repair
+assignment under the existing limit of three repairs per accepted cycle. A new
+commit and fresh source approval are required before preparation and authorized
+QA resume. External restrictions and approval denials remain blockers.
+
+Saved validation stops retain their evidence. After the updated backend is loaded,
+explicit Continue starts a fresh bounded cycle and reassesses setup using the new
+report contract. No automatic continuation, service restart or publication is
+introduced. Older reports without a blocker classification remain blockers until
+reassessed; they are not inferred to authorize source edits. Continue retains the
+previous setup diagnosis and QA report as context for that reassessment, while
+requiring fresh checks for the new attempt. Source repairs use a fresh implementer
+conversation with explicit permission to edit in-scope manifests and lockfiles,
+so setup-only restrictions do not carry into the repair assignment.
+
+Manual validation for this recovery: use an isolated task checkout with an
+undeclared dependency needed by typecheck. Confirm setup reports
+`blocker_kind: source_change` without editing files, implementation commits the
+manifest and lockfile repair, review approves the new commit, and preparation
+runs before fresh authorized QA. Also check a QA-reported source-change blocker,
+an ordinary missing installed dependency, an external installation restriction,
+and exhaustion of the existing repair limit. Do not run these checks where task
+or repository policy prohibits them.
+
+Regression cases for setup and QA routing, saved-stop recovery, external blockers,
+repair limits and missing repair commits are in `tests/test_validation_recovery.py`.
+They have not been run in this implementation session.

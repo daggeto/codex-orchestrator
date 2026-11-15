@@ -27,6 +27,14 @@ export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string
     catch (reason) { setError(String(reason)); }
     finally { retryLock.current = false; setRetrying(false); status.refresh(); }
   }
+  if (succeeded && cleanup === 'completed') {
+    return <section className="workspace-merge" aria-label="Merge and archive">
+      <h3>Merged and archived</h3>
+      <p role="status">Merged into project main. Worktree removed and tasks archived.</p>
+      <p>Destination: <code>{operation.destination_path}</code></p>
+      {operation.resulting_sha && <p>Commit: <code>{operation.resulting_sha}</code></p>}
+    </section>;
+  }
   return <section className="workspace-merge" aria-label="Merge and archive">
     <h3>Merge worktree to main</h3>
     <p>Merges into project main, stops the test instance, saves a recovery archive, removes the worktree, and archives every task in it. Task conversations remain available. Worktree attachments are deleted.</p>
@@ -36,20 +44,19 @@ export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string
       <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.status}</pre>
     </div>)}
     {check?.can_commit && <p>Commit and merge commits all listed changes, including changes in destination main.</p>}
-    <Button disabled={disabled || merge.busy || merge.submitting || !!merge.eligibility.error || !!sourceDirty || !check?.eligible || !!cleaning || cleanup === 'completed'}
+    <Button disabled={disabled || merge.submitting || (!merge.uncertain && (merge.busy || !!merge.eligibility.error || !!sourceDirty || !check?.eligible || !!cleaning || cleanup === 'completed'))}
       onClick={() => void merge.merge(false, true)}>
-      {merge.submitting || merge.busy ? 'Merging…' : 'Merge to main and archive'}
+      {merge.submitting ? 'Checking merge…' : merge.uncertain ? 'Check saved merge attempt' : merge.busy ? 'Merging…' : 'Merge to main and archive'}
     </Button>
     {check?.can_commit && <Button disabled={disabled || merge.busy || merge.submitting || !!merge.eligibility.error || !!cleaning}
       onClick={() => void merge.merge(true, true)}>Commit, merge and archive</Button>}
-    {merge.uncertain && <p role="status">Checking the saved merge attempt before continuing.</p>}
+    {merge.uncertain && <p role="status">The saved merge attempt has no confirmed outcome. Choose Check saved merge attempt to look it up or resume the same request.</p>}
     {cleaning && <p role="status">Merged into main. Removing the worktree and archiving tasks…</p>}
-    {cleanup === 'completed' && <p role="status">Merged into main. Worktree removed and tasks archived.</p>}
     {succeeded && cleanup === 'failed' && <div role="alert"><p>Merged into main, but cleanup needs attention: {operation.cleanup_error}</p>
       <Button disabled={disabled || retrying} onClick={() => void retry()}>{retrying ? 'Retrying…' : 'Retry cleanup'}</Button>
     </div>}
     {operation && ['failed', 'recovery_required'].includes(operation.state) && <p role="alert">{operation.error_message || 'Merge did not complete. Worktree retained.'}</p>}
-    {check?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
+    {!(succeeded && operation.archive_after_merge) && check?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
     {(error || merge.error || merge.eligibility.error || status.error) && <p role="alert">{error || merge.error || merge.eligibility.error || status.error}</p>}
   </section>;
 }

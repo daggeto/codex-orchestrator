@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from orchestrator.workflows.engine import Workflow
 from orchestrator.workflows.plan_approval import PLAN_READING_FORMAT, PlanApprovalStep
-from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep
+from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep, FeatureApplicabilityStep
 from orchestrator.workflows.merge_request import CreateMergeRequestStep, PrepareMergeRequestStep, PrepareWorktreeStep, VerifyMergeRequestStep
 from orchestrator.workflows.pr_completion import (
     CompletionReviewStep, MonitorCompletionStep, PrepareCompletionStep,
@@ -92,7 +92,7 @@ def _feature_workflow() -> Workflow:
                            "ux_consultation": "No UX consultation requested.",
                            "architecture_consultation": "No architecture consultation requested.",
                            "ux_final_required": False},
-        description="Feature: UX plan → technical plan → developer approval → implement ⇄ code review → optional final UX report → optional publication",
+        description="Feature: specialist applicability → relevant UX input → technical plan → developer approval → implement ⇄ code review → optional final UX report → optional publication",
         steps=[
             PrepareMergeRequestStep(step_id="prepare-mr", name="Prepare Task Branch"),
             UXPlanStep(
@@ -429,6 +429,14 @@ def feature_workflow():
     for step in workflow.steps:
         if isinstance(step, AssignStep) and step.output_key in {'ux_assessment', 'plan'}:
             step.message_template += PLAN_READING_FORMAT
+    workflow.steps.insert(1, FeatureApplicabilityStep(
+        step_id='applicability', name='Assess specialist relevance', role='architect',
+        message_template='Read only the request and directly relevant source. Do not edit or run checks. '
+        'Return only JSON: change_target (interface, agents_workflows, backend, mixed), '
+        'workflow (feature), ux_mode (full, consultation, none), rationale (source-grounded). '
+        'Use full for interface design; consultation for UX-agent or UX-process improvements; '
+        'none for unrelated backend work. Examples do not authorize redesign. '
+        'Request: {task_description}\nCheckout: {cwd}', output_key='applicability_assessment'))
     index = next(i for i, step in enumerate(workflow.steps) if step.step_id == 'implement')
     workflow.steps.insert(index, PlanApprovalStep(step_id='plan-approval', name='Developer Plan Approval',
         author_role='architect', sources=['ux_assessment', 'plan'],
@@ -514,6 +522,9 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
 # Build after the default factory is defined to reuse all default review/validation gates.
 from orchestrator.workflows.feedback import feedback_implementation_workflow
 BUILTIN_WORKFLOWS['feedback-implementation'] = feedback_implementation_workflow()
+from orchestrator.workflows.feedback import routed_feedback_workflow
+for route in ('feature', 'backend-feature', 'ui-small'):
+    BUILTIN_WORKFLOWS['feedback-' + route] = routed_feedback_workflow(route)
 
 
 from orchestrator.workflows.steps import Step, StepResult

@@ -177,7 +177,7 @@ class Workflow:
 def continuation_checkpoint(workflow, record):
     """Validate saved progress against the current workflow, allowing definition changes."""
     checkpoint = record.state.get("checkpoint")
-    if workflow.name == "feature" and not record.config.get("plan_approval_policy"):
+    if workflow.initial_variables.get("_requires_plan_approval") and not record.config.get("plan_approval_policy"):
         raise ValueError("Older feature run requires restart for developer plan approval")
     if checkpoint is None:
         # Old failed runs persisted outputs after each step, but not threads.
@@ -282,7 +282,7 @@ class WorkflowEngine:
         else:
             checkpoint = {"next_step": workflow.steps[0].step_id if workflow.steps else "__end__",
                           "iteration": 0, "variables": ctx.variables, "threads": {}}
-        if not continuing and workflow.name == "feature":
+        if not continuing and workflow.initial_variables.get("_requires_plan_approval"):
             record.config["plan_approval_policy"] = 1
         record.config["workflow_signature"] = workflow.signature
         record.config["review_policy"] = workflow.review_policy

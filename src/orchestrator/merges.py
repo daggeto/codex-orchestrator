@@ -186,6 +186,10 @@ class MergeService:
                       source_branch=source['branch'], source_sha=None,
                       destination_workspace_id=None, destination_path=None, destination_sha=None,
                       latest_operation=latest)
+        if source['status'] == 'archived':
+            # Successful cleanup removes this checkout. Retain the saved result
+            # without treating its expected absence as a Git inspection failure.
+            return result
         try:
             if source['kind'] != 'worktree' or not source['branch'] or source['branch'] == 'main':
                 raise Conflict('Select a worktree branch other than main')

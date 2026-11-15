@@ -125,3 +125,41 @@ updated application with `make dev`, check the following:
 
 No tests, typechecks, builds or browser validation were run during implementation.
 The complete feedback flow still requires manual acceptance.
+
+
+## Intent, routing and escalation
+
+New briefs identify the requested change target separately from captured examples.
+The analyst inspects relevant source and records workflow, UX involvement and rationale
+before approval. Legacy briefs need a revision before a new approval; existing runs
+retain their saved scope. Feedback routes preserve worktree isolation and live-service
+restrictions. Feature tasks assess relevance: full UX planning for interfaces, focused
+consultation for UX-agent improvements, and an explained exemption for unrelated work.
+Technical planning and developer approval follow relevant specialist input.
+
+Feedback planner escalation pauses for a scope decision. Malformed proposals receive
+one bounded format correction; unresolved output remains visible with recovery options.
+Accepting a full-request proposal preserves the original brief and provenance. Feedback
+follows an unambiguous accepted full-request successor, including historical links;
+partial splits do not complete the original request. Source edits stay in their original
+worktree and must be inspected explicitly. No merge or publication is automatic.
+
+
+Manual acceptance, after the updated service is started by the operator:
+
+1. Submit criticism of the UX agent with interface examples. Confirm the brief
+   targets agents/workflows, displays its assessed route, and selects focused
+   consultation rather than a page redesign. Correct the brief and confirm that
+   the next revision retains the correction.
+2. Submit an interface feature and an unrelated backend feature. Confirm Feature
+   chooses full UX planning and an explained exemption respectively, with technical
+   planning and developer approval before implementation.
+3. Open the historical escalated feedback. Confirm its implementation link and
+   progress follow the accepted full-request task. Partial split tasks must not
+   replace that link or complete the feedback.
+4. Exercise a small-change scope escalation with malformed proposals using mocked
+   agent responses. Confirm one format correction, a decision checkpoint, and
+   idempotent successor acceptance. Existing source edits must remain untouched.
+
+Automated regression coverage is in `tests/test_feedback_routing.py`; execution is
+separate from implementation and follows the repository's explicit-request rule.

@@ -1,5 +1,7 @@
 """Feature-specific planning, selective consultation, and completion reporting."""
 
+import json
+
 from orchestrator.workflows.steps import AssignStep, ReviewStep, Step, StepResult, task_snapshot
 
 
@@ -7,9 +9,43 @@ def has_marker(text, marker):
     return marker in {line.strip() for line in text.splitlines()}
 
 
+class FeatureApplicabilityStep(AssignStep):
+    async def execute(self, ctx):
+        from orchestrator.workflows.feedback import validate_routing
+        routing = ctx.variables.get('routing')
+        if routing is None:
+            result = await super().execute(ctx)
+            if not result.success:
+                return result
+            try:
+                routing = validate_routing(json.loads(result.output[self.output_key]))
+            except (ValueError, TypeError) as exc:
+                return StepResult(False, error='Invalid applicability assessment: ' + str(exc))
+        else:
+            try:
+                routing = validate_routing(routing)
+            except ValueError as exc:
+                return StepResult(False, error=str(exc))
+        output = {'routing': routing, 'ux_mode': routing['ux_mode']}
+        if routing['ux_mode'] == 'none':
+            output['ux_assessment'] = 'UX exemption: ' + routing['rationale']
+            return StepResult(True, output=output, next_step='plan')
+        return StepResult(True, output=output)
+
+
 class UXPlanStep(AssignStep):
     async def execute(self, ctx):
-        result = await super().execute(ctx)
+        if ctx.variables.get('ux_mode') == 'consultation':
+            import copy
+            assignment = copy.copy(self)
+            assignment.message_template = (
+                'Provide focused specialist advice on improving UX agents and workflow instructions. '
+                'Do not design application pages. Identify prompt weaknesses, concrete quality criteria, '
+                'handoffs and exemptions. Preserve approved scope and reviewer authority. '
+                'Cite source; distinguish findings from unverified usability.\nRequest: {task_description}\nCheckout: {cwd}')
+            result = await AssignStep.execute(assignment, ctx)
+        else:
+            result = await super().execute(ctx)
         if result.success:
             result.output["ux_final_required"] = has_marker(
                 result.output[self.output_key], "FINAL_UX_REVIEW_REQUIRED")
