@@ -56,6 +56,15 @@ export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attach
       {toolbar && <FieldSet disabled={loading || sending} aria-label="Execution settings">{toolbar}</FieldSet>}
       <label htmlFor={id}>{label}</label>
       <Textarea id={id} rows={rows} value={draft} onChange={event => { version.current += 1; setDraft(event.target.value); }}
+        onPaste={event => {
+          if (!attachmentContext || !attachments.limits?.enabled) return;
+          const files = Array.from(event.clipboardData.items)
+            .filter(item => item.kind === 'file').map(item => item.getAsFile())
+            .filter((file): file is File => file !== null);
+          if (!files.length) return;
+          event.preventDefault();
+          if (!blocked && !attachmentLocked) void attachments.select(files);
+        }}
         placeholder={placeholder} disabled={attachments.submitted} aria-describedby={hint ? `${id}-hint` : undefined} required={!attachments.files.length} />
       {attachmentContext && <AttachmentPicker controller={attachments} disabled={blocked || attachmentLocked} />}
       <div className="chat-actions">{hint && <small id={`${id}-hint`}>{hint}</small>}

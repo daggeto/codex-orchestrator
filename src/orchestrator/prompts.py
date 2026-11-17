@@ -41,7 +41,22 @@ BAD: "I'll analyze the codebase and then implement the changes..."
 GOOD: "Modified `src/api/server.py:42` — added `/hello` endpoint. Running tests..."
 
 BAD: "I understand you want me to review the code. Let me go through it..."
-GOOD: "1. `src/auth.py:89` — SQL injection via unsanitized input\\nCHANGES_REQUESTED"
+GOOD: "1. `src/auth.py:89` — SQL injection via unsanitized input
+CHANGES_REQUESTED"
+
+Use real line breaks in Markdown responses. Do not JSON-escape the response or
+write literal backslash-n sequences for paragraphs; preserve escapes inside code.
+
+### Reliable inspection
+- Discover files with rg --files before reading guessed paths. Quote shell glob
+  patterns and pass them to rg --glob rather than letting the shell expand them.
+- For Orchestrator task links, extract the task ID from the URL fragment. The
+  frontend port is not the authoritative API address. Use the supplied service
+  context; if HTTP is unavailable, inspect the supplied SQLite store read-only.
+  Never write directly to the store or repeatedly retry an unreachable frontend.
+- An optional MCP server startup failure is a tool availability problem, not
+  evidence that the task failed. Use available alternatives and report any
+  verification that remains blocked.
 
 ### Reporting
 When reporting completion:
@@ -420,15 +435,13 @@ def build_system_prompt(
 ) -> str:
     """Build a complete system prompt for a role."""
     template = ROLE_TEMPLATES.get(role)
-    if not template:
-        return BASE_PROTOCOL + (f"\n\n{custom_instructions}" if custom_instructions else "")
-
-    prompt = template.substitute(base_protocol=BASE_PROTOCOL)
+    prompt = template.substitute(base_protocol=BASE_PROTOCOL) if template else BASE_PROTOCOL
 
     if project_context:
         prompt += f"\n\n## Project Context\n{project_context}"
 
     if custom_instructions:
-        prompt += f"\n\n## Additional Instructions\n{custom_instructions}"
+        prompt += (f"\n\n## Additional Instructions\n{custom_instructions}" if template
+                   else f"\n\n{custom_instructions}")
 
     return prompt

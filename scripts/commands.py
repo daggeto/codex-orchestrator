@@ -52,7 +52,9 @@ COMMANDS = (
             "interrupted or unexpected edits retain recovery reservations. No automatic model escalation occurs. "
             "Merge operations persist across reloads, reserve both checkouts against tasks/deletion, "
             "and restore active status after verified completion; uncertain recovery remains blocked. No remote publication occurs. "
-            "Codex backends require lsof and reserve ports across processes using shared per-user locks.",
+            "Codex backends require lsof and reserve ports across processes using shared per-user locks. "
+            "Codex process output, including MCP startup diagnostics, is drained into service logs. "
+            "New Codex threads receive the configured API address and read-only store location; shared prompts require real Markdown line breaks and file discovery before reads.",
             ("make start",
              'make start ARGS="--cwd /path/to/repo --roles-dir ./roles --spawn-team architect"')),
     Command("stop", "Stop this checkout's API and web services.", "python", ("scripts/stop_services.py",),
@@ -68,6 +70,7 @@ COMMANDS = (
             "starts task-owned workflow agents, waits for the result, and prints the run ID. "
             "Uses the service's project directory unless --cwd is supplied. --workflow selects a workflow "
             "(small-change by default); --api-url selects another service port. Repeat --var/-v KEY=VALUE for inputs. "
+            "feature-lite retains UX and architecture MVP planning and developer plan approval, then implements once and provides one advisory source review. Findings never trigger automatic repairs; no QA, automated checks, publication or CI stages run. Delivery awaits manual acceptance and does not imply source approval. "
             "small-change uses implementer and reviewer at medium effort, read-only UX applicability before edits, combined source review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. "
             "Small tasks have one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small; file count alone does not stop work. "
@@ -98,6 +101,7 @@ COMMANDS = (
             "This command does not start or stop an orchestrator service.",
             ("""make task ARGS='"Add search to the transactions page"'""",
              """make task ARGS='"Investigate slow imports" --workflow research --api-url http://127.0.0.1:8421'""",
+             """make task ARGS='"Prototype a saved filter" --workflow feature-lite'""",
              """make task ARGS='"Add OAuth login" --workflow feature -v create_mr=true -v mr_base=main'""")),
     Command("roles", "List available role definitions and models.", "orch", ("roles",),
             "Reads role definitions from the configured roles directory and project roles directory.",
@@ -131,10 +135,11 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "Built-ins are small-change, ui-small, backend-feature, feature, bugfix, review, research, pr-completion, and feedback-analysis (read-only feedback assessment), feedback-implementation (approved feedback in an isolated worktree), and scope-options (read-only recovery planning).",
+            "Built-ins are small-change, ui-small, backend-feature, feature, feature-lite, bugfix, review, research, pr-completion, and feedback-analysis (read-only feedback assessment), feedback-implementation (approved feedback in an isolated worktree), and scope-options (read-only recovery planning).",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
+            "feature-lite keeps UX and architecture planning and developer approval, then implements once, reports advisory findings and hands off manual acceptance without QA, repair loops or publication. "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "

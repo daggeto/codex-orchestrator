@@ -57,6 +57,7 @@ class CodexAgent(Agent):
         self._codex_bin = codex_bin or shutil.which("codex") or "codex"
 
         self._proc: asyncio.subprocess.Process | None = None
+        self._output_tasks: list[asyncio.Task] = []
         self._ws: websockets.client.ClientConnection | None = None
         self._reader_task: asyncio.Task | None = None
         self._server_requests: set[asyncio.Task] = set()
@@ -117,6 +118,12 @@ class CodexAgent(Agent):
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
+        # WebSocket mode still writes process/MCP diagnostics to these pipes.
+        # Drain both continuously so a full pipe cannot stall the app-server.
+        self._output_tasks = [
+            asyncio.create_task(self._drain_output(self._proc.stdout, 'stdout')),
+            asyncio.create_task(self._drain_output(self._proc.stderr, 'stderr')),
+        ]
 
         # A reachable port alone can belong to another service. Only accept
         # the listener when the OS attributes it to our still-running launcher
@@ -126,6 +133,11 @@ class CodexAgent(Agent):
             if await self._owns_listener():
                 return
         raise TimeoutError(f"Codex app-server did not acquire port {self.port}")
+
+    async def _drain_output(self, stream, source):
+        while chunk := await stream.read(4096):
+            logger.info('Codex %s %s: %s', self.name, source,
+                        chunk.decode('utf-8', errors='replace').rstrip())
 
     async def _owns_listener(self):
         if not self._proc or self._proc.returncode is not None:
@@ -195,6 +207,10 @@ class CodexAgent(Agent):
         if self._proc:
             await stop_process_group(self._proc)
             self._proc = None
+        for task in self._output_tasks:
+            task.cancel()
+        await asyncio.gather(*self._output_tasks, return_exceptions=True)
+        self._output_tasks.clear()
 
         # Resolve any pending requests
         for fut in self._pending.values():
@@ -408,6 +424,7 @@ class CodexAgent(Agent):
         developer_instructions = build_system_prompt(
             role=self.role.name,
             custom_instructions=self.role.system_prompt,
+            project_context=getattr(self, 'project_context', ''),
         )
         params["developerInstructions"] = developer_instructions
 

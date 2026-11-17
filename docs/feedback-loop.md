@@ -79,8 +79,8 @@ There is no automatic deletion or retention policy in this checkpoint.
 
 POST /api/feedback accepts situation, improvements, idempotency_key, capture,
 HTML text, and base64 PNG bytes. Both text fields are required (20,000 characters
-each). PNG and HTML limits are 20 MiB and 5 MiB respectively; the JSON request
-limit is 34 MiB. Reusing a submission key with changed content returns conflict.
+each). PNG and HTML limits are 20 MiB and 50 MiB respectively; the JSON request
+limit is 100 MiB. Reusing a submission key with changed content returns conflict.
 GET /api/feedback?tab=active|completed lists the newest 200 matching submissions.
 GET /api/feedback/{id} returns saved context, analysis and history.
 POST /api/feedback/{id}/actions accepts edit, answer, revise, retry, approve,

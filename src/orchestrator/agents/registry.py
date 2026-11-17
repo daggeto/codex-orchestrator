@@ -96,6 +96,16 @@ class AgentRegistry:
             raise ValueError(f"Unknown backend: {role.backend}")
 
         agent.task_id = task_id
+        api_host = self._config.api_host
+        if api_host in {'0.0.0.0', '::'}:
+            api_host = '127.0.0.1'
+        if ':' in api_host:
+            api_host = f'[{api_host}]'
+        agent.project_context = (
+            f'Orchestrator API address (when enabled): http://{api_host}:{self._config.api_port}\n'
+            f'Orchestrator SQLite store (read-only inspection only): {self._config.db_path}\n'
+            'These addresses describe the Orchestrator service, not the target application.'
+        )
         agent.store = self._store
         agent.attachment_resolver = getattr(self, 'attachment_resolver', None)
         agent.input_handler = getattr(self, 'input_handler', None)

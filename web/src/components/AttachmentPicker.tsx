@@ -20,7 +20,7 @@ export function AttachmentPicker({ controller: a, disabled = false }: { controll
   return <div className="attachment-picker" onDragOver={event => event.preventDefault()} onDrop={drop}>
     <input ref={picker} type="file" multiple hidden disabled={blocked} aria-label="Choose attachments" onChange={event => { if (event.target.files) void a.select(event.target.files); event.target.value = ''; }} />
     <Button type="button" ref={button} disabled={blocked} onClick={() => picker.current?.click()}>Attach files</Button>
-    <small>{a.limits?.enabled ? `Drop files here or use Attach files. Up to ${a.limits.files_per_message} files, ${a.limits.max_file_bytes / 1024 / 1024} MiB each.` : 'Attachments become available after source approval and service configuration.'}</small>
+    <small>{a.limits?.enabled ? `Drop files, paste an image into the message, or use Attach files. Up to ${a.limits.files_per_message} files, ${a.limits.max_file_bytes / 1024 / 1024} MiB each.` : 'Attachments become available after source approval and service configuration.'}</small>
     <ul className="attachment-list">{a.files.map(file => <li key={file.attachment_id}>
       <LocalPreview file={file} /><span className="attachment-name">{file.filename}<small>{(file.byte_count / 1024).toFixed(1)} KiB · {file.state}{file.localError || file.error ? ` · ${file.localError || file.error}` : ''}</small></span>
       {file.state === 'failed' && file.local && <Button disabled={disabled || a.removing || a.recovering || a.recoveryRequired} onClick={() => void a.upload(file)}>Retry {file.filename}</Button>}

@@ -4,6 +4,7 @@ const labels: Record<string, string> = {
   'plan-approval': 'Developer plan approval',
   implement: 'Implementation',
   review: 'Code review',
+  'advisory-review': 'Advisory MVP review',
   revise: 'Implementation revision',
   'ux-consult': 'UX consultation',
   'architect-consult': 'Architecture consultation',

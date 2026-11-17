@@ -102,8 +102,8 @@ class FeedbackService:
         if (not png.startswith(b'\x89PNG\r\n\x1a\n') or len(png) < 24 or png[12:16] != b'IHDR'
                 or not int.from_bytes(png[16:20], 'big') or len(png) > 20 * 1024 * 1024):
             raise ValueError('A PNG screenshot under 20 MiB is required')
-        if not isinstance(html, str) or not html.strip() or len(html.encode()) > 5 * 1024 * 1024:
-            raise ValueError('An HTML snapshot under 5 MiB is required')
+        if not isinstance(html, str) or not html.strip() or len(html.encode()) > 50 * 1024 * 1024:
+            raise ValueError('An HTML snapshot under 50 MiB is required')
         fingerprint = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
         previous = await self.store.one('SELECT feedback_id,fingerprint FROM feedback WHERE idempotency_key=?', (key,))
         if previous:
@@ -352,7 +352,7 @@ class FeedbackService:
 
 
 async def submit(request):
-    request._client_max_size = 34 * 1024 * 1024
+    request._client_max_size = 100 * 1024 * 1024
     data = await request.json()
     async def accept():
         fid = await request.app['orch'].feedback.submit(data)

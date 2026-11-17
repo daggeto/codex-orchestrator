@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.feature_lite import feature_lite_workflow
 from orchestrator.workflows.plan_approval import PLAN_READING_FORMAT, PlanApprovalStep
 from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep, FeatureApplicabilityStep
 from orchestrator.workflows.merge_request import CreateMergeRequestStep, PrepareMergeRequestStep, PrepareWorktreeStep, VerifyMergeRequestStep
@@ -529,6 +530,7 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
     "ui-small": ui_small_workflow(),
     "backend-feature": backend_feature_workflow(),
     "feature": feature_workflow(),
+    "feature-lite": feature_lite_workflow(),
     "bugfix": bugfix_workflow(),
     "review": review_workflow(),
     "research": research_workflow(),

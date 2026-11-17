@@ -84,9 +84,19 @@ export function useAttachments(storageKey: string, context?: AttachmentContext, 
     uploadCount.current += 1;
     replace(previous => previous.map(row => row.attachment_id === selection.attachment_id ? { ...row, state: 'uploading', localError: undefined } : row));
     try {
+      // Materialize temporary drag/clipboard files before any network awaits.
+      // Retain the snapshot for retries instead of reopening the source file.
+      let local: File;
+      try {
+        local = new File([await selection.local.arrayBuffer()], selection.local.name,
+          { type: selection.local.type, lastModified: selection.local.lastModified });
+      } catch {
+        throw new Error('Could not read this file from your device. For a macOS screenshot, try Control + Command + Shift + 4, then paste here, or attach the saved PNG.');
+      }
+      replace(previous => previous.map(row => row.attachment_id === selection.attachment_id ? { ...row, local } : row));
       const did = await ensureDraft();
-      const result = await uploadAttachment(did, selection.attachment_id, selection.local);
-      replace(previous => previous.map(row => row.attachment_id === selection.attachment_id ? { ...result, local: selection.local } : row));
+      const result = await uploadAttachment(did, selection.attachment_id, local);
+      replace(previous => previous.map(row => row.attachment_id === selection.attachment_id ? { ...result, local } : row));
     } catch (reason) {
       replace(previous => previous.map(row => row.attachment_id === selection.attachment_id ? { ...row, state: 'failed', localError: String(reason) } : row));
     } finally { uploadCount.current -= 1; }
@@ -100,11 +110,11 @@ export function useAttachments(storageKey: string, context?: AttachmentContext, 
       filename: local.name, media_type: local.type, byte_count: local.size, width: null, height: null, error: null,
       state: 'uploading', local }));
     replace(previous => [...previous, ...rows]);
-    for (const row of rows) {
+    await Promise.all(rows.map(async row => {
       if (row.byte_count > limits.max_file_bytes) {
         replace(previous => previous.map(file => file.attachment_id === row.attachment_id ? { ...file, state: 'failed', localError: `File exceeds ${limits.max_file_bytes / 1024 / 1024} MiB. Choose a smaller file.` } : file));
       } else await upload(row);
-    }
+    }));
   }
   async function remove(id: string) {
     if (protectedAttempt || removing || uploadCount.current || recoveryRequired || recovering || submitted) return;

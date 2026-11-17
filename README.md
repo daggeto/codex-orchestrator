@@ -861,6 +861,23 @@ acceptance remains a separate manual step.
 
 ### Task attachments
 
+The web composer accepts dropped files and images pasted into the message field.
+On macOS, Control + Command + Shift + 4 copies a cropped screenshot for pasting.
+Selected files are read into browser memory before upload requests, then stored
+as managed attachments. If macOS denies access to a temporary screenshot, the
+selection shows a read error; paste from the clipboard or select the saved PNG.
+These changes affect the Orchestrator web composer, not the native Codex app.
+
+For older messages containing escaped paragraph breaks, **Format escaped line
+breaks** provides an optional display repair. **Show original text** restores the
+original display; neither action rewrites saved messages. Check code snippets
+against the original before copying, since the display repair expands escapes.
+
+New Codex threads receive the service's configured API address and SQLite store
+location for read-only inspection when a task link's frontend is unreachable.
+Codex process output is drained into service logs, including MCP diagnostics;
+an MCP handshake failure still needs its underlying server error diagnosed.
+
 The web composer supports file selection and drag and drop for task creation,
 agent follow-ups, and workflow question responses. Attachment-only requests are
 allowed; questions still require answers and approvals still require a decision.

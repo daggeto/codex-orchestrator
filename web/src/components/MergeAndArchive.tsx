@@ -20,6 +20,23 @@ export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string
   const succeeded = operation && ['merged', 'already_integrated'].includes(operation.state);
   const cleaning = succeeded && (cleanup === 'pending' || cleanup === 'running');
   const sourceDirty = check?.dirty_checkouts?.some(item => item.path !== check.destination_path);
+  const recovery = operation?.recoveries?.[0];
+  const attempt = recovery?.attempt_history?.at(-1);
+  const progress = cleaning
+    ? { label: 'Cleaning up', description: 'The merge is complete; Orchestrator is removing the worktree and archiving its tasks.' }
+    : merge.submitting
+      ? { label: 'Checking merge', description: 'Orchestrator is checking the worktree and main before starting the merge.' }
+      : operation?.state === 'accepted'
+        ? { label: 'Preparing merge', description: 'Orchestrator has accepted the merge and is preparing both checkouts.' }
+        : operation?.state === 'running'
+          ? operation.phase === 'committing'
+            ? { label: 'Saving changes', description: 'Orchestrator is committing the selected changes before merging into main.' }
+            : recovery?.status === 'working' && attempt?.status === 'working'
+              ? { label: 'Resolving conflicts', description: 'An agent is resolving merge conflicts so Orchestrator can finish the merge.' }
+              : recovery
+                ? { label: 'Completing merge', description: 'Orchestrator is checking the conflict resolution and completing the merge into main.' }
+                : { label: 'Merging into main', description: 'Orchestrator is merging the worktree branch into local main.' }
+          : null;
   async function retry() {
     if (!operation || retryLock.current) return;
     retryLock.current = true; setRetrying(true); setError('');
@@ -44,19 +61,21 @@ export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string
       <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.status}</pre>
     </div>)}
     {check?.can_commit && <p>Commit and merge commits all listed changes, including changes in destination main.</p>}
-    <Button disabled={disabled || merge.submitting || (!merge.uncertain && (merge.busy || !!merge.eligibility.error || !!sourceDirty || !check?.eligible || !!cleaning || cleanup === 'completed'))}
+    {progress ? <div className="merge-progress" role="status" aria-live="polite" aria-atomic="true">
+      <span className="merge-progress-spinner" aria-hidden="true" />
+      <div><strong>{progress.label}</strong><p>{progress.description}</p></div>
+    </div> : <Button disabled={disabled || (!merge.uncertain && (merge.busy || !!merge.eligibility.error || !!sourceDirty || !check?.eligible || cleanup === 'completed'))}
       onClick={() => void merge.merge(false, true)}>
-      {merge.submitting ? 'Checking merge…' : merge.uncertain ? 'Check saved merge attempt' : merge.busy ? 'Merging…' : 'Merge to main and archive'}
-    </Button>
-    {check?.can_commit && <Button disabled={disabled || merge.busy || merge.submitting || !!merge.eligibility.error || !!cleaning}
+      {merge.uncertain ? 'Check saved merge attempt' : 'Merge to main and archive'}
+    </Button>}
+    {!progress && check?.can_commit && <Button disabled={disabled || merge.busy || !!merge.eligibility.error}
       onClick={() => void merge.merge(true, true)}>Commit, merge and archive</Button>}
-    {merge.uncertain && <p role="status">The saved merge attempt has no confirmed outcome. Choose Check saved merge attempt to look it up or resume the same request.</p>}
-    {cleaning && <p role="status">Merged into main. Removing the worktree and archiving tasks…</p>}
+    {!progress && merge.uncertain && <p role="status">The saved merge attempt has no confirmed outcome. Choose Check saved merge attempt to look it up or resume the same request.</p>}
     {succeeded && cleanup === 'failed' && <div role="alert"><p>Merged into main, but cleanup needs attention: {operation.cleanup_error}</p>
       <Button disabled={disabled || retrying} onClick={() => void retry()}>{retrying ? 'Retrying…' : 'Retry cleanup'}</Button>
     </div>}
     {operation && ['failed', 'recovery_required'].includes(operation.state) && <p role="alert">{operation.error_message || 'Merge did not complete. Worktree retained.'}</p>}
-    {!(succeeded && operation.archive_after_merge) && check?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
+    {!progress && !(succeeded && operation.archive_after_merge) && check?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
     {(error || merge.error || merge.eligibility.error || status.error) && <p role="alert">{error || merge.error || merge.eligibility.error || status.error}</p>}
   </section>;
 }
