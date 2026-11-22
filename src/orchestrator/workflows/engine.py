@@ -517,6 +517,7 @@ class WorkflowEngine:
                 # Never mark a successful step saved while still pointing at it.
                 record.state.update(current_step=step.step_id, iteration=iterations,
                                     variables=ctx.variables)
+                record.state.pop("waiting_for_human", None)
                 record.state["checkpoint"].update(
                     next_step=(step.step_id if error or result.pause_reason else
                                workflow.steps[current_idx].step_id if current_idx < len(workflow.steps) else "__end__"),
@@ -547,7 +548,13 @@ class WorkflowEngine:
             await ctx.persist()
             record = await self._store.get_workflow_run(rid) or record
             record.status = "interrupted"
-            record.state.update(phase="interrupted", error="Service stopped during execution")
+            from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE
+            task = await self._store.task(ctx.variables['task_id']) if ctx.variables.get('task_id') else None
+            if record.state.get(WAITING_FOR_HUMAN) and not (task and task['status'] in {'cancelled', 'stopped'}):
+                # Only a person's answer was pending; startup reopens the request.
+                record.state.update(phase=WAITING_FOR_HUMAN_PHASE, error=None)
+            else:
+                record.state.update(phase="interrupted", error="Service stopped during execution")
             record.state["final_variables"] = ctx.variables
             await ctx.save_owned_run(record)
             await self._bus.publish("workflow.interrupted", {"run_id": rid}, source="engine")

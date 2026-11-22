@@ -2,6 +2,14 @@
 from orchestrator.api.scope import saved_variables
 
 
+def _committed(step):
+    """Graph workflows name steps freely; a recorded commit is what proves code was written."""
+    output = step.get('output') if isinstance(step.get('output'), dict) else {}
+    inner = output.get('output') if isinstance(output.get('output'), dict) else output
+    result = (inner.get('_graph') or {}).get(step['step_id']) or {}
+    return bool((result.get('artifacts') or {}).get('commit'))
+
+
 def presentation(task, run, steps):
     if task['status'] not in {'failed', 'interrupted', 'cancelled'}:
         return None
@@ -28,7 +36,7 @@ def presentation(task, run, steps):
         category, problem = 'agent', 'An agent could not complete its assigned step.'
         next_step = (f'Choose Continue from saved step to retry {failed}. Completed steps and their outputs are kept. '
                      'Start over only if you want a new task that runs every step again.')
-    implemented = any(s['step_id'] in {'implement', 'revise', 'fix'} for s in current)
+    implemented = any(s['step_id'] in {'implement', 'revise', 'fix'} or _committed(s) for s in current)
     if task['status'] == 'cancelled':
         category, problem, next_step = 'cancelled', 'The task was cancelled.', 'Review retained work before choosing whether to restart.'
     progress = ('Existing files and saved outputs are retained.' if implemented or task['kind'] == 'agent' else

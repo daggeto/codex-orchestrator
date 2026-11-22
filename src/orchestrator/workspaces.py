@@ -146,6 +146,20 @@ class WorkspaceService:
                 await self.store.save_workflow_run(record)
                 run['status'] = 'interrupted'
                 run['state'] = record.state
+            from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE
+            if run and run['status'] in {'starting', 'running'} and run['state'].get(WAITING_FOR_HUMAN):
+                # The owner died while a graph human node waited; recovery reopens it.
+                record = await self.store.get_workflow_run(run['run_id'])
+                record.status = 'interrupted'
+                record.state.update(phase=WAITING_FOR_HUMAN_PHASE, error=None)
+                await self.store.save_workflow_run(record)
+                run['status'] = 'interrupted'
+                run['state'] = record.state
+            if run and run['state'].get('phase') == WAITING_FOR_HUMAN_PHASE:
+                await self.store.write("UPDATE input_requests SET status='expired',updated_at=? WHERE task_id=? AND status='pending'", (now(), task['task_id']))
+                await self.store.write("UPDATE step_executions SET status='interrupted',updated_at=? WHERE task_id=? AND status='active'", (now(), task['task_id']))
+                await self.store.task_status(task['task_id'], 'interrupted', 'Reopening your pending input after restart')
+                continue
             if run and run['state'].get('phase') == 'waiting_for_plan_approval':
                 await self.store.task_status(task['task_id'], 'waiting_input', 'Plan approval needed')
                 continue

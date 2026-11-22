@@ -45,6 +45,7 @@ class WorkflowRecovery:
         from orchestrator.processes import owner_alive
         from orchestrator.workflows.engine import continuation_checkpoint
         from orchestrator.workflows.plan_approval import PlanApprovalStep
+        from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE
         store = self.orch.store
         # Reconciliation establishes effects of interrupted Git operations first.
         for incident in await store.rows("SELECT * FROM workflow_recoveries WHERE status IN ('working','assessed','repair_applied','replanning')"):
@@ -109,6 +110,23 @@ class WorkflowRecovery:
                             continue
                         run.status = 'accepted'
                         job = self.orch.tasks.schedule(task['task_id'], self.orch.tasks.execute(task['task_id'], continuation=run))
+                    elif run.state.get('phase') == WAITING_FOR_HUMAN_PHASE:
+                        # A person's answer was all that was pending. Resume at the
+                        # same human node, which asks again; nothing is replayed.
+                        if task['status'] not in {'failed', 'interrupted'} or run.status != 'interrupted':
+                            continue
+                        checkpoint = continuation_checkpoint(workflow, run)
+                        if checkpoint['iteration'] >= run.config.get('iteration_limit', workflow.max_iterations):
+                            continue
+                        run.state.update(checkpoint=checkpoint, phase='accepted', error=None)
+                        run.state.pop(WAITING_FOR_HUMAN, None)
+                        if not await store.claim_workflow_continuation(run, expected_task_revision=task['updated_at']):
+                            continue
+                        run.status = 'accepted'
+                        run.completed_at = None
+                        self.orch.tasks.schedule(task['task_id'], self.orch.tasks.execute(task['task_id'], continuation=run))
+                        # Do not await: the resumed run waits for the person indefinitely.
+                        continue
                     else:
                         if task['status'] == 'waiting_input' or run.status not in {'failed', 'interrupted'}:
                             continue

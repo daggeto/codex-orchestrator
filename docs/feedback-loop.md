@@ -16,20 +16,26 @@ Approval fails with a clear error while the graph is missing or invalid.
 
 The default graph:
 
-1. **Planner** (`planner`) reads the brief, evidence and source, and writes
-   directions, affected files and acceptance criteria. Before it plans, the
-   **UX Advisor** (`senior-ux-designer`) gives guidance as a consult. If the work
-   doesn't fit the approved scope, the planner returns `blocked` and the task stops.
-2. **Implementer** (`implementer`) builds the plan. If the plan can't work, it
-   returns `blocked` and the planner revises it.
-3. **Reviewer** (`reviewer`) approves the change or sends findings back to the
-   implementer.
-4. **QA** (`qa`) checks the acceptance criteria within the repository testing
-   policy, and sends failures back to the implementer.
+1. **Planner** (`feedback-planner`, Claude Opus 5.5, high) reads the brief,
+   evidence and source, and writes directions, affected files and acceptance
+   criteria. Before it plans, the **UX Advisor** (`feedback-ux-advisor`, Claude
+   Opus 5.5, high) gives guidance as a consult. If the work doesn't fit the
+   approved scope, the planner returns `blocked` and the task stops.
+2. **Implementer** (`implementer`, Codex gpt-6.1-sol, medium) builds the plan.
+   If the plan can't work, it returns `blocked` and the planner revises it.
+3. **Reviewer** (`feedback-reviewer`, Claude Opus 5.5, high) reviews the source
+   diff and approves it or sends findings back to the implementer. A different
+   provider from the implementer catches mistakes the author model tends to miss.
+4. **Human review** waits for you on the task page. Reply `approved` to finish,
+   or describe the changes you want and the implementer makes them. There is no
+   automated QA step; manual checks happen here.
 
-Each node uses the model of its agent profile. The analyst routing assessment
-(`{{routing}}`) is passed to the nodes for context, but it no longer picks a
-different workflow. The old `feedback-implementation`, `feedback-feature`,
+Planning, UX advice and review are read-only judgment steps, so they use Claude
+Opus. Code editing stays on Codex. The three `feedback-*` profiles are seeded
+from `roles/` and are only used by this graph, so other workflows keep the shared
+`planner`, `senior-ux-designer` and `reviewer` profiles. The analyst routing
+assessment (`{{routing}}`) is passed to the nodes for context, but it no longer
+picks a different workflow. The old `feedback-implementation`, `feedback-feature`,
 `feedback-ui-small` and `feedback-backend-feature` built-ins are gone.
 
 ## Models

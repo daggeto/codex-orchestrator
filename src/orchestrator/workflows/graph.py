@@ -37,6 +37,10 @@ APPROVALS = {"approve", "approved", "lgtm", "ok", "okay", "yes", "y", "ship it",
 SUCCESS = ("done", "approved")
 MAX_REPAIRS = 2
 MAX_QUESTION_ROUNDS = 3
+# Run-state key naming the human node currently waiting, and the phase a run
+# keeps when the service stops during that wait.
+WAITING_FOR_HUMAN = "waiting_for_human"
+WAITING_FOR_HUMAN_PHASE = "waiting_for_human_input"
 _TEMPLATE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
 
 
@@ -422,7 +426,7 @@ class GraphNodeStep(Step):
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
 
-    async def _ask(self, ctx, questions: list[str], kind: str = "text") -> str | None:
+    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600) -> str | None:
         service = getattr(ctx.registry, "task_service", None)
         if not service:
             return None
@@ -433,9 +437,25 @@ class GraphNodeStep(Step):
         else:
             prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
         try:
-            return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind, execution_id=_execution.get())
+            return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind,
+                                               execution_id=_execution.get(), timeout=timeout)
         except TimeoutError:
             return None
+
+    async def _mark_waiting(self, ctx, waiting: bool) -> None:
+        """Durably record that this node only waits on a person.
+
+        A service stop during such a wait is not a failure: startup reopens the
+        same node, which asks again (human nodes have no other side effects).
+        """
+        record = await ctx.store.get_workflow_run(ctx.run_id)
+        if not record:
+            return
+        if waiting:
+            record.state[WAITING_FOR_HUMAN] = self.step_id
+        elif record.state.pop(WAITING_FOR_HUMAN, None) is None:
+            return
+        await ctx.save_owned_run(record)
 
     async def _human(self, ctx, results) -> StepResult:
         prompt = render_template(self.node.get("instructions", ""), ctx.variables, results)
@@ -443,7 +463,10 @@ class GraphNodeStep(Step):
         if summaries:
             prompt += "\n\nLatest results:\n" + "\n".join(summaries)
         reviewing = "changes_requested" in self.allowed
-        answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text")
+        await self._mark_waiting(ctx, True)
+        # No agent turn is held open, so a person may answer whenever they return.
+        answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None)
+        await self._mark_waiting(ctx, False)
         if answer is None:
             return StepResult(False, error="Timed out waiting for human input")
         status = "done"

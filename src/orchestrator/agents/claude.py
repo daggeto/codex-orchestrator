@@ -25,6 +25,7 @@ from orchestrator.processes import stop_process_group
 from orchestrator.roles.loader import RoleConfig
 
 logger = logging.getLogger(__name__)
+STREAM_LINE_LIMIT = 64 * 1024 * 1024
 
 
 PERMISSION_MODES = {
@@ -119,6 +120,9 @@ class ClaudeSession:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.cwd,
+            # One stream-json line carries a whole tool result, such as a large
+            # file read, so the 64 KiB asyncio default is far too small.
+            limit=STREAM_LINE_LIMIT,
         )
         self._turn_active = True
         async def write_input():

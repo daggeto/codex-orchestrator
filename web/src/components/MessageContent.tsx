@@ -20,7 +20,8 @@ function Code({ text, language }: { text: string; language: string }) {
 
 // Stable component identities preserve code DOM and text selection across updates.
 const markdownComponents: Components = {
-  a: ({ children, href }) => <a href={href} rel="noreferrer noopener">{children}</a>,
+  // Agents often link local file paths; those are not app URLs, so show them as text.
+  a: ({ children, href }) => href ? <a href={href} rel="noreferrer noopener">{children}</a> : <span className="message-local-link">{children}</span>,
   img: ({ alt }) => <span>{alt}</span>,
   code: ({ children, className }) => {
     const language = /language-([\w+-]+)/.exec(className || '')?.[1];
@@ -61,7 +62,7 @@ export function MessageContent({ text: raw }: { text: string }) {
   // Explicit opt-in keeps legitimate code escapes intact by default and leaves
   // persisted messages unchanged. Users can always return to the original.
   const markdown = formatted ? text.replace(/\\r\\n|\\n/g, '\n') : text;
-  return <div className="message-content"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^(https?:\/\/|mailto:|#|\/[^/])/.test(url) ? url : ''}
+  return <div className="message-content"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^(https?:\/\/|mailto:|#|\/api\/)/.test(url) ? url : ''}
     components={markdownComponents}>{markdown}</Markdown>
     {result && <ResultCard result={result} />}
     {canFormat && <Button aria-pressed={formatted} onClick={() => setFormattedSource(formatted ? null : text)}>{formatted ? 'Show original text' : 'Format escaped line breaks'}</Button>}

@@ -107,6 +107,27 @@ async def feedback_resources(orch, row):
     return resources, context_path
 
 
+def trailing_json(text):
+    """Return the JSON object that ends an agent reply.
+
+    Claude can write progress notes between tool calls, and they arrive in the
+    same reply text before the final JSON, so the answer is the last object."""
+    text = text.strip()
+    if text.endswith('```'):
+        text = text[:-3].rstrip()
+    decoder = json.JSONDecoder()
+    for index, char in enumerate(text):
+        if char != '{':
+            continue
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except ValueError:
+            continue
+        if not text[end:].strip() and isinstance(value, dict):
+            return value
+    raise ValueError('Reply does not end with a JSON object')
+
+
 class FeedbackAnalysisStep(Step):
     role = 'feedback-analyst'
 
@@ -141,10 +162,7 @@ class FeedbackAnalysisStep(Step):
         if not result.ok:
             return StepResult(False, error=result.error or 'Feedback analysis failed')
         try:
-            text = result.full_text.strip()
-            if text.startswith('```'):
-                text = text.split('\n', 1)[1].rsplit('```', 1)[0]
-            analysis = validate_analysis(json.loads(text))
+            analysis = validate_analysis(trailing_json(result.full_text))
             validate_routing(analysis.get('routing'))
         except (ValueError, TypeError) as exc:
             return StepResult(False, error=f'Invalid feedback analysis: {exc}')
@@ -232,12 +250,12 @@ _EVIDENCE = (
 FEEDBACK_GRAPH = {
     'name': FEEDBACK_WORKFLOW,
     'description': 'Approved feedback in an isolated Orch worktree: plan with UX advice, implement, '
-                   'review, then QA. Local only; never publishes.',
+                   'agent review, then human review. Local only; never publishes.',
     'entry': 'plan',
     'max_iterations': 30,
     'prepare_worktree': True,
     'nodes': [
-        {'id': 'plan', 'label': 'Planner', 'kind': 'agent', 'profile': 'planner',
+        {'id': 'plan', 'label': 'Planner', 'kind': 'agent', 'profile': 'feedback-planner',
          'instructions': 'Plan the implementation of this approved feedback.\n\n{{task}}\n\n'
             'Analyst routing assessment: {{routing}}\n\n' + _EVIDENCE +
             '\nCheckout: {{cwd}}. Read the relevant source and produce ordered implementation directions, '
@@ -248,7 +266,7 @@ FEEDBACK_GRAPH = {
          'allowed_statuses': ['done', 'blocked'],
          'outputs': ['directions', 'affected_files', 'acceptance_criteria'],
          'position': {'x': 40.0, 'y': 40.0}},
-        {'id': 'ux-advisor', 'label': 'UX Advisor', 'kind': 'agent', 'profile': 'senior-ux-designer',
+        {'id': 'ux-advisor', 'label': 'UX Advisor', 'kind': 'agent', 'profile': 'feedback-ux-advisor',
          'instructions': 'Advise the planner on the user experience of this approved feedback.\n\n{{task}}\n\n'
             'Analyst routing assessment: {{routing}}\n\n' + _EVIDENCE +
             '\nReview the existing interface in {{cwd}}. Give concise guidance on flow, states, copy and '
@@ -260,26 +278,28 @@ FEEDBACK_GRAPH = {
             'Plan:\n{{plan.outputs.directions}}\n\nAffected files: {{plan.outputs.affected_files}}\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n' + _EVIDENCE +
             '\nIf this is a revision, address the latest findings first:\n'
-            'Review: {{review.summary}}\nQA: {{qa.summary}}\n\n'
+            'Agent review: {{review.summary}}\nHuman review: {{human-review.summary}}\n\n'
             'Stay within the plan. Commit your changes. Return blocked with a clear explanation if the plan cannot work.',
          'allowed_statuses': ['done', 'blocked'],
          'outputs': ['changes', 'checks_run', 'known_issues'],
          'position': {'x': 340.0, 'y': 40.0}},
-        {'id': 'review', 'label': 'Reviewer', 'kind': 'agent', 'profile': 'reviewer',
+        {'id': 'review', 'label': 'Reviewer', 'kind': 'agent', 'profile': 'feedback-reviewer',
          'instructions': 'Review the implementation in {{cwd}} against the approved feedback and plan.\n\n{{task}}\n\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\nReported changes: {{implement.outputs.changes}}\n\n'
             'Inspect the diff from the task baseline. Check correctness, security, scope and the acceptance criteria '
             'with file and line evidence. Return approved, or changes_requested with concrete findings.',
          'allowed_statuses': ['approved', 'changes_requested'],
          'outputs': ['findings'], 'position': {'x': 640.0, 'y': 40.0}},
-        {'id': 'qa', 'label': 'QA', 'kind': 'agent', 'profile': 'qa',
-         'instructions': 'Verify the reviewed implementation in {{cwd}} meets the acceptance criteria.\n\n'
-            'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\nReported changes: {{implement.outputs.changes}}\n'
-            'Checks already run: {{implement.outputs.checks_run}}\n\n'
-            'Follow the repository testing policy; run only checks it allows and never touch the live service. '
-            'Do not edit source. Return approved with what you verified, or changes_requested with concrete failures.',
+        {'id': 'human-review', 'label': 'Human review', 'kind': 'human',
+         'instructions': 'The feedback implementation passed agent review and is ready for your review.\n\n'
+            'Worktree: {{cwd}}\n\nAcceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
+            'Reported changes: {{implement.outputs.changes}}\n'
+            'Checks run by the implementer: {{implement.outputs.checks_run}}\n'
+            'Known issues: {{implement.outputs.known_issues}}\n\n'
+            'Inspect the diff and check it manually. Reply approved to finish, or describe the changes '
+            'you want and the implementer will make them. Nothing is merged, published or restarted automatically.',
          'allowed_statuses': ['approved', 'changes_requested'],
-         'outputs': ['verified', 'manual_steps'], 'position': {'x': 940.0, 'y': 40.0}},
+         'outputs': [], 'position': {'x': 940.0, 'y': 40.0}},
     ],
     'edges': [
         {'id': 'plan-ux', 'from': 'plan', 'to': 'ux-advisor', 'relation': 'consult', 'condition': '*',
@@ -290,9 +310,9 @@ FEEDBACK_GRAPH = {
          'note': 'A plan that cannot work goes back to the planner'},
         {'id': 'implement-review', 'from': 'implement', 'to': 'review', 'relation': 'review', 'condition': '*',
          'note': 'Requested changes return to the implementer'},
-        {'id': 'review-qa', 'from': 'review', 'to': 'qa', 'relation': 'handoff', 'condition': 'approved',
-         'note': 'Approved work goes to QA'},
-        {'id': 'qa-implement', 'from': 'qa', 'to': 'implement', 'relation': 'handoff', 'condition': 'changes_requested',
-         'note': 'QA failures return to the implementer'},
+        {'id': 'review-human', 'from': 'review', 'to': 'human-review', 'relation': 'handoff', 'condition': 'approved',
+         'note': 'Agent-approved work waits for human review'},
+        {'id': 'human-implement', 'from': 'human-review', 'to': 'implement', 'relation': 'handoff',
+         'condition': 'changes_requested', 'note': 'Requested changes return to the implementer'},
     ],
 }
