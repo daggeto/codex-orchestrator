@@ -142,7 +142,7 @@ async def accept(request):
         raise Conflict('Repository Main workspace is no longer available. Refresh and retry.')
     task = await orch.tasks.submit(
         destination['workspace_id'], prompt, 'workflow',
-        {'workflow': item['workflow'], 'feedback_safety': source['settings'].get('feedback_safety', source['settings']['workflow'].startswith('feedback-')),
+        {'workflow': item['workflow'], 'feedback_safety': source['settings'].get('feedback_safety', source['settings']['workflow'] == 'feedback' or source['settings']['workflow'].startswith('feedback-')),
          'variables': {'create_mr': False, **({'routing': saved_variables(run)['routing']} if item.get('full_request') and saved_variables(run).get('routing') else {})},
          'scope_origin': {'task_id': task_id, 'run_id': run_id, 'suggestion_id': suggestion_id}},
         isolation='always', idempotency_key=key, copy_from_task_id=task_id)

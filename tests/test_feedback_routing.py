@@ -3,7 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from orchestrator.workflows.feedback import validate_routing, FeedbackPlannerHandoff
+from orchestrator.workflows.feedback import FEEDBACK_GRAPH, FEEDBACK_WORKFLOW, feedback_preamble, validate_routing
+from orchestrator.workflows.graph import compile_graph, parse_graph
 from orchestrator.workflows.feature import FeatureApplicabilityStep, UXPlanStep
 from orchestrator.workflows.steps import AssignStep, StepResult
 from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS, feature_workflow
@@ -20,11 +21,17 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 validate_routing(routing(workflow=workflow))
 
-    def test_all_feedback_routes_keep_isolation(self):
-        for name in ('feedback-feature', 'feedback-ui-small', 'feedback-backend-feature'):
-            workflow = BUILTIN_WORKFLOWS[name]
-            self.assertEqual(workflow.steps[0].step_id, 'feedback-isolation')
-            self.assertEqual(workflow.publication_policy, 'none')
+    def test_feedback_graph_guards_isolation_before_worktree(self):
+        graph, errors = parse_graph(FEEDBACK_GRAPH)
+        self.assertEqual(errors, [])
+        profiles = {node.profile: object() for node in graph.nodes}
+        workflow = compile_graph(graph, profiles, preamble=feedback_preamble())
+        self.assertEqual(workflow.name, FEEDBACK_WORKFLOW)
+        self.assertEqual([s.step_id for s in workflow.steps[:3]], ['feedback-isolation', 'prepare-worktree', 'plan'])
+        self.assertEqual(workflow.publication_policy, 'none')
+
+    def test_old_feedback_builtins_removed(self):
+        self.assertFalse([name for name in BUILTIN_WORKFLOWS if name.startswith('feedback-') and name != 'feedback-analysis'])
 
     async def test_approved_exemption_skips_ux_without_agent_call(self):
         step = feature_workflow().get_step('applicability')
@@ -47,19 +54,6 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.success)
         self.assertIn('Do not design application pages', messages[0])
         self.assertFalse(result.output['ux_final_required'])
-
-    async def test_malformed_escalation_repairs_once_then_pauses(self):
-        ctx = SimpleNamespace(variables={'feedback_plan': 'Too broad\nSCOPE_ESCALATION'},
-                              persist=AsyncMock())
-        step = FeedbackPlannerHandoff('handoff')
-        with patch.object(AssignStep, 'execute', new_callable=AsyncMock,
-                          return_value=StepResult(True, {'scope_format_repair': 'invalid'})) as repair:
-            first = await step.execute(ctx)
-            second = await step.execute(ctx)
-        self.assertEqual(repair.await_count, 1)
-        self.assertEqual(first.pause_reason, 'waiting_for_scope_decision')
-        self.assertEqual(second.pause_reason, 'waiting_for_scope_decision')
-        self.assertTrue(first.output['scope_suggestions_error'])
 
     async def test_feedback_follows_historical_full_successor(self):
         import hashlib

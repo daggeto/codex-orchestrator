@@ -148,7 +148,8 @@ class Orchestrator:
         logger.info("Loaded %d skill(s)", len(self.skills.list_all()))
 
     async def _load_custom_workflows(self):
-        """Compile web-built graph workflows stored in the database."""
+        """Seed default graphs, then compile web-built graph workflows stored in the database."""
+        await self.workflow_defs.seed_defaults()
         await self.workflow_defs.reload()
 
     # ── Agent Management ────────────────────────────────────────────────

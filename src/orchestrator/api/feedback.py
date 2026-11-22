@@ -253,8 +253,12 @@ class FeedbackService:
         analysis = row['analysis']
         from orchestrator.workflows.feedback import validate_routing
         routing = validate_routing(analysis.get('routing'))
-        route = routing['workflow']
-        workflow = 'feedback-implementation' if route == 'small-change' else 'feedback-' + route
+        from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
+        workflow = FEEDBACK_WORKFLOW
+        if workflow not in self.orch.workflows:
+            errors = self.orch.workflow_defs.errors.get(workflow)
+            raise Conflict(f'The {workflow} workflow is not runnable' + (f': {errors}' if errors else
+                           '. Create it in the workflow builder or restart Orch to restore the default'))
         approved = {'revision': row['revision'], 'analysis': analysis, 'target': self.target_cache, 'approved_at': now()}
         prompt = ('Feedback: ' + analysis['title'] + '\n\nApproved scope:\n' + analysis['brief'] +
             '\nCategory: ' + analysis['category'] + '\nReason: ' + analysis['rationale'] +

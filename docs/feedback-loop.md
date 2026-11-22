@@ -3,40 +3,50 @@
 Feedback Loop captures feedback, runs a read-only analyst, supports clarification
 and editable briefs, and starts isolated implementation after explicit approval.
 New submissions start an analysis task. Approve and implement freezes the latest
-reviewed brief and displayed Orch destination, then starts a planner followed by
-the default small-change implementation/review/validation flow.
+reviewed brief and displayed Orch destination, then runs the `feedback` graph
+workflow.
+
+## Implementation workflow
+
+Approved feedback runs the `feedback` graph workflow. Orch seeds it on first
+start from `FEEDBACK_GRAPH` in `src/orchestrator/workflows/feedback.py`. After
+that it is an ordinary saved graph you can change in the workflow builder. Orch
+never overwrites your edits, and it doesn't recreate the graph if you delete it.
+Approval fails with a clear error while the graph is missing or invalid.
+
+The default graph:
+
+1. **Planner** (`planner`) reads the brief, evidence and source, and writes
+   directions, affected files and acceptance criteria. Before it plans, the
+   **UX Advisor** (`senior-ux-designer`) gives guidance as a consult. If the work
+   doesn't fit the approved scope, the planner returns `blocked` and the task stops.
+2. **Implementer** (`implementer`) builds the plan. If the plan can't work, it
+   returns `blocked` and the planner revises it.
+3. **Reviewer** (`reviewer`) approves the change or sends findings back to the
+   implementer.
+4. **QA** (`qa`) checks the acceptance criteria within the repository testing
+   policy, and sends failures back to the implementer.
+
+Each node uses the model of its agent profile. The analyst routing assessment
+(`{{routing}}`) is passed to the nodes for context, but it no longer picks a
+different workflow. The old `feedback-implementation`, `feedback-feature`,
+`feedback-ui-small` and `feedback-backend-feature` built-ins are gone.
 
 ## Models
 
-Feedback workflows pick a model per role through workflow role overrides
-(`FEEDBACK_ROLE_MODELS` in `src/orchestrator/workflows/feedback.py`):
-
-| Role | Model | Effort |
-|---|---|---|
-| feedback-analyst | Claude Opus 5.5 | high |
-| planner | Claude Opus 5.5 | high |
-| reviewer | Claude Opus 5.5 | high |
-| qa | Claude Sonnet 5.5 | medium |
-| implementer | Codex gpt-6.1-sol | medium |
-
-Analysis, planning and review are read-only judgment steps, so they get the
-strongest model, and review runs on a different model family than the
-implementer. The implementer stays on Codex because its revision loop relies on
-resumable threads. These overrides take precedence over agent profiles for the
-feedback workflows only; other workflows keep their profile models. Claude roles
-need the `claude` CLI installed and signed in. If it is missing when Orch starts,
-those roles fall back to their profile and a warning is logged.
+`feedback-analysis` runs the feedback-analyst on Claude Opus 5.5 with high effort
+(`FEEDBACK_ROLE_MODELS`). It needs the `claude` CLI installed and signed in. If
+it's missing when Orch starts, the analyst falls back to its profile and a
+warning is logged.
 
 Implementation starts from the registered Orch Main workspace with isolation
-required. An execution guard verifies the task has a separate worktree in the
-approved repository before planning. Approved prompts use the same surrounding
-whitespace trimming as task submission, including for previously saved requests.
-Internal prompt content remains exact; guard failures identify the specific
-approval, prompt or isolation mismatch. The planner receives the screenshot, HTML,
-public conversation context and approved brief. The default source review,
-revision limits, scope escalation and validation restrictions remain in effect.
-Scope proposals may explicitly launch separate ordinary workflows from the task
-page; they are separate decisions and do not silently replace the approved task.
+required. Before the graph's first node, a guard verifies the saved approval, the
+approved prompt (ignoring surrounding whitespace), and that the task has a separate
+worktree in the approved repository. Guard failures identify the specific
+mismatch. The guard then writes the screenshot, HTML and public page context to
+data_dir/feedback-evidence and passes their paths to the nodes as
+`{{feedback_screenshot_path}}`, `{{feedback_html_path}}` and
+`{{feedback_context_path}}`.
 
 All implementation roles receive instructions to preserve the live service,
 checkouts, ports, runtime data and global configuration. No code path automatically

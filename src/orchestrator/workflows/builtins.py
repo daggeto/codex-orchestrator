@@ -537,12 +537,7 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
     "pr-completion": pr_completion_workflow(),
 }
 
-# Build after the default factory is defined to reuse all default review/validation gates.
-from orchestrator.workflows.feedback import feedback_implementation_workflow
-BUILTIN_WORKFLOWS['feedback-implementation'] = feedback_implementation_workflow()
-from orchestrator.workflows.feedback import routed_feedback_workflow
-for route in ('feature', 'backend-feature', 'ui-small'):
-    BUILTIN_WORKFLOWS['feedback-' + route] = routed_feedback_workflow(route)
+# Approved feedback runs the editable 'feedback' graph workflow (see workflow_defs).
 
 
 from orchestrator.workflows.steps import Step, StepResult

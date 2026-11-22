@@ -10,7 +10,7 @@ from pathlib import Path
 from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot, review_marker
 
 VERSION = 1
-WORKFLOWS = {'feature', 'ui-small', 'small-change', 'feedback-implementation',
+WORKFLOWS = {'feature', 'ui-small', 'small-change',
              'bugfix', 'backend-feature', 'pr-completion'}
 DIMENSIONS = ('users_tasks', 'existing_interface', 'proposal', 'components', 'actions',
               'disclosure', 'orientation', 'scrolling_navigation', 'states_recovery',
@@ -24,13 +24,7 @@ PLACEHOLDERS = {'todo', 'tbd', 'placeholder', '...', 'n/a', 'none', 'decision',
 
 
 def workflow_kind(ctx):
-    """Feedback wrappers retain the UX protocol of their underlying workflow."""
-    name = ctx.variables.get('_ux_workflow')
-    return {
-        'feedback-feature': 'feature',
-        'feedback-ui-small': 'ui-small',
-        'feedback-backend-feature': 'backend-feature',
-    }.get(name, name)
+    return ctx.variables.get('_ux_workflow')
 
 
 def content(value, field):
@@ -643,8 +637,6 @@ def validate_readonly_roles(workflow, roles):
         needed.add('senior-ux-designer')
     if workflow.name in {'feature', 'backend-feature', 'bugfix'}:
         needed.add('architect')
-    if workflow.name == 'feedback-implementation':
-        needed.add('planner')
     for name in needed:
         role = roles.get(name)
         sandbox = role.get('sandbox') if isinstance(role, dict) else getattr(role, 'sandbox', None)

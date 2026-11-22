@@ -459,7 +459,9 @@ class GraphNodeStep(Step):
                           next_step=target or "__end__")
 
 
-def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset()) -> Workflow:
+def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset(),
+                  preamble: list[Step] | None = None) -> Workflow:
+    """``preamble`` steps run first, before the worktree is prepared (for example, feedback guards)."""
     errors = validate_graph(graph, profiles, reserved)
     if errors:
         raise GraphError(errors)
@@ -478,7 +480,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]
-    steps: list[Step] = []
+    steps: list[Step] = list(preamble or [])
     if graph.prepare_worktree:
         from orchestrator.workflows.merge_request import PrepareWorktreeStep
         steps.append(PrepareWorktreeStep(step_id="prepare-worktree", name="Prepare Task Worktree"))

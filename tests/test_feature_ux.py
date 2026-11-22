@@ -187,7 +187,6 @@ class UXRoutingContractTests(unittest.TestCase):
         from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
         for name, predecessor, writable in (
             ('small-change', 'prepare-worktree', 'implement'),
-            ('feedback-implementation', 'feedback-handoff', 'implement'),
             ('bugfix', 'investigate', 'fix'),
             ('backend-feature', 'plan', 'implement'),
         ):

@@ -443,11 +443,11 @@ class UXSecondRevisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.success)
         self.assertIn('required criterion corrections', result.error)
 
-    async def test_writable_feedback_planner_stops_before_dispatch(self):
+    async def test_writable_readonly_role_stops_before_dispatch(self):
         from orchestrator.workflows.steps import AssignStep
-        workflow = SimpleNamespace(name='feedback-implementation', ux_policy_version=1)
-        roles = {'reviewer': {'sandbox': 'read-only'}, 'planner': {'sandbox': 'workspace-write'}}
-        with self.assertRaisesRegex(ValueError, 'read-only role planner'):
+        workflow = SimpleNamespace(name='backend-feature', ux_policy_version=1)
+        roles = {'reviewer': {'sandbox': 'read-only'}, 'architect': {'sandbox': 'workspace-write'}}
+        with self.assertRaisesRegex(ValueError, 'read-only role architect'):
             validate_readonly_roles(workflow, roles)
         self.ctx.get_agent_for_role = lambda role: SimpleNamespace(role=SimpleNamespace(sandbox='workspace-write'))
         step = AssignStep('feedback-plan', role='planner', message_template='Plan')

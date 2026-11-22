@@ -21,6 +21,11 @@ class Conflict(Exception):
     pass
 
 
+def _preamble(name: str):
+    from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW, feedback_preamble
+    return feedback_preamble() if name == FEEDBACK_WORKFLOW else None
+
+
 class WorkflowDefService:
     def __init__(self, orch):
         self.orch = orch
@@ -41,6 +46,21 @@ class WorkflowDefService:
             errors = validate_graph(graph, self.orch.roles, reserved)
         return graph, errors
 
+    async def seed_defaults(self) -> None:
+        """Create the feedback graph once. A user edit or deletion is never overwritten."""
+        from orchestrator.workflows.feedback import FEEDBACK_GRAPH
+        name = FEEDBACK_GRAPH['name']
+        if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
+            return
+        graph, errors = self.check(FEEDBACK_GRAPH)
+        if errors:
+            logger.warning("Default workflow %s was not seeded: %s", name, errors)
+            return
+        stamp, data = now(), graph.to_dict()
+        await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
+                               (name, json.dumps(data), stamp, stamp))
+        await self._revision(name, 1, data)
+
     async def reload(self) -> None:
         rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL")
         for name in self._compiled:
@@ -55,7 +75,8 @@ class WorkflowDefService:
                 continue
             graph.name = row["name"]
             try:
-                self.orch.workflows[row["name"]] = compile_graph(graph, self.orch.roles, reserved)
+                self.orch.workflows[row["name"]] = compile_graph(graph, self.orch.roles, reserved,
+                                                                 preamble=_preamble(row["name"]))
                 self._compiled.add(row["name"])
             except GraphError as exc:
                 self.errors[row["name"]] = exc.errors

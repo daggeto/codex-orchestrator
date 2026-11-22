@@ -10,6 +10,7 @@ from pathlib import Path
 import uuid
 
 from orchestrator.processes import owner_alive, process_identity
+from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
 from orchestrator.workflows.merge_request import _run, resolve_publication_identity
 from orchestrator.roles.loader import RoleConfig
 from orchestrator.state.models import now
@@ -120,20 +121,20 @@ class TaskService:
                     role = settings['roles'][name]
                     role.update({key: value for key, value in overrides.items() if key != 'config_overrides'})
                     role['config_overrides'].update(overrides.get('config_overrides', {}))
-                if (workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety'):
+                if workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety'):
                     from orchestrator.workflows.feedback import RUNTIME_SAFETY
                     for role in settings['roles'].values():
                         role['system_prompt'] += '\n\n' + RUNTIME_SAFETY
                 variables = settings.setdefault('variables', {})
-                if ((workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                if (workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('Feedback successors never publish')
-                if workflow.name in {'small-change', 'ui-small', 'feedback-implementation'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                if workflow.name in {'small-change', 'ui-small'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('This local workflow never publishes; select feature or backend-feature for PR/MR publication')
                 if workflow.publication_policy == 'optional':
                     variables.setdefault('create_mr', False)
                 if workflow.publication_policy == 'required' and str(variables.get('create_mr', True)).lower() in {'false','0','no'}:
                     raise ValueError('This workflow requires PR/MR publication')
-                if workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis' and (isolation != 'always' or workspace['kind'] != 'main'):
+                if workflow.name == FEEDBACK_WORKFLOW and (isolation != 'always' or workspace['kind'] != 'main'):
                     raise ValueError('Feedback implementation must start from Orch Main with mandatory isolation')
                 isolate = isolation == 'always' or isolation == 'auto' and any(r['sandbox'] != 'read-only' for r in settings['roles'].values())
             else:
@@ -290,7 +291,7 @@ class TaskService:
                 if workflow.publication_policy in {'required', 'optional'}:
                     source = await self.store.workspace_record(task['workspace_id'])
                     variables = settings.setdefault('variables', {})
-                if ((workflow.name.startswith('feedback-') and workflow.name != 'feedback-analysis') or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                if (workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('Feedback successors never publish')
                     if not variables.get('publication_source'):
                         variables['publication_source'] = await resolve_publication_identity(source['path'], variables)
