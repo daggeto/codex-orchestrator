@@ -1,4 +1,11 @@
-"""Stream event types from Codex app-server."""
+"""Normalized stream events shared by every provider.
+
+The method names originate from the Codex app-server protocol and serve as the
+provider-neutral vocabulary. Each provider's agent must translate its native
+stream into these events (see ``ClaudeSession._parse_claude_event``), and must
+emit ``item/agentMessage/delta`` for assistant text and exactly one
+``turn/completed`` per finished turn.
+"""
 
 from __future__ import annotations
 

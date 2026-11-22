@@ -24,7 +24,10 @@ def presentation(task, run, steps):
     elif task['kind'] == 'workflow' and (not current or str(state.get('current_step', '')).startswith('prepare')):
         category, problem, next_step = 'preparation', 'The task could not start its next stage.', 'Review the recorded blocker and available recovery options.'
     elif any(s.get('agent_id') and s['status'] == 'failed' for s in current):
+        failed = next(s['step_id'] for s in reversed(current) if s.get('agent_id') and s['status'] == 'failed')
         category, problem = 'agent', 'An agent could not complete its assigned step.'
+        next_step = (f'Choose Continue from saved step to retry {failed}. Completed steps and their outputs are kept. '
+                     'Start over only if you want a new task that runs every step again.')
     implemented = any(s['step_id'] in {'implement', 'revise', 'fix'} for s in current)
     if task['status'] == 'cancelled':
         category, problem, next_step = 'cancelled', 'The task was cancelled.', 'Review retained work before choosing whether to restart.'

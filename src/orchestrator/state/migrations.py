@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 16
+VERSION = 18
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -225,6 +225,43 @@ ALTER TABLE feedback ADD COLUMN completed_at TEXT;
 ALTER TABLE workspace_merges ADD COLUMN archive_after_merge INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE workspace_merges ADD COLUMN cleanup_status TEXT;
 ALTER TABLE workspace_merges ADD COLUMN cleanup_error TEXT;
+""", 17: """
+CREATE TABLE agent_profiles (
+  name TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  config_json TEXT NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('seed','user')),
+  seed_config_json TEXT,
+  seed_hash TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE TABLE agent_profile_revisions (
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  config_json TEXT NOT NULL,
+  source TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (name, version)
+);
+""", 18: """
+CREATE TABLE workflow_defs (
+  name TEXT PRIMARY KEY,
+  definition_json TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT
+);
+CREATE TABLE workflow_def_revisions (
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  definition_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (name, version)
+);
 """}
 
 

@@ -23,6 +23,16 @@ PLACEHOLDERS = {'todo', 'tbd', 'placeholder', '...', 'n/a', 'none', 'decision',
                 'rationale', 'evidence', 'text', 'string', 'same as above'}
 
 
+def workflow_kind(ctx):
+    """Feedback wrappers retain the UX protocol of their underlying workflow."""
+    name = ctx.variables.get('_ux_workflow')
+    return {
+        'feedback-feature': 'feature',
+        'feedback-ui-small': 'ui-small',
+        'feedback-backend-feature': 'backend-feature',
+    }.get(name, name)
+
+
 def content(value, field):
     if not isinstance(value, str) or not value.strip() or value.strip().lower() in PLACEHOLDERS:
         raise ValueError('Missing concrete ' + field)
@@ -249,7 +259,7 @@ def require_ux_ready(ctx, purpose):
     state = state_for(ctx)
     if state.get('assessed_request') != ctx.variables.get('task_description'):
         raise ValueError('Request changed since UX assessment; reassess before affected edits')
-    if (ctx.variables.get('_ux_workflow') not in {'feature', 'ui-small'}
+    if (workflow_kind(ctx) not in {'feature', 'ui-small'}
             and state.get('assessed_directions') != assessed_directions(ctx)):
         raise ValueError('Implementation directions changed since UX assessment; reassess before affected edits')
     assessment = state.get('applicability') or {}
@@ -350,7 +360,7 @@ def assignment_kind(ctx, step):
         return 'implementation_mapping'
     if step.step_id in {'ux-consult', 'architect-consult'}:
         return 'consultation'
-    if step.step_id == 'plan' and ctx.variables.get('_ux_workflow') == 'feature':
+    if step.step_id == 'plan' and workflow_kind(ctx) == 'feature':
         return 'architecture_mapping'
     return None
 
@@ -443,7 +453,7 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
                 # Include developer-approved refinements, not just the original UX prose.
                 validate_plan_lineage(record, {'record': {'criteria': baseline['criteria']}} if previous else None)
                 if previous and any(r['disposition'] != 'retained' for r in record['reconciliation']):
-                    if ctx.variables['_ux_workflow'] != 'feature':
+                    if workflow_kind(ctx) != 'feature':
                         raise ValueError('Changed UX requirements require scope recovery before implementation')
                     result.output['approved_plan'] = ''
                     if ctx.variables.get('plan_approval'):
@@ -608,7 +618,7 @@ class UXCompatibilityStep(Step):
             'Legacy reassessment after existing edits; UX involvement before those edits is unverified.'
             if retained else 'Legacy planning evidence requires explicit reassessment.')
         # Useful output remains in history. Never turn historical prose into invented evidence.
-        if ctx.variables['_ux_workflow'] in {'feature', 'ui-small'}:
+        if workflow_kind(ctx) in {'feature', 'ui-small'}:
             if retained:
                 ctx.variables['_ux_resume_review'] = 'review'
                 ctx.variables['legacy_approved_plan'] = ctx.variables.get('approved_plan')

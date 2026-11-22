@@ -91,6 +91,24 @@ def committed_source_instructions(commit: str) -> str:
     )
 
 
+MAIN_CHECKOUT_INSTRUCTIONS = "\n\nThe task explicitly selected execution in this main checkout. Use this folder and its current branch for implementation."
+
+
+def checkout_instructions(ctx: WorkflowContext) -> str:
+    """Instructions for any agent allowed to edit the task checkout."""
+    if not ctx.variables.get("task_worktree"):
+        return ""
+    return (
+        "\n\nThe task has selected this checkout: "
+        f"{ctx.variables['task_worktree']} on branch {ctx.variables['task_branch']}. "
+        "Reuse this checkout and branch for all edits and commits. Do not create "
+        "another worktree or switch branches; review and publication use this checkout. "
+        "Finish and commit the task changes before handoff. Preserve unrelated edits; "
+        "they do not need to be committed or removed for source review. Review covers "
+        "committed content only, so uncommitted task changes cannot receive approval."
+    )
+
+
 def reviewer_criteria(variables) -> str:
     """Every reviewer receives the same planning evidence, including repair reviews."""
     sections = [
@@ -199,18 +217,10 @@ class AssignStep(Step):
             message += "\nDeveloper feedback and current draft (preserve developer decisions):\n" + ctx.variables["planning_feedback"]
         if ctx.variables.get("approved_plan") and self.role in {"implementer", "reviewer"}:
             message += "\nThe approved plan below supersedes historical planning outputs. Preserve the original request:\n" + ctx.variables["approved_plan"]
-        if self.role == "implementer" and ctx.variables.get("task_worktree"):
-            message += (
-                "\n\nThe task has selected this checkout: "
-                f"{ctx.variables['task_worktree']} on branch {ctx.variables['task_branch']}. "
-                "Reuse this checkout and branch for all edits and commits. Do not create "
-                "another worktree or switch branches; review and publication use this checkout. "
-                "Finish and commit the task changes before handoff. Preserve unrelated edits; "
-                "they do not need to be committed or removed for source review. Review covers "
-                "committed content only, so uncommitted task changes cannot receive approval."
-            )
+        if self.role == "implementer":
+            message += checkout_instructions(ctx)
         if ctx.variables.get('workspace_kind') == 'main':
-            message += "\n\nThe task explicitly selected execution in this main checkout. Use this folder and its current branch for implementation."
+            message += MAIN_CHECKOUT_INSTRUCTIONS
         cwd = ctx.variables.get("cwd") if ctx.variables.get("workspace_resolved") else (self.cwd.format(**ctx.variables) if self.cwd else ctx.variables.get("cwd"))
 
         try:

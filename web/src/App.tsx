@@ -9,6 +9,8 @@ import { WorkspacePage } from './pages/WorkspacePage';
 import { TasksPage } from './pages/TasksPage';
 import { TaskPage } from './pages/TaskPage';
 import { AgentPage } from './pages/AgentPage';
+import { AgentProfilesPage } from './pages/AgentProfilesPage';
+import { WorkflowsPage } from './pages/WorkflowsPage';
 
 export function App() {
   return <HashRouter><NavigationProvider><AppShell><Routes>
@@ -18,6 +20,10 @@ export function App() {
     <Route path="/tasks" element={<TasksPage />} />
     <Route path="/tasks/:taskId" element={<TaskPage />} />
     <Route path="/agents/:agentId" element={<AgentPage />} />
+    <Route path="/profiles" element={<AgentProfilesPage />} />
+    <Route path="/profiles/:name" element={<AgentProfilesPage />} />
+    <Route path="/workflows" element={<WorkflowsPage />} />
+    <Route path="/workflows/:name" element={<WorkflowsPage />} />
     <Route path="/feedback" element={<FeedbackListPage />} />
     <Route path="/feedback/:feedbackId" element={<FeedbackPage />} />
     <Route path="/monitor" element={<Monitor />} />

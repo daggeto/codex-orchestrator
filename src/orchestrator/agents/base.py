@@ -73,7 +73,9 @@ def observed_stream(method):
             if store:
                 pending.append((getattr(self, 'task_id', None), self.agent_id, thread_id, turn_id, item_id,
                                 kind, json.dumps(payload), datetime.now(timezone.utc).isoformat()))
-                if len(pending) >= 32 or kind in {'item/completed','turn/completed','user','error','turn/ended'}:
+                # Orchestrator notices often arrive while a turn is otherwise
+                # silent, so they must not wait for a batch to fill.
+                if len(pending) >= 32 or kind in {'item/completed','turn/completed','user','error','turn/ended'} or kind.startswith('orchestrator/'):
                     await store.append_events(pending)
                     pending.clear()
         if store:

@@ -7,6 +7,7 @@ import base64
 from pathlib import Path
 import json
 import logging
+import os
 import shutil
 import uuid
 from typing import Any, AsyncIterator
@@ -26,6 +27,13 @@ from orchestrator.roles.loader import RoleConfig
 logger = logging.getLogger(__name__)
 
 
+PERMISSION_MODES = {
+    "read-only": "plan",
+    "workspace-write": "acceptEdits",
+    "danger-full-access": "bypassPermissions",
+}
+
+
 class ClaudeSession:
     """A single Claude Code subprocess session."""
 
@@ -36,7 +44,9 @@ class ClaudeSession:
         role: RoleConfig,
         claude_bin: str,
         resume_id: str | None = None,
+        project_context: str = "",
     ):
+        self.project_context = project_context
         self.thread_id = thread_id
         self.cwd = cwd
         self.role = role
@@ -46,24 +56,40 @@ class ClaudeSession:
         self._turn_active = False
 
     def _build_cmd(self, message: str) -> list[str]:
-        cmd = [
-            self._claude_bin,
-            "--bare",
-            "--output-format", "stream-json",
-            "--verbose",
-        ]
+        cmd = [self._claude_bin]
+        # --bare ignores the OAuth/keychain login, so use it only with an API key.
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            cmd.append("--bare")
+        cmd += ["--output-format", "stream-json", "--verbose"]
 
-        if self.role.system_prompt:
-            cmd.extend(["--system-prompt", self.role.system_prompt])
+        from orchestrator.prompts import build_system_prompt
+        options = self.role.provider_options or {}
+        flags = [*self.role.claude_flags, *(options.get("claude_flags") or [])]
+        system_prompt = build_system_prompt(
+            role=self.role.name,
+            custom_instructions=self.role.system_prompt,
+            project_context=self.project_context,
+        )
+        cmd.extend(["--system-prompt", system_prompt])
 
         if self.role.model:
             cmd.extend(["--model", self.role.model])
 
-        if self.role.mcp_config:
-            cmd.extend(["--mcp-config", self.role.mcp_config])
+        if self.role.reasoning_effort:
+            cmd.extend(["--effort", self.role.reasoning_effort])
 
-        for flag in self.role.claude_flags:
-            cmd.append(flag)
+        # Map the provider-neutral sandbox onto Claude permission modes unless
+        # the profile chose one explicitly.
+        if not any(f.startswith(("--permission-mode", "--dangerously-skip-permissions")) for f in flags):
+            mode = PERMISSION_MODES.get(self.role.sandbox)
+            if mode:
+                cmd.extend(["--permission-mode", mode])
+
+        mcp_config = options.get("mcp_config") or self.role.mcp_config
+        if mcp_config:
+            cmd.extend(["--mcp-config", mcp_config])
+
+        cmd.extend(flags)
 
         # Resume from previous session
         if self._resume_id:
@@ -284,6 +310,7 @@ class ClaudeAgent(Agent):
             cwd=cwd,
             role=effective_role,
             claude_bin=self._claude_bin,
+            project_context=getattr(self, 'project_context', ''),
         )
         self._sessions[tid] = session
 
@@ -308,6 +335,7 @@ class ClaudeAgent(Agent):
             role=self.role,
             claude_bin=self._claude_bin,
             resume_id=saved.metadata.get("session_id", thread_id) if saved else thread_id,
+            project_context=getattr(self, 'project_context', ''),
         )
         self._sessions[thread_id] = session
         info = ThreadInfo(thread_id=thread_id, agent_id=self.agent_id, cwd=saved.cwd if saved else None)

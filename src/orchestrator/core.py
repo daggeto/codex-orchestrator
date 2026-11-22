@@ -62,6 +62,10 @@ class Orchestrator:
         self.feedback = FeedbackService(self)
         from orchestrator.attachments import AttachmentService
         self.attachments = AttachmentService(self)
+        from orchestrator.profiles import ProfileService
+        self.profiles = ProfileService(self)
+        from orchestrator.workflow_defs import WorkflowDefService
+        self.workflow_defs = WorkflowDefService(self)
         self.registry.attachment_resolver = self.attachments.resolve_for_task
         self.registry.input_handler = self.tasks.request_input
         self.registry.task_service = self.tasks
@@ -93,8 +97,9 @@ class Orchestrator:
         self.audit = AuditLog(self.store._db)
         await self.audit.init()
         self._load_roles()
+        await self.profiles.sync_seeds(dict(self.roles))
         self._load_skills()
-        self._load_custom_workflows()
+        await self._load_custom_workflows()
 
         if restore:
             n = await self.registry.restore(self.roles)
@@ -142,11 +147,9 @@ class Orchestrator:
             self.skills.load_dir(local_skills)
         logger.info("Loaded %d skill(s)", len(self.skills.list_all()))
 
-    def _load_custom_workflows(self):
-        # Placeholder for loading workflows from TOML configs
-        wf_dir = self.config.effective_workflows_dir
-        if wf_dir.exists():
-            logger.info("Custom workflow loading from %s (not yet implemented)", wf_dir)
+    async def _load_custom_workflows(self):
+        """Compile web-built graph workflows stored in the database."""
+        await self.workflow_defs.reload()
 
     # ── Agent Management ────────────────────────────────────────────────
 

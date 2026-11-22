@@ -151,9 +151,57 @@ orch skill run investigate-bug architect -v bug_description="OOM on large upload
 | qa | codex | workspace-write | Runs tests, verifies fixes, checks regressions |
 | planner | claude | read-only | Decomposes tasks into work items with priorities |
 
-Edit `roles/*.toml` to change models, sandbox, token budgets, system prompts.
+Role files seed **agent profiles**. Open **Agent profiles** in the web app to
+change an agent's provider, model, effort, permissions and instructions. Edited
+profiles keep your changes when the files change, and you can reset a profile to
+its file, import a role TOML, or export one. Running tasks keep the settings they
+started with. `provider = "claude"` or `provider = "codex"` in a role file picks
+the backend (`backend` still works).
+
+### Providers
+
+Every model backend implements `orchestrator.providers.Provider`. The contract
+covers capabilities (effort levels, sandbox modes, thread resume), suggested models,
+a JSON Schema for provider-specific options, and `create_agent()`. The agent must
+translate its stream into the normalized events in `orchestrator/protocol/events.py`.
+Codex and Claude are built in. Another package can add a provider through the
+`orchestrator.providers` entry point group:
+
+```toml
+[project.entry-points."orchestrator.providers"]
+gemini = "my_package.provider:GeminiProvider"
+```
+
+Profiles use provider-neutral settings. Sandbox `read-only`, `workspace-write` and
+`danger-full-access` map to Claude permission modes `plan`, `acceptEdits` and
+`bypassPermissions`. `effort` maps to Codex `model_reasoning_effort` and Claude
+`--effort`.
 
 ## Workflows
+
+### Build your own
+
+Open **Workflows** in the web app and add agents one at a time. Each agent picks a
+profile and gets instructions. Then connect it to other agents:
+
+- **Hands off to**: the next agent continues from this result, either when it
+  finishes or on a specific status.
+- **Is reviewed by**: the reviewer returns `approved` to continue or
+  `changes_requested` to send findings back.
+- **Consults**: an advisor gives read-only advice before this agent works.
+
+Each connection can carry a note explaining the relationship, and both agents see
+it. Instructions can use `{{task}}`, `{{<node>.summary}}` and
+`{{<node>.outputs.<key>}}`. Add a **question for me** step to pause for your input.
+Saved workflows appear in every workspace's task composer.
+
+Every agent in a custom workflow speaks the same protocol, so you can swap the
+profile behind any step without changing the workflow. Each agent receives an
+assignment, a JSON context with upstream results, and a response contract. It must
+end its reply with one fenced `orchestrator-result` JSON block containing
+`status`, `summary`, `outputs`, `findings`, `artifacts` and `questions`. An invalid
+block gets up to two repair turns. `needs_input` asks you the questions and
+continues. The web conversation view shows the block as a result card.
 
 Built-in pipelines:
 
@@ -576,13 +624,16 @@ make build
 make test
 ```
 
-Stopped runs in Monitor offer **Continue workflow** alongside **Restart run**.
-Continue retries the unfinished step in the same run, retaining saved outputs,
-branch, workspace, and agent threads. Completed top-level steps are skipped;
+Stopped runs in Monitor and on the task page offer **Continue workflow**
+alongside **Start over as a new task**. Continue retries the unfinished step in
+the same task and run, retaining saved outputs, branch, workspace, and agent
+threads. Backends that can't resume a thread after a service restart (Claude)
+start a fresh conversation for that step; step messages already carry the
+assignment and earlier results. Completed top-level steps are skipped;
 an unfinished step (including its nested steps) may repeat partial actions.
 Restore the Codex allowance before continuing after a usage limit. Continuation
 preserves the original publication policy, so it can push or publish if enabled.
-Restart starts a new workflow from the beginning using its original inputs.
+Start over creates a separate task that runs every step again from its original inputs.
 
 The engine checkpoints outputs and the next step together, and saves thread
 identity before sending an agent request. Continuation uses

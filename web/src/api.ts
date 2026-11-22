@@ -73,6 +73,16 @@ export async function post<T>(path: string, body: unknown, timeout = 15000): Pro
   return result as T;
 }
 
+export async function send<T>(method: 'PUT' | 'DELETE', path: string, body?: unknown, timeout = 15000): Promise<T> {
+  const response = await fetch(path, {
+    method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(timeout),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new ApiError(typeof result.error === 'string' ? result.error : `Request failed (${response.status})`, response.status, result);
+  return result as T;
+}
+
 // File bodies bypass the JSON helper and remain streaming request bodies.
 export async function uploadAttachment(draftId: string, uploadId: string, file: File, signal?: AbortSignal) {
   const response = await fetch(`/api/attachment-drafts/${encodeURIComponent(draftId)}/files/${encodeURIComponent(uploadId)}`, {

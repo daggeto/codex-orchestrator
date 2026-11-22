@@ -61,6 +61,12 @@ class CodexAgent(Agent):
         self._ws: websockets.client.ClientConnection | None = None
         self._reader_task: asyncio.Task | None = None
         self._server_requests: set[asyncio.Task] = set()
+        # Threads whose turn is blocked on a human answer; the stall watchdog
+        # stays quiet for them because the task page already shows the prompt.
+        self._awaiting_human: dict[str, int] = {}
+        # A turn silent for this long gets a notice on the task page that
+        # explains likely causes and what to do.
+        self.STALL_NOTICE_SECONDS = 300
         self._reconnect_task: asyncio.Task | None = None
 
         self._pending: dict[int | str, asyncio.Future[JSONRPCResponse]] = {}
@@ -71,6 +77,10 @@ class CodexAgent(Agent):
         self._initialized = False
         self._reconnect_lock = asyncio.Lock()
         self._shutdown = asyncio.Event()
+
+    def rebind_port(self, port: int) -> None:
+        self.port = port
+        self._ws_url = f"ws://{self.host}:{port}"
 
     @property
     def ws_url(self) -> str:
@@ -107,7 +117,16 @@ class CodexAgent(Agent):
         if self.role.model:
             cmd.extend(["-c", f'model="{self.role.model}"'])
 
-        for feat, enabled in self.role.features.items():
+        # Provider-neutral effort wins over legacy config_overrides.
+        if self.role.effort:
+            cmd.extend(["-c", f"model_reasoning_effort={json.dumps(self.role.effort)}"])
+
+        options = self.role.provider_options or {}
+        for key, value in (options.get("config") or {}).items():
+            cmd.extend(["-c", f"{key}={value}"])
+
+        features = {**self.role.features, **(options.get("features") or {})}
+        for feat, enabled in features.items():
             cmd.extend(["--enable" if enabled else "--disable", feat])
 
         logger.info("Starting codex app-server: %s", " ".join(cmd))
@@ -357,8 +376,97 @@ class CodexAgent(Agent):
                 self._global_events.put_nowait(event)
             except asyncio.QueueFull:
                 pass
+        elif req.method == "mcpServer/elicitation/request":
+            await self._handle_elicitation(req)
         else:
+            # Every server request must get a reply, or Codex waits indefinitely.
             logger.warning("Unhandled server request: %s", req.method)
+            await self._send_raw({"id": req.id, "error": {
+                "code": -32601, "message": f"Unsupported by orchestrator: {req.method}"}})
+            self._notify(req.params.get("threadId"),
+                f"**The agent asked for something the orchestrator can't handle yet** (`{req.method}`).\n\n"
+                "The orchestrator replied with an error so the turn doesn't hang. The agent will usually "
+                "try another way. If it keeps failing, cancel the task and use **Start over as a new task** with a note "
+                "telling the agent to avoid the tool it was using.")
+
+    async def _handle_elicitation(self, req: JSONRPCRequest) -> None:
+        """Show an MCP server's prompt (for example computer-use asking to
+        control an app) on the task page instead of leaving it unanswered."""
+        params = req.params or {}
+        inner = params.get("request") if isinstance(params.get("request"), dict) else params
+        server = params.get("serverName") or "an MCP server"
+        message = str(inner.get("message") or "No details were provided.")
+        url = inner.get("url")
+        thread_id = params.get("threadId")
+        logger.warning("MCP elicitation from %s: %s", server, message[:200])
+        prompt = (
+            f"**The agent is blocked on a permission prompt from `{server}`.**\n\n"
+            f"> {message}\n\n" + (f"Link: {url}\n\n" if url else "") +
+            "The agent can't continue until this is answered.\n\n"
+            "- **Approve** to let the tool go ahead. For computer-use this means the agent will control "
+            "the named app on your screen, and macOS may also ask for Accessibility or Screen Recording access.\n"
+            "- **Reject** to refuse. The tool call fails and the agent continues another way, so you may need "
+            "to do that step by hand when it asks.\n\n"
+            "If you don't answer within 30 minutes, the request is rejected automatically.")
+        decision = "rejected"
+        handler = getattr(self, "input_handler", None)
+        if handler and thread_id:
+            self._awaiting_human[thread_id] = self._awaiting_human.get(thread_id, 0) + 1
+            try:
+                decision = await handler(getattr(self, "task_id", None), prompt, kind="approval",
+                                         agent_id=self.agent_id, timeout=1800)
+            except (TimeoutError, ValueError, RuntimeError):
+                decision = "rejected"
+            finally:
+                self._awaiting_human[thread_id] -= 1
+                if not self._awaiting_human[thread_id]:
+                    self._awaiting_human.pop(thread_id, None)
+        else:
+            self._notify(thread_id, f"**`{server}` asked for permission and was refused automatically**, "
+                         f"because this agent has no task page to show it on.\n\n> {message}")
+        result = ({"action": "accept", "content": {}} if decision == "approved"
+                  else {"action": "decline"})
+        await self._send_raw({"id": req.id, "result": result})
+
+    def _notify(self, thread_id: str | None, message: str) -> None:
+        """Add an orchestrator notice to the agent's conversation on the task page."""
+        queue = self._event_queues.get(thread_id) if thread_id else None
+        if queue is None:
+            return
+        try:
+            queue.put_nowait(StreamEvent(method="orchestrator/error",
+                                         params={"threadId": thread_id, "message": message}))
+        except asyncio.QueueFull:
+            logger.warning("Could not queue orchestrator notice for thread %s", thread_id)
+
+    @staticmethod
+    def _describe_activity(event: StreamEvent) -> str | None:
+        item = event.params.get("item")
+        if not isinstance(item, dict) or event.method != "item/started":
+            return None
+        kind = item.get("type")
+        if kind == "commandExecution":
+            return f"running the command `{str(item.get('command') or '')[:160]}`"
+        if kind == "mcpToolCall":
+            return f"calling the `{item.get('tool')}` tool on `{item.get('server')}`"
+        if kind == "fileChange":
+            return "editing files"
+        if kind == "reasoning":
+            return "thinking or calling a tool that doesn't report progress"
+        return f"working on a `{kind}` step" if kind else None
+
+    def _stall_notice(self, minutes: int, last: str | None) -> str:
+        doing = last or "waiting for the model"
+        return (
+            f"**No activity from this agent for {minutes} minutes.** Its last recorded action was {doing}.\n\n"
+            "Common causes:\n"
+            "- A tool is waiting for something that isn't shown here, like a macOS permission dialog, "
+            "a desktop app, or a login prompt. Check your screen for dialogs.\n"
+            "- A command or server is hanging, for example one waiting on network or user input.\n"
+            "- The model is slow to respond. Long reasoning can take a few minutes.\n\n"
+            "What you can do: wait a few more minutes if it's a heavy step. If nothing changes, cancel the task "
+            "and use **Start over as a new task**, with a note telling the agent to avoid the step that hung or to ask you to "
+            "do it by hand.")
 
     def _resolve_approval(self, req: JSONRPCRequest) -> str:
         """Determine approval decision based on policy."""
@@ -598,13 +706,28 @@ class CodexAgent(Agent):
 
         deadline = (asyncio.get_event_loop().time() + self.role.max_turn_seconds
                     if self.role.max_turn_seconds > 0 else None)
-        while deadline is None or asyncio.get_event_loop().time() < deadline:
+        loop = asyncio.get_event_loop()
+        last_activity = loop.time()
+        last_description: str | None = None
+        stall_reported = False
+        while deadline is None or loop.time() < deadline:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=2.0)
+                if not event.method.startswith("orchestrator/"):
+                    last_activity = loop.time()
+                    stall_reported = False
+                    last_description = self._describe_activity(event) or last_description
                 yield event
                 if event.is_turn_completed:
                     return
             except TimeoutError:
+                idle = loop.time() - last_activity
+                if (not stall_reported and idle >= self.STALL_NOTICE_SECONDS
+                        and not self._awaiting_human.get(thread_id)):
+                    stall_reported = True
+                    logger.warning("Thread %s has been silent for %ds", thread_id, int(idle))
+                    yield StreamEvent(method="orchestrator/error", params={
+                        "threadId": thread_id, "message": self._stall_notice(int(idle // 60), last_description)})
                 continue
 
         logger.warning("Turn timed out on thread %s after %ds", thread_id, self.role.max_turn_seconds)

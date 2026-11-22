@@ -12,6 +12,42 @@ FIELDS = ('title', 'tldr', 'requirement', 'frustration', 'evidence', 'uncertaint
 
 ROUTES = {'small-change', 'ui-small', 'backend-feature', 'feature'}
 
+# Feedback Loop model choice per role. Judgment-heavy, read-only roles
+# (analysis, planning, review) use Claude Opus; the reviewer differs from the
+# implementer's model family. The implementer stays on Codex because its long
+# revision loop relies on resumable threads. QA runs checks on Sonnet.
+FEEDBACK_ROLE_MODELS = {
+    'feedback-analyst': {'backend': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'},
+    'planner': {'backend': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'},
+    'reviewer': {'backend': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'},
+    'qa': {'backend': 'claude', 'model': 'claude-sonnet-5-5', 'effort': 'medium'},
+    'implementer': {'backend': 'codex', 'model': 'gpt-6.1-sol', 'effort': 'medium'},
+}
+
+
+def apply_feedback_models(workflow):
+    """Merge FEEDBACK_ROLE_MODELS into a workflow's role overrides.
+
+    Only roles the workflow uses are touched. Claude assignments are skipped
+    with a warning when the Claude Code CLI is not installed, so those roles
+    keep their configured profile."""
+    import logging
+    from orchestrator.providers import get_provider
+    roles = set(workflow.required_roles)
+    for role, choice in FEEDBACK_ROLE_MODELS.items():
+        if role not in roles:
+            continue
+        backend = choice['backend']
+        if not get_provider(backend).available():
+            logging.getLogger(__name__).warning(
+                'Feedback workflow %s keeps the %s profile: %s CLI not found', workflow.name, role, backend)
+            continue
+        override = dict(workflow.role_overrides.get(role, {}))
+        override.update(choice)
+        workflow.role_overrides[role] = override
+    return workflow
+
+
 def validate_routing(value):
     if not isinstance(value, dict):
         raise ValueError('Source-grounded routing assessment is required')
@@ -123,8 +159,8 @@ class FeedbackAnalysisStep(Step):
 
 
 def feedback_analysis_workflow():
-    return Workflow(name='feedback-analysis', description='Read-only feedback assessment; questions and brief return to Feedback Loop',
-                    steps=[FeedbackAnalysisStep('analyse', name='Understand feedback')])
+    return apply_feedback_models(Workflow(name='feedback-analysis', description='Read-only feedback assessment; questions and brief return to Feedback Loop',
+                    steps=[FeedbackAnalysisStep('analyse', name='Understand feedback')]))
 
 
 RUNTIME_SAFETY = (
@@ -237,7 +273,7 @@ def feedback_implementation_workflow():
             SCOPE_PROPOSAL_INSTRUCTIONS,
         output_key='feedback_plan'), FeedbackPlannerHandoff('feedback-handoff', name='Pass planner directions to implementation')]
     workflow.max_iterations += 3
-    return workflow
+    return apply_feedback_models(workflow)
 
 
 def routed_feedback_workflow(route):
@@ -249,4 +285,4 @@ def routed_feedback_workflow(route):
     workflow.publication_policy = 'none'
     workflow.description = 'Approved feedback with assessed routing; isolated and local only'
     workflow.steps.insert(0, FeedbackIsolationGuard('feedback-isolation', name='Verify feedback isolation'))
-    return workflow
+    return apply_feedback_models(workflow)

@@ -6,6 +6,27 @@ New submissions start an analysis task. Approve and implement freezes the latest
 reviewed brief and displayed Orch destination, then starts a planner followed by
 the default small-change implementation/review/validation flow.
 
+## Models
+
+Feedback workflows pick a model per role through workflow role overrides
+(`FEEDBACK_ROLE_MODELS` in `src/orchestrator/workflows/feedback.py`):
+
+| Role | Model | Effort |
+|---|---|---|
+| feedback-analyst | Claude Opus 5.5 | high |
+| planner | Claude Opus 5.5 | high |
+| reviewer | Claude Opus 5.5 | high |
+| qa | Claude Sonnet 5.5 | medium |
+| implementer | Codex gpt-6.1-sol | medium |
+
+Analysis, planning and review are read-only judgment steps, so they get the
+strongest model, and review runs on a different model family than the
+implementer. The implementer stays on Codex because its revision loop relies on
+resumable threads. These overrides take precedence over agent profiles for the
+feedback workflows only; other workflows keep their profile models. Claude roles
+need the `claude` CLI installed and signed in. If it is missing when Orch starts,
+those roles fall back to their profile and a warning is logged.
+
 Implementation starts from the registered Orch Main workspace with isolation
 required. An execution guard verifies the task has a separate worktree in the
 approved repository before planning. Approved prompts use the same surrounding

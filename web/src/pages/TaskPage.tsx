@@ -38,7 +38,12 @@ function TaskContent({ taskId }: { taskId: string }) {
   });
   const [dismissed, setDismissed] = useState<string[]>([]);
   useEffect(() => {
-    if (data) setRetained(previous => [...previous, ...data.pending_input.filter(input => !previous.some(old => old.request_id === input.request_id))]);
+    if (!data) return;
+    // A live request supersedes expired ones; keep stale drafts only while nothing newer is asked.
+    const active = data.pending_input;
+    setRetained(previous => active.length
+      ? active.map(input => previous.find(old => old.request_id === input.request_id) || input)
+      : previous);
   }, [data]);
   useEffect(() => { try { sessionStorage.setItem(envelopeKey, JSON.stringify(retained)); } catch { setEnvelopeDurable(false); } }, [envelopeKey, retained]);
 

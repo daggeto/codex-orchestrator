@@ -28,7 +28,33 @@ const markdownComponents: Components = {
   },
 };
 
-export function MessageContent({ text }: { text: string }) {
+interface ResultEnvelope { status: string; summary: string; outputs?: Record<string, string>; findings?: { id?: string; severity?: string; text: string; file?: string | null }[]; artifacts?: { commit?: string | null; files?: string[]; commands?: string[] }; questions?: string[] }
+const RESULT_BLOCK = /```[ \t]*orchestrator-result[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/;
+export function splitResult(text: string): { body: string; result: ResultEnvelope | null } {
+  const match = RESULT_BLOCK.exec(text);
+  if (!match) return { body: text, result: null };
+  try {
+    const value: unknown = JSON.parse(match[1]);
+    if (typeof value !== 'object' || value === null || typeof (value as ResultEnvelope).status !== 'string' || typeof (value as ResultEnvelope).summary !== 'string') return { body: text, result: null };
+    return { body: text.slice(0, match.index).trimEnd(), result: value as ResultEnvelope };
+  } catch { return { body: text, result: null }; }
+}
+const statusLabels: Record<string, string> = { done: 'Done', approved: 'Approved', changes_requested: 'Changes requested', blocked: 'Blocked', needs_input: 'Needs input', escalate: 'Escalated' };
+function ResultCard({ result }: { result: ResultEnvelope }) {
+  const files = result.artifacts?.files || [];
+  const commands = result.artifacts?.commands || [];
+  return <section className={`result-card result-${result.status}`} aria-label="Agent result">
+    <header><strong>{statusLabels[result.status] || result.status}</strong>{result.artifacts?.commit && <code>{result.artifacts.commit.slice(0, 12)}</code>}</header>
+    <p>{result.summary}</p>
+    {!!result.findings?.length && <><h4>Findings</h4><ul>{result.findings.map((item, index) => <li key={item.id || index}><span className="result-severity">{item.severity || 'note'}</span> {item.text}{item.file && <> · <code>{item.file}</code></>}</li>)}</ul></>}
+    {!!result.questions?.length && <><h4>Questions</h4><ol>{result.questions.map((item, index) => <li key={index}>{item}</li>)}</ol></>}
+    {Object.entries(result.outputs || {}).map(([key, value]) => <details key={key}><summary>{key}</summary><div className="result-output">{value}</div></details>)}
+    {(files.length > 0 || commands.length > 0) && <details><summary>{files.length} files · {commands.length} commands</summary><ul>{files.map(file => <li key={file}><code>{file}</code></li>)}{commands.map((command, index) => <li key={`c${index}`}><code>{command}</code></li>)}</ul></details>}
+  </section>;
+}
+
+export function MessageContent({ text: raw }: { text: string }) {
+  const { body: text, result } = splitResult(raw);
   const [formattedSource, setFormattedSource] = useState<string | null>(null);
   const canFormat = !text.includes('\n') && (text.match(/\\n\\n/g)?.length || 0) >= 2;
   const formatted = canFormat && formattedSource === text;
@@ -37,6 +63,7 @@ export function MessageContent({ text }: { text: string }) {
   const markdown = formatted ? text.replace(/\\r\\n|\\n/g, '\n') : text;
   return <div className="message-content"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^(https?:\/\/|mailto:|#|\/[^/])/.test(url) ? url : ''}
     components={markdownComponents}>{markdown}</Markdown>
+    {result && <ResultCard result={result} />}
     {canFormat && <Button aria-pressed={formatted} onClick={() => setFormattedSource(formatted ? null : text)}>{formatted ? 'Show original text' : 'Format escaped line breaks'}</Button>}
   </div>;
 }

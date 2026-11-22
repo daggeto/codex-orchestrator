@@ -32,6 +32,8 @@ COMMANDS = (
             "Starts immediately using configuration and supplied options. "
             "Roles are loaded from --roles-dir or configured roles_dir (global roles/ by default), "
             "with target-project roles/ loaded as well. "
+            "Role files seed agent profiles in the database; profiles edited on the web Agents page keep their edits when files change. "
+            "Workflows built on the web Workflows page are compiled at startup alongside the built-ins. "
             "Runs until Ctrl+C, which stops the service and its agents. "
             "Use --cwd for the target project, --roles-dir for separate role definitions, "
             "--api-port to change the port, --no-api to disable HTTP, and repeat --spawn-team for initial agents. "
@@ -89,7 +91,7 @@ COMMANDS = (
             "Feature includes UX and technical planning followed by mandatory developer plan approval in the web task page. "
             "Feedback planning, backend architecture and bug investigation require saved read-only roles before applicability assessment. Startup recovery reserves the stopped task and run before assessment or retained-commit review; it does not replay interrupted mutations. "
             "Plans show short section summaries with expandable details; approval passes the complete saved plan to implementers. "
-            "The readable plan remains available if preparation fails; feedback can return it to planning. "
+            "The readable plan remains available if preparation fails; feedback can return it to planning. Explicitly rejected plan actions show their error and permit correction or retry; uncertain transport outcomes retain the saved request for reconciliation. "
             "Planning accepts existing uncommitted edits and binds approval to checkout contents. Implementation handoff, source review, and specialist consultation bind to the task commit, preserve unrelated working edits, and inspect committed content; final QA runs on the selected checkout including local edits, and publication pushes only approved commits. Existing local edits do not block workflow stages. "
             "Changed checkouts receive a bounded workflow-assistant assessment before approval: compatible plans continue, while required technical replanning returns to developer approval. Eligible failures receive up to three actions within ten minutes: diagnosis, assigned source repair with fresh reviewer approval, isolated capability installation, or a read-only retry. Timed-out Codex turns wait up to 30 seconds for interruption to finish before the agent is stopped. Late checkout changes trigger one fresh recovery assessment within the original time/action budget; continued edits stop recovery. Uncertain side effects require explicit action. Existing blocked tasks receive serial startup recovery, and dashboard Retry recovery starts a new idempotent cycle without extending workflow budgets or bypassing approval. "
             "Waiting tasks remain visible in the sidebar. Revisions return directly to code review; "
@@ -104,7 +106,8 @@ COMMANDS = (
              """make task ARGS='"Prototype a saved filter" --workflow feature-lite'""",
              """make task ARGS='"Add OAuth login" --workflow feature -v create_mr=true -v mr_base=main'""")),
     Command("roles", "List available role definitions and models.", "orch", ("roles",),
-            "Reads role definitions from the configured roles directory and project roles directory.",
+            "Reads role definitions from the configured roles directory and project roles directory. "
+            "It shows the files only; the running service uses database agent profiles seeded from them, including web edits.",
             ("make roles",)),
     Command("status", "Show saved agents, threads, and work-item counts.", "orch", ("status",),
             "Reads persisted status and prints the data directory. Saved running status is not a process health check.",
@@ -143,8 +146,8 @@ COMMANDS = (
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
-            "scope-options prepares structured task splits without editing or checks; the dashboard previews explicit follow-up launches with publication disabled. Feedback approval selects a source-assessed local workflow; feedback-feature, feedback-ui-small and feedback-backend-feature preserve feedback isolation. feedback-implementation adds a read-only planner with structured scope escalation to small-change after explicit Feedback Loop approval, requires an isolated Orch worktree, and retains changes for review without publication or live-service restart. "
-            "Its approval guard ignores surrounding prompt whitespace and reports the specific approval or isolation mismatch. "
+            "scope-options prepares structured task splits without editing or checks; the dashboard previews explicit follow-up launches with publication disabled. Feedback workflows run the analyst, planner and reviewer on Claude Opus, QA on Claude Sonnet and the implementer on Codex when the claude CLI is available. Feedback approval selects a source-assessed local workflow; feedback-feature, feedback-ui-small and feedback-backend-feature preserve feedback isolation. feedback-implementation adds a read-only planner with structured scope escalation to small-change after explicit Feedback Loop approval, requires an isolated Orch worktree, and retains changes for review without publication or live-service restart. "
+            "Routed feedback workflows retain their underlying UX planning, architecture mapping and approval rules. Its approval guard ignores surrounding prompt whitespace and reports the specific approval or isolation mismatch. "
             "small-change first records a read-only reviewer UX applicability assessment; a justified exemption permits implementation and correctness/usability review with up to 10 source revisions, "
             "and generates its summary without another model call. It never publishes. small-change and ui-small "
             "require one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "

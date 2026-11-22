@@ -61,7 +61,9 @@ export function PlanApproval({ taskId, plan, disabled, refresh }: { taskId: stri
       if ((sent.action === 'chat' || sent.action === 'send_back') && origin.message === messageIdentity.current && sent.message === message) { setMessage(''); try { sessionStorage.removeItem(`${storage}:message`); } catch { setDurable(false); } }
       refresh();
     } catch (reason) {
-      if (attempt) operation.settle(attempt, reason instanceof ApiError && reason.status === 409 && reason.message.startsWith('Plan revision changed') ? 'rejected' : 'uncertain', undefined, String(reason));
+      // These responses explicitly reject the action before acceptance. Keep
+      // transport failures uncertain so retries retain the original identity.
+      if (attempt) operation.settle(attempt, reason instanceof ApiError && [400, 404, 409].includes(reason.status) ? 'rejected' : 'uncertain', undefined, String(reason));
       if (!attempt) setError(String(reason)); refresh();
     } finally { lock.current = false; setBusy(false); }
   }

@@ -14,7 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from orchestrator.core import Orchestrator
-from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances
+from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, usage
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,10 @@ def create_app(orch: Orchestrator) -> web.Application:
     tasks.register(app)
     workspaces.register(app)
     instances.register(app)
+    profiles.register(app)
+    workflow_defs.register(app)
+    builder.register(app)
+    usage.register(app)
     app.router.add_get('/api/filesystem/directories', filesystem.directories)
     app.router.add_get("/health", health)
     app.router.add_get("/api/session", session_info)
@@ -284,6 +288,7 @@ async def list_roles(request: web.Request) -> web.Response:
         roles.append({
             "name": name,
             "backend": role.backend,
+            "provider": role.provider,
             "description": role.description,
             "model": role.configured_model,
             "reasoning_effort": role.reasoning_effort,

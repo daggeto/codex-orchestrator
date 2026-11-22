@@ -1,9 +1,12 @@
+import { Activity, Archive, Bot, ChevronRight, FolderGit2, GitBranch, ListTodo, MessageSquareText, Workflow } from 'lucide-react';
 import { taskListUrl } from '../taskUrls';
-import { Button } from './ui/Button';
 import { Link, useLocation } from 'react-router';
 import { useNavigation } from '../navigation';
 import { TaskRow } from './TaskRow';
 import { workspaceLabel } from '../workspaceLabel';
+
+const isWaiting = (task: { status: string; archived_at?: string | null }) => task.status === 'waiting_input' && !task.archived_at;
+
 export function RepositorySidebar() {
   const { data, error, expanded, toggle, selected, selectedId } = useNavigation();
   const { pathname, search } = useLocation();
@@ -14,43 +17,80 @@ export function RepositorySidebar() {
   const selectedTask = tasks.find(task => task.task_id === selectedId);
   const contextWorkspace = data?.workspaces.find(workspace => workspace.workspace_id === selectedTask?.workspace_id || pathname === `/workspaces/${workspace.workspace_id}`);
   const repositoryId = pathname.startsWith('/repositories/') ? pathname.slice('/repositories/'.length) : contextWorkspace?.repository_id || new URLSearchParams(search).get('repository_id');
-  const waiting = tasks.filter(task => task.status === 'waiting_input' && !task.archived_at);
-  return <aside className="repository-sidebar"><Link className="brand" to="/"><span className="brand-mark" aria-hidden="true">O</span>Orchestrator</Link><nav aria-label="Task navigation">
-    <div className="task-tabs"><Link to={taskListUrl(repositoryId)} aria-current={pathname === '/tasks' && !search.includes('archive') ? 'page' : undefined}>Tasks</Link><Link to={taskListUrl(repositoryId, true)} aria-current={search.includes('tab=archive') ? 'page' : undefined}>Archive</Link></div>
-    {!!waiting.length && <section aria-label="Waiting for you"><h2>Waiting for you</h2>{waiting.map(task => <TaskRow key={task.task_id} task={task} selected={task.task_id === selectedId} compact />)}</section>}
-    {!data && !error && <p role="status">Loading repositories…</p>}
-    {data?.repositories.length === 0 && <p>No repositories yet.</p>}
-    {data?.repositories.map(repository => {
-      const workspaces = data.workspaces.filter(w => w.repository_id === repository.repository_id);
-      const active = workspaces.some(w => tasks.some(t => t.workspace_id === w.workspace_id && t.task_id === selectedId));
-      const open = expanded[repository.repository_id] !== false;
-      return <section className={`repository-group ${active ? 'has-selection' : ''}`} key={repository.repository_id}>
-        <div className="repository-group-heading"><Button aria-expanded={open} aria-label={`Toggle ${repository.name}`} onClick={() => toggle(repository.repository_id)}>{open ? '▾' : '▸'}</Button><Link to={`/repositories/${repository.repository_id}`}>{repository.name}</Link></div>
-        {workspaces.map(workspace => {
-          const group = tasks.filter(t => t.workspace_id === workspace.workspace_id);
-          const selected = group.some(t => t.task_id === selectedId);
-          const needsInput = group.some(t => t.status === 'waiting_input' && !t.archived_at);
-          if (!open && !selected && !needsInput) return null;
-          const key = `workspace:${workspace.workspace_id}`;
-          const workspaceOpen = expanded[key] !== false;
-          const label = workspaceLabel(workspace);
-          return <section className="workspace-group" key={workspace.workspace_id} aria-label={label}>
-            <div className="repository-group-heading workspace-group-heading">
-              <Button aria-expanded={workspaceOpen} aria-label={`Toggle ${label}`} onClick={() => toggle(key)}>{workspaceOpen ? '▾' : '▸'}</Button>
-              <Link to={`/workspaces/${workspace.workspace_id}`} title={`${label} · ${workspace.branch} · ${workspace.path}`}><span>{label}</span><small>{workspace.branch || 'Detached HEAD'}{workspace.status !== 'active' && ` · ${workspace.status}`}</small></Link>
+  const waiting = tasks.filter(isWaiting);
+  const archive = search.includes('tab=archive');
+  const current = (path: string) => pathname === path || (path !== '/' && pathname.startsWith(`${path}/`)) ? 'page' as const : undefined;
+
+  return <aside className="repository-sidebar">
+    <Link className="brand" to="/"><span className="brand-mark" aria-hidden="true">O</span>Orchestrator</Link>
+    <nav aria-label="Task navigation" className="sidebar-scroll">
+      <div className="task-tabs" role="group" aria-label="Task lists">
+        <Link to={taskListUrl(repositoryId)} aria-current={pathname === '/tasks' && !archive ? 'page' : undefined}><ListTodo aria-hidden="true" />Tasks</Link>
+        <Link to={taskListUrl(repositoryId, true)} aria-current={archive ? 'page' : undefined}><Archive aria-hidden="true" />Archive</Link>
+      </div>
+
+      {!!waiting.length && <section className="sidebar-section" aria-labelledby="sidebar-waiting">
+        <h2 id="sidebar-waiting" className="sidebar-label">Waiting for you <span className="sidebar-count attention">{waiting.length}</span></h2>
+        {waiting.map(task => <TaskRow key={task.task_id} task={task} selected={task.task_id === selectedId} compact />)}
+      </section>}
+
+      <section className="sidebar-section" aria-labelledby="sidebar-repositories">
+        <h2 id="sidebar-repositories" className="sidebar-label">Repositories</h2>
+        {!data && !error && <p role="status" className="sidebar-note">Loading repositories…</p>}
+        {data?.repositories.length === 0 && <p className="sidebar-note">No repositories yet. <Link to="/">Add one</Link></p>}
+        {data?.repositories.map(repository => {
+          const workspaces = data.workspaces.filter(w => w.repository_id === repository.repository_id);
+          const repoTasks = tasks.filter(t => workspaces.some(w => w.workspace_id === t.workspace_id));
+          const active = repoTasks.some(t => t.task_id === selectedId);
+          const open = expanded[repository.repository_id] !== false;
+          const repoWaiting = repoTasks.filter(isWaiting).length;
+          return <section className={`repository-group ${active ? 'has-selection' : ''}`} key={repository.repository_id} aria-label={repository.name}>
+            <div className="tree-row repository-row">
+              <button type="button" className="tree-toggle" aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${repository.name}`} onClick={() => toggle(repository.repository_id)}><ChevronRight aria-hidden="true" /></button>
+              <Link to={`/repositories/${repository.repository_id}`} aria-current={current(`/repositories/${repository.repository_id}`)} title={repository.name}>
+                <FolderGit2 aria-hidden="true" className="tree-icon" /><span className="tree-label">{repository.name}</span>
+                {!open && repoWaiting > 0 && <span className="sidebar-count attention" aria-label={`${repoWaiting} waiting`}>{repoWaiting}</span>}
+              </Link>
             </div>
-            {(open && workspaceOpen ? group : group.filter(t => t.task_id === selectedId || (t.status === 'waiting_input' && !t.archived_at))).map(task => <TaskRow key={task.task_id} task={task} selected={task.task_id === selectedId} compact />)}
-            {open && workspaceOpen && <>
-              {group.length === 0 && <p className="workspace-empty">{workspace.status === 'active' ? 'No tasks yet' : 'No recent tasks'}</p>}
-              <Link className="browse-tasks" to={`/workspaces/${workspace.workspace_id}`}>Browse all tasks</Link>
-            </>}
+            {workspaces.map(workspace => {
+              const group = tasks.filter(t => t.workspace_id === workspace.workspace_id);
+              const hasSelected = group.some(t => t.task_id === selectedId);
+              if (!open && !hasSelected) return null;
+              const key = `workspace:${workspace.workspace_id}`;
+              const workspaceOpen = open && expanded[key] !== false;
+              const label = workspaceLabel(workspace);
+              const branch = workspace.branch || 'Detached HEAD';
+              const detail = [label !== branch && branch, workspace.status !== 'active' && workspace.status].filter(Boolean).join(' · ');
+              const visible = workspaceOpen ? group : group.filter(t => t.task_id === selectedId);
+              const wsWaiting = group.filter(isWaiting).length;
+              return <section className="workspace-group" key={workspace.workspace_id} aria-label={label}>
+                <div className="tree-row workspace-row">
+                  <button type="button" className="tree-toggle" aria-expanded={workspaceOpen} aria-label={`${workspaceOpen ? 'Collapse' : 'Expand'} ${label}`} onClick={() => toggle(key)}><ChevronRight aria-hidden="true" /></button>
+                  <Link to={`/workspaces/${workspace.workspace_id}`} aria-current={current(`/workspaces/${workspace.workspace_id}`)} title={`${label} · ${branch} · ${workspace.path}`}>
+                    <GitBranch aria-hidden="true" className="tree-icon" />
+                    <span className="tree-label">{label}{detail && <small>{detail}</small>}</span>
+                    {!workspaceOpen && wsWaiting > 0 && <span className="sidebar-count attention" aria-label={`${wsWaiting} waiting`}>{wsWaiting}</span>}
+                    {!workspaceOpen && !wsWaiting && group.length > 0 && <span className="sidebar-count" aria-label={`${group.length} tasks`}>{group.length}</span>}
+                  </Link>
+                </div>
+                {visible.length > 0 && <div className="tree-children">{visible.map(task => <TaskRow key={task.task_id} task={task} selected={task.task_id === selectedId} compact />)}</div>}
+                {workspaceOpen && group.length === 0 && <p className="tree-children sidebar-note">{workspace.status === 'active' ? 'No tasks yet' : 'No recent tasks'}</p>}
+              </section>;
+            })}
+            {open && workspaces.length === 0 && <p className="tree-children sidebar-note">No worktrees yet</p>}
           </section>;
         })}
-        {open && workspaces.length === 0 && <p>No worktrees yet.</p>}
-      </section>;
-    })}
-    {error && <p role="alert" className="error">{error} · {data ? 'Showing saved navigation. Retrying automatically.' : 'Retrying automatically.'}</p>}
-    {selected.error && <p role="alert" className="error">Selected task: {selected.error} · Retrying automatically.</p>}
-    <div className="secondary-navigation"><Link to="/">Repositories / Add repository</Link><Link to="/feedback">Feedback Loop</Link><Link to="/monitor">Service monitor</Link></div>
-  </nav></aside>;
+      </section>
+
+      {error && <p role="alert" className="error sidebar-note">{error} · {data ? 'Showing saved navigation. Retrying automatically.' : 'Retrying automatically.'}</p>}
+      {selected.error && <p role="alert" className="error sidebar-note">Selected task: {selected.error} · Retrying automatically.</p>}
+    </nav>
+    <nav aria-label="Application" className="secondary-navigation">
+      <Link to="/" aria-current={current('/')}><FolderGit2 aria-hidden="true" />Repositories</Link>
+      <Link to="/profiles" aria-current={current('/profiles')}><Bot aria-hidden="true" />Agents</Link>
+      <Link to="/workflows" aria-current={current('/workflows')}><Workflow aria-hidden="true" />Workflows</Link>
+      <Link to="/feedback" aria-current={current('/feedback')}><MessageSquareText aria-hidden="true" />Feedback loop</Link>
+      <Link to="/monitor" aria-current={current('/monitor')}><Activity aria-hidden="true" />Service monitor</Link>
+    </nav>
+  </aside>;
 }

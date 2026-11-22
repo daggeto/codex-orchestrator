@@ -1,0 +1,513 @@
+"""Declarative agent graphs built in the web workflow editor.
+
+A graph is a set of nodes (an agent profile plus instructions, or a human
+question) joined by typed relations:
+
+- ``handoff``: the target continues from the source's result.
+- ``review``: the target judges the source. ``approved`` continues along the
+  reviewer's own handoffs (or ends); ``changes_requested`` returns to the source.
+- ``consult``: before the source works, the target advises it. The advice is
+  attached to the source's context; consult nodes never route.
+
+Every agent speaks the envelope protocol in ``orchestrator.protocol.envelope``,
+so any profile, on any provider, can fill any node. ``compile_graph`` produces a
+normal ``Workflow`` so checkpoints, recovery and the task UI are reused.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any
+
+from orchestrator.protocol.envelope import (
+    STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
+from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
+
+SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+RELATIONS = ("handoff", "review", "consult")
+KINDS = ("agent", "human")
+REVIEWER_STATUSES = ["approved", "changes_requested", "blocked", "needs_input"]
+WORKER_STATUSES = ["done", "blocked", "needs_input"]
+HUMAN_REVIEW_STATUSES = ["approved", "changes_requested"]
+APPROVALS = {"approve", "approved", "lgtm", "ok", "okay", "yes", "y", "ship it", "looks good"}
+SUCCESS = ("done", "approved")
+MAX_REPAIRS = 2
+MAX_QUESTION_ROUNDS = 3
+_TEMPLATE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+
+
+class GraphError(ValueError):
+    def __init__(self, errors: list[dict[str, str]]):
+        self.errors = errors
+        super().__init__("; ".join(f"{e['path']}: {e['message']}" for e in errors))
+
+
+@dataclass
+class Node:
+    id: str
+    label: str = ""
+    kind: str = "agent"
+    profile: str | None = None
+    instructions: str = ""
+    allowed_statuses: list[str] = field(default_factory=list)
+    outputs: list[str] = field(default_factory=list)
+    position: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass
+class Edge:
+    source: str
+    target: str
+    relation: str = "handoff"
+    condition: str = "*"  # a status, or * for any successful status
+    note: str = ""
+    id: str = ""
+
+
+@dataclass
+class GraphDef:
+    name: str
+    description: str = ""
+    entry: str = ""
+    max_iterations: int = 40
+    prepare_worktree: bool = True
+    nodes: list[Node] = field(default_factory=list)
+    edges: list[Edge] = field(default_factory=list)
+
+    def node(self, node_id: str) -> Node | None:
+        return next((n for n in self.nodes if n.id == node_id), None)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "name": self.name, "description": self.description, "entry": self.entry,
+            "max_iterations": self.max_iterations, "prepare_worktree": self.prepare_worktree,
+            "nodes": [vars(n) for n in self.nodes],
+            "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
+                       "condition": e.condition, "note": e.note} for e in self.edges],
+        }
+
+
+def _str_list(value, path, errors) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        errors.append({"path": path, "message": "must be a list of strings"})
+        return []
+    return value
+
+
+def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
+    """Structural parse. Semantic checks happen in ``validate_graph``."""
+    errors: list[dict[str, str]] = []
+    if not isinstance(data, dict):
+        return None, [{"path": "", "message": "definition must be an object"}]
+    nodes = []
+    for i, raw in enumerate(data.get("nodes") or []):
+        path = f"nodes[{i}]"
+        if not isinstance(raw, dict):
+            errors.append({"path": path, "message": "must be an object"})
+            continue
+        position = raw.get("position") if isinstance(raw.get("position"), dict) else {}
+        nodes.append(Node(
+            id=str(raw.get("id") or ""), label=str(raw.get("label") or ""),
+            kind=str(raw.get("kind") or "agent"), profile=raw.get("profile") or None,
+            instructions=str(raw.get("instructions") or ""),
+            allowed_statuses=_str_list(raw.get("allowed_statuses"), f"{path}.allowed_statuses", errors),
+            outputs=_str_list(raw.get("outputs"), f"{path}.outputs", errors),
+            position={k: float(v) for k, v in position.items() if k in ("x", "y") and isinstance(v, (int, float))},
+        ))
+    edges = []
+    for i, raw in enumerate(data.get("edges") or []):
+        if not isinstance(raw, dict):
+            errors.append({"path": f"edges[{i}]", "message": "must be an object"})
+            continue
+        edges.append(Edge(
+            source=str(raw.get("from") or raw.get("source") or ""),
+            target=str(raw.get("to") or raw.get("target") or ""),
+            relation=str(raw.get("relation") or "handoff"),
+            condition=str(raw.get("condition") or "*"), note=str(raw.get("note") or ""),
+            id=str(raw.get("id") or f"e{i}"),
+        ))
+    iterations = data.get("max_iterations", 40)
+    if type(iterations) is not int or not 1 <= iterations <= 500:
+        errors.append({"path": "max_iterations", "message": "must be an integer from 1 to 500"})
+        iterations = 40
+    graph = GraphDef(
+        name=str(data.get("name") or ""), description=str(data.get("description") or ""),
+        entry=str(data.get("entry") or (nodes[0].id if nodes else "")),
+        max_iterations=iterations, prepare_worktree=data.get("prepare_worktree", True) is not False,
+        nodes=nodes, edges=edges,
+    )
+    return graph, errors
+
+
+def statuses(graph: GraphDef, node: Node) -> list[str]:
+    if node.allowed_statuses:
+        return list(dict.fromkeys(node.allowed_statuses))
+    reviews = any(e.relation == "review" and e.target == node.id for e in graph.edges)
+    if node.kind == "human":
+        return list(HUMAN_REVIEW_STATUSES) if reviews else ["done"]
+    if reviews:
+        return list(REVIEWER_STATUSES)
+    return list(WORKER_STATUSES)
+
+
+def routes(graph: GraphDef, node: Node) -> dict[str, str]:
+    """Map each status this node can return to the next node id."""
+    allowed = statuses(graph, node)
+    table: dict[str, str] = {}
+    outgoing = [e for e in graph.edges if e.source == node.id and e.relation != "consult"]
+    # Explicit status edges win, then review returns, then "any success" edges.
+    for edge in outgoing:
+        if edge.condition != "*":
+            table.setdefault(edge.condition, edge.target)
+    for edge in graph.edges:
+        if edge.relation == "review" and edge.target == node.id:
+            table.setdefault("changes_requested", edge.source)
+    for edge in outgoing:
+        if edge.condition == "*":
+            for status in allowed:
+                if status in SUCCESS:
+                    table.setdefault(status, edge.target)
+    return table
+
+
+def consults(graph: GraphDef, node_id: str) -> list[str]:
+    return [e.target for e in graph.edges if e.relation == "consult" and e.source == node_id]
+
+
+def inputs(graph: GraphDef, node_id: str) -> list[str]:
+    """Nodes whose results this node receives as upstream context."""
+    found = []
+    for other in graph.nodes:
+        if other.id != node_id and node_id in routes(graph, other).values():
+            found.append(other.id)
+    return found
+
+
+def relation_notes(graph: GraphDef, node_id: str) -> list[str]:
+    def name(nid):
+        n = graph.node(nid)
+        return f"{n.label or n.id} ({n.profile or 'human'})" if n else nid
+    notes = []
+    for e in graph.edges:
+        extra = f" {e.note.strip()}" if e.note.strip() else ""
+        if e.source == node_id:
+            if e.relation == "handoff":
+                when = "when you finish" if e.condition == "*" else f"when your status is {e.condition}"
+                notes.append(f"{when.capitalize()}, your result goes to {name(e.target)}.{extra}")
+            elif e.relation == "review":
+                notes.append(f"{name(e.target)} reviews your result. Requested changes come back to you.{extra}")
+            else:
+                notes.append(f"{name(e.target)} advises you before you start; their advice is in the context.{extra}")
+        elif e.target == node_id:
+            if e.relation == "handoff":
+                notes.append(f"You continue from the result of {name(e.source)}.{extra}")
+            elif e.relation == "review":
+                notes.append(f"You review the result of {name(e.source)}. Return approved, or changes_requested "
+                             f"with concrete findings; changes go back to {name(e.source)}.{extra}")
+            else:
+                notes.append(f"You advise {name(e.source)} before they work. Do not edit files.{extra}")
+    return notes
+
+
+def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset()) -> list[dict[str, str]]:
+    errors: list[dict[str, str]] = []
+    add = lambda path, message: errors.append({"path": path, "message": message})
+    if not SLUG.match(graph.name):
+        add("name", "use lowercase letters, digits and dashes")
+    elif graph.name in reserved:
+        add("name", "this name belongs to a built-in workflow")
+    ids = [n.id for n in graph.nodes]
+    if not graph.nodes:
+        add("nodes", "add at least one agent")
+    for i, node in enumerate(graph.nodes):
+        path = f"nodes[{i}]"
+        if not SLUG.match(node.id):
+            add(f"{path}.id", "use lowercase letters, digits and dashes")
+        if ids.count(node.id) > 1:
+            add(f"{path}.id", f"duplicate node id '{node.id}'")
+        if node.kind not in KINDS:
+            add(f"{path}.kind", f"must be one of {', '.join(KINDS)}")
+        if node.kind == "agent":
+            if not node.profile:
+                add(f"{path}.profile", "choose an agent profile")
+            elif node.profile not in profiles:
+                add(f"{path}.profile", f"unknown profile '{node.profile}'")
+        if not node.instructions.strip():
+            add(f"{path}.instructions", "write instructions for this node")
+        for status in node.allowed_statuses:
+            if status not in STATUSES:
+                add(f"{path}.allowed_statuses", f"unknown status '{status}'")
+        for key in node.outputs:
+            if not re.match(r"^[a-z][a-z0-9_]{0,40}$", key):
+                add(f"{path}.outputs", f"output key '{key}' must be snake_case")
+    if errors:
+        return errors
+    if graph.entry not in ids:
+        add("entry", "choose the first node")
+    for i, edge in enumerate(graph.edges):
+        path = f"edges[{i}]"
+        if edge.source not in ids or edge.target not in ids:
+            add(path, "connects a node that does not exist")
+            continue
+        if edge.source == edge.target:
+            add(path, "a node cannot connect to itself")
+        if edge.relation not in RELATIONS:
+            add(f"{path}.relation", f"must be one of {', '.join(RELATIONS)}")
+            continue
+        source, target = graph.node(edge.source), graph.node(edge.target)
+        if edge.relation == "consult" and target.kind != "agent":
+            add(path, "a consult target must be an agent")
+        if edge.relation == "handoff" and edge.condition != "*" and edge.condition not in statuses(graph, source):
+            add(f"{path}.condition", f"'{source.id}' never returns '{edge.condition}'")
+    if errors:
+        return errors
+    consult_targets = {e.target for e in graph.edges if e.relation == "consult"}
+    for node in graph.nodes:
+        table = routes(graph, node)
+        allowed = statuses(graph, node)
+        if "changes_requested" in allowed and "changes_requested" not in table:
+            add(f"node {node.id}", "returns changes_requested but nothing receives the changes")
+        if node.id in consult_targets:
+            if table or any(e.target == node.id and e.relation != "consult" for e in graph.edges):
+                add(f"node {node.id}", "an advisor (consult target) cannot also hand off, review or be reviewed")
+    if graph.entry in consult_targets:
+        add("entry", "the first node cannot be an advisor")
+    # Reachability over routes; advisors are reached through their callers.
+    seen, queue = {graph.entry}, deque([graph.entry])
+    while queue:
+        current = graph.node(queue.popleft())
+        nxt = list(routes(graph, current).values()) + consults(graph, current.id)
+        for target in nxt:
+            if target not in seen:
+                seen.add(target)
+                queue.append(target)
+    for node in graph.nodes:
+        if node.id not in seen:
+            add(f"node {node.id}", "is not reachable from the first node")
+    return errors
+
+
+def render_template(template: str, variables: dict[str, Any], results: dict[str, Any]) -> str:
+    def lookup(match):
+        path = match.group(1).split(".")
+        if path[0] in results:
+            value: Any = results[path[0]]
+            for part in path[1:]:
+                value = value.get(part) if isinstance(value, dict) else None
+        elif path[0] == "task":
+            value = variables.get("task_description", "")
+        else:
+            value = variables.get(path[0])
+        if value is None:
+            return match.group(0) if path[0] not in results else "(not available yet)"
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return _TEMPLATE.sub(lookup, template)
+
+
+class GraphNodeStep(Step):
+    """Run one graph node through the envelope protocol and route on its status."""
+
+    def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
+                 table: dict[str, str], upstream: list[str], relations: list[str],
+                 advisors: list[GraphNodeStep] | None = None, caller: str | None = None, **kwargs):
+        super().__init__(step_id, **kwargs)
+        self.graph = graph
+        self.node = node
+        self.role = node.get("profile")
+        self.allowed = allowed
+        self.table = table
+        self.upstream = upstream
+        self.relations = relations
+        self.sub_steps = advisors or []
+        self.caller = caller
+        self.thread_key = f"graph:{step_id}"
+
+    def _results(self, ctx) -> dict[str, Any]:
+        return dict(ctx.variables.get("_graph") or {})
+
+    def _context(self, ctx, results) -> dict[str, Any]:
+        v = ctx.variables
+        context: dict[str, Any] = {
+            "task": v.get("task_description", ""),
+            "workspace": {k: v.get(k) for k in ("cwd", "task_worktree", "task_branch", "task_baseline") if v.get(k)},
+            "upstream": {nid: results[nid] for nid in self.upstream if nid in results},
+        }
+        if self.caller and self.caller in results:
+            context["caller_last_result"] = results[self.caller]
+        advice = {s.step_id: results[s.step_id] for s in self.sub_steps if s.step_id in results}
+        if advice:
+            context["advice"] = advice
+        visits = (v.get("_graph_visits") or {}).get(self.step_id, 0)
+        if visits:
+            context["revision"] = visits
+        return context
+
+    async def execute(self, ctx) -> StepResult:
+        for advisor in self.sub_steps:
+            result = await ctx.execute_step(advisor)
+            ctx.variables.update(result.output)
+        results = self._results(ctx)
+        if self.node.get("kind") == "human":
+            return await self._human(ctx, results)
+        agent = ctx.get_agent_for_role(self.role)
+        if not agent:
+            return StepResult(False, error=f"No running agent for profile '{self.role}'")
+        assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
+        if self.caller:
+            assignment += "\n\nYou are advising another agent. Do not edit files; return status done with your advice in summary and outputs."
+        message = render_inbound(role=self.node.get("label") or self.step_id, assignment=assignment,
+                                 context=self._context(ctx, results), allowed_statuses=self.allowed,
+                                 outputs=self.node.get("outputs") or [], relations=self.relations)
+        edits = agent.role.sandbox != "read-only" and not self.caller
+        if edits:
+            message += checkout_instructions(ctx)
+        cwd = ctx.variables.get("cwd")
+        thread = await ctx.acquire_thread(agent, self.thread_key, cwd=cwd)
+        await ctx.persist_step_thread(agent, thread)
+
+        envelope, text, error = None, "", None
+        pending, repairs, rounds = message, 0, 0
+        while True:
+            turn = await agent.send_message(thread, pending)
+            text = turn.full_text
+            if not turn.ok:
+                return StepResult(False, output={f"{self.step_id}_text": text}, error=turn.error or "Agent turn did not complete")
+            try:
+                envelope = parse_envelope(text, allowed_statuses=self.allowed, outputs=self.node.get("outputs") or [])
+            except EnvelopeError as exc:
+                repairs += 1
+                if repairs > MAX_REPAIRS:
+                    error = f"{self.step_id} did not return a valid result block: {exc}"
+                    break
+                pending = repair_prompt(str(exc), self.allowed, self.node.get("outputs") or [])
+                continue
+            if envelope.status == "needs_input" and "needs_input" not in self.table and rounds < MAX_QUESTION_ROUNDS:
+                answers = await self._ask(ctx, envelope.questions)
+                if answers is None:
+                    error = "Timed out waiting for answers"
+                    break
+                rounds += 1
+                pending = "Answers from the developer:\n" + answers + "\n\nContinue the assignment and end with the result block."
+                continue
+            break
+        if error:
+            return StepResult(False, output={f"{self.step_id}_text": text}, error=error)
+
+        data = envelope.to_dict()
+        if edits and ctx.variables.get("task_worktree"):
+            from orchestrator.workflows.merge_request import _run
+            try:
+                head = await task_snapshot(ctx, committed_only=True)
+                await _run(ctx.variables["task_worktree"], "git", "merge-base", "--is-ancestor",
+                           ctx.variables["task_baseline"], head)
+            except (OSError, RuntimeError, ValueError) as exc:
+                return StepResult(False, output={f"{self.step_id}_text": text}, error=f"Invalid task worktree: {exc}")
+            data["artifacts"] = {**data.get("artifacts", {}), "commit": head}
+        results[self.step_id] = data
+        visits = dict(ctx.variables.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        output = {"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary}
+        if self.caller:
+            return StepResult(True, output=output)
+        target = self.table.get(envelope.status)
+        if target:
+            return StepResult(True, output=output, next_step=target)
+        if envelope.status in SUCCESS:
+            return StepResult(True, output=output, next_step="__end__")
+        return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
+
+    async def _ask(self, ctx, questions: list[str], kind: str = "text") -> str | None:
+        service = getattr(ctx.registry, "task_service", None)
+        if not service:
+            return None
+        from orchestrator.workflows.engine import _execution
+        label = self.node.get('label') or self.step_id
+        if len(questions) == 1:
+            prompt = f"**{label} needs input**\n\n{questions[0]}"
+        else:
+            prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
+        try:
+            return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind, execution_id=_execution.get())
+        except TimeoutError:
+            return None
+
+    async def _human(self, ctx, results) -> StepResult:
+        prompt = render_template(self.node.get("instructions", ""), ctx.variables, results)
+        summaries = [f"- {nid}: {results[nid].get('summary', '')}" for nid in self.upstream if nid in results]
+        if summaries:
+            prompt += "\n\nLatest results:\n" + "\n".join(summaries)
+        reviewing = "changes_requested" in self.allowed
+        answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text")
+        if answer is None:
+            return StepResult(False, error="Timed out waiting for human input")
+        status = "done"
+        if reviewing:
+            approved = answer.strip().lower().rstrip(".!") in APPROVALS
+            status = "approved" if approved else "changes_requested"
+        results[self.step_id] = {"status": status, "summary": answer, "outputs": {}, "findings": [],
+                                 "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits = dict(ctx.variables.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        target = self.table.get(status)
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": answer},
+                          next_step=target or "__end__")
+
+
+def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset()) -> Workflow:
+    errors = validate_graph(graph, profiles, reserved)
+    if errors:
+        raise GraphError(errors)
+    advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
+
+    def build(node: Node, caller: str | None = None) -> GraphNodeStep:
+        return GraphNodeStep(
+            node.id, name=node.label or node.id, graph=graph.name,
+            node={k: v for k, v in vars(node).items() if k != "position"},
+            allowed=["done", "blocked"] if caller else statuses(graph, node),
+            table={} if caller else routes(graph, node),
+            upstream=[] if caller else inputs(graph, node.id),
+            relations=relation_notes(graph, node.id),
+            advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
+            caller=caller,
+        )
+
+    order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]
+    steps: list[Step] = []
+    if graph.prepare_worktree:
+        from orchestrator.workflows.merge_request import PrepareWorktreeStep
+        steps.append(PrepareWorktreeStep(step_id="prepare-worktree", name="Prepare Task Worktree"))
+    steps += [build(graph.node(nid)) for nid in order]
+    return Workflow(
+        name=graph.name,
+        description=graph.description or "Custom agent workflow",
+        steps=steps,
+        initial_variables={"_graph": {}, "_graph_visits": {}},
+        max_iterations=graph.max_iterations,
+    )
+
+
+def preview_graph(graph: GraphDef, profiles: dict[str, Any], sample_task: str = "Example task") -> list[dict[str, Any]]:
+    """Render each node's first inbound message without running any agent."""
+    variables = {"task_description": sample_task, "cwd": "/path/to/checkout"}
+    previews = []
+    for node in graph.nodes:
+        advisor_of = next((e.source for e in graph.edges if e.relation == "consult" and e.target == node.id), None)
+        allowed = ["done", "blocked"] if advisor_of else statuses(graph, node)
+        context = {"task": sample_task, "workspace": {"cwd": variables["cwd"]},
+                   "upstream": {nid: {"status": "…", "summary": f"(result from {nid})"} for nid in inputs(graph, node.id)}}
+        previews.append({
+            "node": node.id, "kind": node.kind, "profile": node.profile,
+            "routes": {} if advisor_of else routes(graph, node),
+            "message": render_inbound(role=node.label or node.id,
+                                      assignment=render_template(node.instructions, variables, {}),
+                                      context=context, allowed_statuses=allowed,
+                                      outputs=node.outputs, relations=relation_notes(graph, node.id))
+            if node.kind == "agent" else render_template(node.instructions, variables, {}),
+        })
+    return previews

@@ -1,0 +1,135 @@
+"""User-built graph workflows stored in SQLite and compiled into ``orch.workflows``.
+
+Built-in Python workflows stay read-only ("system"). Running tasks keep the
+compiled workflow they started with; checkpoints detect later definition changes
+through ``Workflow.signature``.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from orchestrator.state.models import now
+from orchestrator.workflows.graph import GraphError, compile_graph, parse_graph, preview_graph, validate_graph
+
+logger = logging.getLogger(__name__)
+
+
+class Conflict(Exception):
+    pass
+
+
+class WorkflowDefService:
+    def __init__(self, orch):
+        self.orch = orch
+        self.store = orch.store
+        self.errors: dict[str, list[dict[str, str]]] = {}
+        self._compiled: set[str] = set()
+
+    @property
+    def reserved(self) -> set[str]:
+        return {name for name in self.orch.workflows if name not in self._compiled}
+
+    def check(self, definition: Any, *, name: str | None = None):
+        graph, errors = parse_graph(definition)
+        if graph is not None and name is not None:
+            graph.name = name
+        if graph is not None and not errors:
+            reserved = self.reserved - ({graph.name} if graph.name in self._compiled else set())
+            errors = validate_graph(graph, self.orch.roles, reserved)
+        return graph, errors
+
+    async def reload(self) -> None:
+        rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL")
+        for name in self._compiled:
+            self.orch.workflows.pop(name, None)
+        self._compiled.clear()
+        self.errors.clear()
+        reserved = set(self.orch.workflows)
+        for row in rows:
+            graph, errors = parse_graph(row["definition"])
+            if graph is None or errors:
+                self.errors[row["name"]] = errors
+                continue
+            graph.name = row["name"]
+            try:
+                self.orch.workflows[row["name"]] = compile_graph(graph, self.orch.roles, reserved)
+                self._compiled.add(row["name"])
+            except GraphError as exc:
+                self.errors[row["name"]] = exc.errors
+                logger.warning("Workflow %s is not runnable: %s", row["name"], exc)
+
+    def _view(self, row) -> dict[str, Any]:
+        return {"name": row["name"], "definition": row["definition"], "version": row["version"],
+                "updated_at": row["updated_at"], "created_at": row["created_at"],
+                "runnable": row["name"] in self._compiled, "errors": self.errors.get(row["name"], [])}
+
+    async def list(self) -> dict[str, Any]:
+        rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL ORDER BY name")
+        system = [{"name": name, "description": wf.description, "required_roles": wf.required_roles}
+                  for name, wf in sorted(self.orch.workflows.items()) if name not in self._compiled]
+        return {"workflows": [self._view(r) for r in rows], "system": system}
+
+    async def get(self, name: str) -> dict[str, Any]:
+        row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (name,))
+        if not row:
+            raise LookupError("Workflow not found")
+        return self._view(row)
+
+    async def create(self, definition: Any) -> dict[str, Any]:
+        graph, errors = self.check(definition)
+        if errors:
+            raise GraphError(errors)
+        row = await self.store.one("SELECT * FROM workflow_defs WHERE name=?", (graph.name,))
+        if row and not row["deleted_at"]:
+            raise Conflict("A workflow with this name already exists")
+        data, stamp = graph.to_dict(), now()
+        version = row["version"] + 1 if row else 1
+        if row:
+            await self.store.write("UPDATE workflow_defs SET definition_json=?,version=?,updated_at=?,deleted_at=NULL WHERE name=?",
+                                   (json.dumps(data), version, stamp, graph.name))
+        else:
+            await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
+                                   (graph.name, json.dumps(data), stamp, stamp))
+        await self._revision(graph.name, version, data)
+        await self.reload()
+        return await self.get(graph.name)
+
+    async def update(self, name: str, definition: Any, expected_version: int | None) -> dict[str, Any]:
+        current = await self.get(name)
+        graph, errors = self.check(definition, name=name)
+        if errors:
+            raise GraphError(errors)
+        if expected_version is not None and expected_version != current["version"]:
+            raise Conflict("Workflow changed since it was loaded; reload and reapply your edits")
+        version, data = current["version"] + 1, graph.to_dict()
+        count = await self.store.write(
+            "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=? AND version=? AND deleted_at IS NULL",
+            (json.dumps(data), version, now(), name, current["version"]))
+        if count != 1:
+            raise Conflict("Workflow changed concurrently; reload and retry")
+        await self._revision(name, version, data)
+        await self.reload()
+        return await self.get(name)
+
+    async def delete(self, name: str) -> None:
+        await self.get(name)
+        await self.store.write("UPDATE workflow_defs SET deleted_at=?,updated_at=? WHERE name=?", (now(), now(), name))
+        await self.reload()
+
+    async def revisions(self, name: str) -> list[dict[str, Any]]:
+        return await self.store.rows(
+            "SELECT version,created_at,definition_json FROM workflow_def_revisions WHERE name=? ORDER BY version DESC", (name,))
+
+    async def _revision(self, name, version, data):
+        await self.store.write(
+            "INSERT OR REPLACE INTO workflow_def_revisions (name,version,definition_json,created_at) VALUES (?,?,?,?)",
+            (name, version, json.dumps(data), now()))
+
+    def preview(self, definition: Any, sample_task: str) -> list[dict[str, Any]]:
+        graph, errors = parse_graph(definition)
+        if graph is None or errors:
+            raise GraphError(errors)
+        return preview_graph(graph, self.orch.roles, sample_task)

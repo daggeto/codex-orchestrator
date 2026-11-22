@@ -88,10 +88,21 @@ class WorkflowContext:
         key = f"{agent.role.name}:{agent.role.backend}:{step_id}"
         thread = self._threads.get(key)
         if thread and key not in self._attached:
-            if agent.role.backend != "codex" and agent._get_thread(thread) is None:
-                raise ValueError("This backend cannot safely restore the saved conversation after restart")
-            info = await agent.resume_thread(thread)
-            info.cwd = cwd
+            from orchestrator.providers import get_provider
+            if not get_provider(agent.role.backend).capabilities.resume_threads and agent._get_thread(thread) is None:
+                # The saved conversation died with its process. Step messages carry
+                # the assignment and prior step results, so a fresh thread can
+                # continue from the checkpoint without rerunning completed steps.
+                logger.warning("Workflow %s: %s cannot resume thread %s for %s; starting a fresh conversation",
+                               self.run_id, agent.role.backend, thread, step_id)
+                info = await agent.start_thread(cwd=cwd, model=model)
+                self.variables.setdefault("_replaced_threads", []).append(
+                    {"step": step_id, "role": agent.role.name, "previous": thread, "current": info.thread_id})
+                thread = info.thread_id
+                self._threads[key] = thread
+            else:
+                info = await agent.resume_thread(thread)
+                info.cwd = cwd
         elif not thread:
             info = await agent.start_thread(cwd=cwd, model=model)
             thread = info.thread_id

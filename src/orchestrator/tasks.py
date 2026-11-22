@@ -65,15 +65,16 @@ class TaskService:
             if skill.settings.get('model'):
                 config['model'] = skill.settings['model']
             if skill.settings.get('effort'):
-                config['config_overrides']['model_reasoning_effort'] = skill.settings['effort']
+                config['effort'] = skill.settings['effort']
         if settings.get('model'):
             if not isinstance(settings['model'], str) or not settings['model'].strip():
                 raise ValueError('Model must be a nonempty string')
             config['model'] = settings['model']
         if settings.get('effort'):
-            if config['backend'] != 'codex' or settings['effort'] not in {'minimal','low','medium','high','xhigh','max'}:
+            from orchestrator.providers import get_provider
+            if settings['effort'] not in get_provider(config['backend']).capabilities.reasoning_effort_levels:
                 raise ValueError('Unsupported reasoning effort for backend')
-            config['config_overrides']['model_reasoning_effort'] = settings['effort']
+            config['effort'] = settings['effort']
         return config
 
     async def submit(self, workspace_id, prompt, kind='workflow', settings=None, isolation='auto', idempotency_key=None, attachment_ids=None, draft_id=None, copy_from_task_id=None, omit_unavailable=False):

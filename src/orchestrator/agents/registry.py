@@ -11,8 +11,7 @@ from copy import deepcopy
 from typing import Any
 
 from orchestrator.agents.base import Agent, AgentStatus, HealthStatus
-from orchestrator.agents.codex import CodexAgent
-from orchestrator.agents.claude import ClaudeAgent
+from orchestrator.providers import ProviderContext, get_provider
 from orchestrator.config import OrchestratorConfig
 from orchestrator.events.bus import EventBus
 from orchestrator.processes import owner_alive, process_identity
@@ -21,6 +20,10 @@ from orchestrator.roles.loader import RoleConfig
 from orchestrator.state.store import AgentRecord, StateStore
 
 logger = logging.getLogger(__name__)
+
+
+def _uses_port(agent: Agent) -> bool:
+    return get_provider(agent.role.backend).capabilities.needs_port and getattr(agent, "port", None) is not None
 
 
 class AgentRegistry:
@@ -87,13 +90,9 @@ class AgentRegistry:
         if self.live_count >= self._config.max_agents:
             raise RuntimeError(f"Maximum agents ({self._config.max_agents}) reached")
 
-        if role.backend == "codex":
-            port = self._allocate_port(aid)
-            agent = CodexAgent(agent_id=aid, role=role, port=port)
-        elif role.backend == "claude":
-            agent = ClaudeAgent(agent_id=aid, role=role)
-        else:
-            raise ValueError(f"Unknown backend: {role.backend}")
+        provider = get_provider(role.backend)
+        provider.validate(role)
+        agent = provider.create_agent(aid, role, ProviderContext(allocate_port=self._allocate_port))
 
         agent.task_id = task_id
         api_host = self._config.api_host
@@ -144,16 +143,20 @@ class AgentRegistry:
 
         if self.live_count >= self._config.max_agents:
             raise RuntimeError(f"Maximum agents ({self._config.max_agents}) reached")
-        if isinstance(agent, CodexAgent) and self._allocated_ports.get(agent.port) != agent_id:
-            agent.port = self._allocate_port(agent_id)
-            agent._ws_url = f"ws://{agent.host}:{agent.port}"
+        if _uses_port(agent) and self._allocated_ports.get(agent.port) != agent_id:
+            port = self._allocate_port(agent_id)
+            rebind = getattr(agent, "rebind_port", None)
+            if rebind:
+                rebind(port)
+            else:
+                agent.port = port
         try:
             await self._store.write('UPDATE agents SET owner_pid=?,owner_started=? WHERE agent_id=?',
                                     (os.getpid(), process_identity(os.getpid()), agent_id))
             await agent.start()
             if task_id := getattr(agent, 'task_id', None):
                 await agent.prepare_input('Validate task attachment delivery before work starts')
-            if isinstance(agent, CodexAgent):
+            if _uses_port(agent):
                 await self._store.write('UPDATE agents SET port=? WHERE agent_id=?', (agent.port, agent_id))
             await self._store.update_agent_status(
                 agent_id, "running",
@@ -185,7 +188,7 @@ class AgentRegistry:
         except BaseException:
             await self._store.update_agent_status(agent_id, 'error')
             raise
-        if isinstance(agent, CodexAgent):
+        if _uses_port(agent):
             self._release_port(agent.port, agent_id)
         await self._store.update_agent_status(agent_id, 'stopped', pid=None, ws_url=None)
         await self._store.write('UPDATE agents SET owner_pid=NULL,owner_started=NULL WHERE agent_id=?', (agent_id,))
@@ -196,7 +199,7 @@ class AgentRegistry:
             agent = self._agents[agent_id]
             if agent.status != AgentStatus.STOPPED:
                 await self.stop_agent(agent_id)
-            if isinstance(agent, CodexAgent):
+            if _uses_port(agent):
                 self._release_port(agent.port, agent_id)
             del self._agents[agent_id]
         await self._store.delete_agent(agent_id)

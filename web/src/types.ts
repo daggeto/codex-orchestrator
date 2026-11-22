@@ -30,7 +30,21 @@ export type Selection = { kind: 'task' | 'workspace' | 'run' | 'agent'; id: stri
 export type Connection = 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
 
 export interface Project { path: string; name: string; available: boolean; created_at: string; updated_at: string }
-export interface Role { name: string; backend: string; description: string; model: string | null; reasoning_effort: string | null }
+export interface Role { name: string; backend: string; provider?: string; description: string; model: string | null; reasoning_effort: string | null }
+export interface JsonSchema { type?: string; title?: string; description?: string; properties?: Record<string, JsonSchema>; items?: JsonSchema; additionalProperties?: JsonSchema | boolean }
+export interface ProviderInfo {
+  id: string; display_name: string; available: boolean;
+  capabilities: { resume_threads: boolean; fork_threads: boolean; images: boolean; reasoning_effort_levels: string[]; sandbox_modes: string[]; approval_modes: string[]; needs_port: boolean };
+  models: { id: string; label: string }[]; settings_schema: JsonSchema;
+}
+export interface ProfileConfig {
+  name: string; backend: string; description: string; system_prompt: string; model: string | null; effort: string | null;
+  sandbox: string; approval_policy: string; max_threads: number; max_turn_seconds: number; max_tokens_per_turn: number | null;
+  features: Record<string, boolean>; config_overrides: Record<string, unknown>; tags: string[];
+  provider_options: Record<string, unknown>; claude_flags: string[]; mcp_config: string | null;
+}
+export interface AgentProfile { name: string; provider: string; config: ProfileConfig; source: 'seed' | 'user'; version: number; updated_at: string; created_at: string; has_seed: boolean; diverged: boolean }
+export interface ProfileRevision { version: number; source: string; created_at: string; config: ProfileConfig }
 export interface WorkflowDefinition {
   name: string; description: string; steps: string[]; required_roles: string[];
   publication_policy: 'none' | 'optional' | 'required';
@@ -150,3 +164,15 @@ export interface TaskMessage {
   message_id: string; origin: 'initial' | 'followup' | 'input_response'; text: string;
   attachment_ids: string[]; delivery_state: string;
 }
+
+export interface GraphNode { id: string; label: string; kind: 'agent' | 'human'; profile: string | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number } }
+export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string }
+export interface GraphDefinition { name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
+export interface GraphProblem { path: string; message: string }
+export interface StoredWorkflow { name: string; definition: GraphDefinition; version: number; updated_at: string; created_at: string; runnable: boolean; errors: GraphProblem[] }
+export interface SystemWorkflow { name: string; description: string; required_roles: string[] }
+export interface WorkflowMeta { statuses: string[]; relations: { id: string; label: string; description: string }[]; template_variables: string[] }
+export interface NodePreview { node: string; kind: string; profile: string | null; routes: Record<string, string>; message: string }
+export interface BuilderMessage { role: 'user' | 'assistant'; content: string; proposal?: BuilderProposal | null; problems?: GraphProblem[]; applied?: boolean; error?: boolean }
+export interface BuilderProposal { profile?: ProfileConfig; workflow?: GraphDefinition; profiles?: ProfileConfig[] }
+export interface BuilderReply { reply: string; proposal: BuilderProposal | null; problems: GraphProblem[] }

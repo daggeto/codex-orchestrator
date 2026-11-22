@@ -4,6 +4,7 @@ import { useLocation } from 'react-router';
 import { useAppearance } from '../appearance';
 import { useIsMobile } from '../hooks/use-mobile';
 import { FeedbackWidget } from './FeedbackWidget';
+import { UsageWidget } from './UsageWidget';
 import { BackendControls } from './BackendControls';
 import { RepositorySidebar } from './RepositorySidebar';
 import { Button } from './ui/Button';
@@ -38,6 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main id="page-content" className="repository-content" tabIndex={-1}>{children}</main>
       </div>
     </Sheet>
+    <UsageWidget />
     <FeedbackWidget />
   </SidebarProvider>;
 }

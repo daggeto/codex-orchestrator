@@ -82,8 +82,30 @@ async def _default_branch(root: str, provider: str, remote: str) -> str:
     return str(base)
 
 
+async def ensure_initial_commit(root: str) -> None:
+    """Give a repository with no commits an empty root commit to use as a baseline."""
+    try:
+        await _run(root, "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        return
+    except RuntimeError:
+        pass
+    # Only an unborn branch is repaired; other HEAD failures still surface.
+    await _run(root, "git", "symbolic-ref", "--quiet", "HEAD")
+    identity: list[str] = []
+    for key, fallback in (("user.name", "Orchestrator"), ("user.email", "orchestrator@localhost")):
+        try:
+            await _run(root, "git", "config", key)
+        except RuntimeError:
+            identity += ["-c", f"{key}={fallback}"]
+    tree = await _run(root, "git", "hash-object", "-t", "tree", "-w", "--stdin")
+    commit = await _run(root, "git", *identity, "commit-tree", tree, "-m", "Initial commit")
+    # Advance the unborn branch without touching the index or working tree.
+    await _run(root, "git", "update-ref", "HEAD", commit, "")
+
+
 async def prepare_worktree(ctx, root: str, base: str) -> dict:
     """Own checkout identity so every later agent and publisher uses the same work."""
+    await ensure_initial_commit(root)
     # TaskService has already persisted and leased the selected checkout.
     if ctx.variables.get("workspace_resolved") or Path(root, ".git").is_file():
         identity = {"cwd": root, "task_worktree": root,

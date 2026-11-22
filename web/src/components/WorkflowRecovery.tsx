@@ -42,7 +42,8 @@ export function ValidationRecovery({ state }: { state?: JsonObject }) {
 }
 
 export function ContinueRun({ run, disabled }: { run: RunIdentity; disabled: boolean }) {
-  const [open, setOpen] = useState(run.status === 'paused');
+  // Resuming from the failed step is the default recovery; starting over is the exception.
+  const [open, setOpen] = useState(['paused', 'failed', 'interrupted'].includes(run.status));
   const [checkpoint, setCheckpoint] = useState<{
     available: boolean; reason: string | null; step: string | null;
     requires_extension?: boolean; iteration_limit?: number; next_iteration_limit?: number;
@@ -103,7 +104,7 @@ export function ContinueRun({ run, disabled }: { run: RunIdentity; disabled: boo
   };
   return <details className="restart-run" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Continue workflow</summary>
-    <p>Retries the unfinished step using saved outputs, workspace, and conversation when available. Completed workflow steps are skipped. The unfinished step may repeat actions it already started.</p>
+    <p>Retries the step where this task stopped, in this same task. Completed steps are skipped and their outputs are kept. If the agent's earlier conversation can't be restored after a restart, the step starts a fresh conversation with the saved plan and results. The unfinished step may repeat actions it already started.</p>
     {checkpoint?.step === 'validate' && <p>Continuing final validation runs fresh automated checks and authorizes up to three repair rounds. Repeated failures stop for your review. Earlier results are retained; resolve environment blockers before continuing.</p>}
     <p>Restore your allowance before continuing after a usage limit. Publication can proceed if it was enabled for this run.</p>
     {!checkpoint && !error && <p role="status">Loading checkpoint…</p>}
@@ -191,13 +192,13 @@ export function RestartRun({ run, disabled, select }: { run: RunIdentity; disabl
     } finally { lock.current = false; setBusy(false); }
   };
   return <details className="restart-run" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Restart run</summary>
-    <p>Starts a new run from the beginning using the saved inputs. Completed steps may run again. Available task attachments are copied into independent ownership for the new task. Removing either worktree deletes only its own attachments. This does not continue saved progress.</p>
+    <summary>Start over as a new task</summary>
+    <p>Creates a separate task and runs every step again from the beginning, using the saved inputs. To pick up where this task stopped, use Continue workflow instead. Available task attachments are copied into independent ownership for the new task. Removing either worktree deletes only its own attachments. This does not continue saved progress.</p>
     {open && !source && !error && <p role="status">Loading saved inputs…</p>}
     {source && <>
       <p>Project: <code>{valid ? variables.cwd as string : 'Unavailable'}</code></p>
       {destination && <p>Restart destination: {destination.kind === 'main' ? 'Main workspace' : 'Current worktree'} <code>{destination.path}</code>. Workspace isolation applies to the new task.</p>}
-      {!destinationAvailable && <p className="error" role="alert">No active restart workspace is available. Restore the repository Main workspace, then reopen Restart run. Your saved request is retained.</p>}
+      {!destinationAvailable && <p className="error" role="alert">No active restart workspace is available. Restore the repository Main workspace, then reopen Start over as a new task. Your saved request is retained.</p>}
       {valid && <p className="restart-task">{variables.task_description as string}</p>}
       <p>{!definition ? 'Workflow definition unavailable.' : definition.publication_policy === 'required' ||
         (definition.publication_policy === 'optional' && !['false', '0', 'no'].includes(String(variables?.create_mr ?? false).toLowerCase()))
@@ -213,7 +214,7 @@ export function RestartRun({ run, disabled, select }: { run: RunIdentity; disabl
     {!restartOperation.durable && <p role="alert">Restart recovery is held only in memory. Keep this page open.</p>}
     {accepted ? <p role="status">New run accepted: <Button onClick={() => select(accepted.run_id, accepted.task_id)}>View run {accepted.run_id.slice(0, 12)}</Button></p>
       : <Button disabled={disabled || busy || !valid || !stopped || !definition || !destinationAvailable || (attachments.some(file => file.state !== 'ready') && !omitUnavailable)} onClick={() => { void restart(); }}>
-        {busy ? 'Submitting…' : restartOperation.unresolved ? 'Check saved restart request' : 'Start new run with these inputs'}
+        {busy ? 'Submitting…' : restartOperation.unresolved ? 'Check saved restart request' : 'Start over as a new task'}
       </Button>}
   </details>;
 }

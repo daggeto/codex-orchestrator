@@ -10,7 +10,7 @@ import { Button } from './ui/Button';
 import { useOperation } from '../useOperation';
 import type { OperationAttempt } from '../operationState';
 import { useResource } from '../useResource';
-import type { Role, WorkflowDefinition, WorkspaceRecord } from '../types';
+import type { ProviderInfo, Role, WorkflowDefinition, WorkspaceRecord } from '../types';
 
 const CODEX_MODELS = [
   'gpt-6.1-sol',
@@ -35,7 +35,13 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
   const [publish, setPublish] = useState(false);
   const workflows = useResource<{ workflows: WorkflowDefinition[] }>('/api/workflows', 0);
   const roles = useResource<{ roles: Role[] }>('/api/roles', 0);
-  const models = [...new Set([...CODEX_MODELS, ...(roles.data?.roles.flatMap(item => item.model ? [item.model] : []) || [])])];
+  const providers = useResource<{ providers: ProviderInfo[] }>('/api/providers', 0);
+  const selectedRole = roles.data?.roles.find(item => item.name === role);
+  const providerId = selectedRole?.backend || 'codex';
+  const provider = providers.data?.providers.find(item => item.id === providerId);
+  const providerRoles = roles.data?.roles.filter(item => item.backend === providerId) || [];
+  const models = [...new Set([...(provider ? provider.models.map(item => item.id) : providerId === 'codex' ? CODEX_MODELS : []), ...providerRoles.flatMap(item => item.model ? [item.model] : [])])];
+  const effortLevels = provider?.capabilities.reasoning_effort_levels || ['low', 'medium', 'high', 'xhigh'];
   const recipes = useResource<{ skills: { name: string; roles: string[] }[] }>('/api/skills', 0);
   const operation = useOperation<Record<string, unknown>>(`workspace:${workspace.workspace_id}:task`, 'task');
   const [recovering, setRecovering] = useState(false);
@@ -85,9 +91,13 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
           <p>Team: {selectedWorkflow?.required_roles.join(', ')}</p>
           {selectedWorkflow?.publication_policy === 'optional' && <label><Checkbox checked={publish} onCheckedChange={setPublish} />Create draft PR/MR</label>}
           {selectedWorkflow?.publication_policy === 'required' && <p>This workflow publishes the approved commits.</p>}</> : <>
-          <label>Role<NativeSelect value={role} onChange={event => { setRole(event.target.value); setRecipe(''); }}><option value="">Default Codex</option>{roles.data?.roles.map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
+          <label>Role<NativeSelect value={role} onChange={event => {
+            const next = roles.data?.roles.find(item => item.name === event.target.value);
+            if ((next?.backend || 'codex') !== providerId) { setModel(''); setEffort(''); }
+            setRole(event.target.value); setRecipe('');
+          }}><option value="">Default Codex</option>{roles.data?.roles.map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
           <label>Model<NativeSelect value={model} onChange={event => setModel(event.target.value)}><option value="">Role default</option>{models.map(value => <option key={value} value={value}>{value}</option>)}</NativeSelect></label>
-          <label>Effort<NativeSelect value={effort} onChange={event => setEffort(event.target.value)}><option value="">Role default</option>{['low','medium','high','xhigh'].map(value => <option key={value}>{value}</option>)}</NativeSelect></label>
+          <label>Effort<NativeSelect value={effort} onChange={event => setEffort(event.target.value)}><option value="">Role default</option>{effortLevels.map(value => <option key={value}>{value}</option>)}</NativeSelect></label>
           <label>Recipe<NativeSelect value={recipe} onChange={event => setRecipe(event.target.value)}><option value="">None</option>{recipes.data?.skills.filter(item => !item.roles?.length || item.roles.includes(role)).map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
         </>}
         {workspace.kind === 'main' && <label>Workspace<NativeSelect value={isolation} onChange={event => setIsolation(event.target.value)}><option value="auto">Isolate when needed</option><option value="always">New worktree</option><option value="never">Use Main</option></NativeSelect></label>}
