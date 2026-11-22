@@ -671,3 +671,37 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
   .tree-toggle { width: 32px; height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .status-symbol.working svg { animation: none; } .tree-toggle svg { transition: none; } }
+
+/* Task orientation and disclosures stay local to the task view. */
+.task-page { min-width: 0; overflow-wrap: anywhere; }
+.task-page .task-state { flex-wrap: wrap; }
+.task-page .task-obligation { flex-basis: 100%; margin: 8px 0; color: var(--foreground); font-size: 1rem; }
+.task-page .task-context > .button { margin: 8px 0; }
+.task-page .task-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.task-page .task-controls small { flex-basis: 100%; }
+.task-page .task-cancel { margin-inline-start: 16px; }
+.task-attention, .task-worktree, .task-activity, .task-history { margin-block: 24px; min-width: 0; }
+.task-attention { border-inline-start: 3px solid var(--primary); padding-inline-start: 16px; }
+.task-page h2 { margin-block: 12px; }
+.task-activity ol { list-style: none; padding: 0; }
+.task-activity li { border-bottom: 1px solid var(--border); padding-block: 12px; }
+.task-activity li p { margin: 0 0 4px; }
+.task-activity time { display: inline-block; margin-inline-end: 16px; color: var(--muted-foreground); }
+.task-history > details { border-top: 1px solid var(--border); padding-block: 12px; }
+.task-history summary { cursor: pointer; }
+.task-page time { white-space: normal; overflow-wrap: anywhere; }
+.task-page :is(button, a, summary, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; }
+.task-page .workflow-progress-step small { font-size: 12px; }
+@media (max-width: 600px) {
+  .task-page .task-controls { align-items: stretch; flex-direction: column; }
+  .task-page .task-cancel { margin-inline-start: 0; }
+  .task-page .task-controls button { width: 100%; white-space: normal; }
+  .task-page .task-context > button { width: 100%; white-space: normal; }
+  .task-page .workflow-stepper { max-width: 100%; }
+  .task-attention { padding-inline-start: 8px; }
+}
+.task-page :is(.badge-danger, .button.danger, .error) { color: var(--foreground); }
+.task-page :is(.button, input, textarea, select, [role=radio], [role=checkbox]) { border-color: var(--muted-foreground); }
+@media (max-width: 600px) {
+  .task-page button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}

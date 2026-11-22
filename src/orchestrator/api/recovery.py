@@ -8,10 +8,9 @@ import re
 from aiohttp import web
 
 from orchestrator.api.submissions import own_task
-from orchestrator.processes import owner_alive
+from orchestrator.recovery import recovery_context, retry_block
 from orchestrator.state.models import now
 from orchestrator.tasks import Conflict
-from orchestrator.workflows.engine import continuation_checkpoint
 
 
 async def retry(request):
@@ -39,29 +38,16 @@ async def accept(request):
                 raise Conflict('Request identity already used for a different recovery')
             return web.json_response({'request_id': token, 'task_id': tid}, status=202)
         task = await orch.store.task(tid)
-        if (incident['status'] != 'needs_input' or task['archived_at'] or task['kind'] != 'workflow'
-            or task['status'] not in {'failed', 'interrupted', 'waiting_input'}
-            or tid in orch.tasks.running or tid in orch.tasks.cancelling):
-            raise Conflict('Task is busy, closed, archived, or no longer needs recovery')
-        if task['owner_pid'] and task['owner_pid'] != orch.tasks.owner_pid and owner_alive(task['owner_pid'], task['owner_started']):
-            raise Conflict('Task belongs to another live service')
-        latest = await orch.store.one('SELECT run_id FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (tid,))
-        if incident['run_id'] and (not latest or latest['run_id'] != incident['run_id']):
-            raise Conflict('Incident belongs to an older workflow run')
-        run = await orch.store.get_workflow_run(latest['run_id']) if latest else None
+        ctx = await recovery_context(orch, task)
+        reason = retry_block(orch, task, ctx, incident)
+        if reason:
+            raise Conflict(reason)
+        run, checkpoint = ctx['run'], ctx['checkpoint']
         mode = False
         if run:
-            definition = orch.workflows.get(run.workflow_name)
-            if definition is None or run.status not in {'paused', 'failed', 'interrupted'}:
-                raise Conflict('Workflow is unavailable or no longer stopped')
-            checkpoint = continuation_checkpoint(definition, run)
-            if checkpoint['iteration'] >= run.config.get('iteration_limit', definition.max_iterations):
-                raise Conflict('The workflow step budget needs explicit extension through Continue')
             checkpoint['variables']['_assistant_retry_request'] = token
             if run.state.get('phase') == 'waiting_for_plan_approval':
                 checkpoint['variables']['_plan_action'] = {'action': 'assess'}
-            elif task['status'] == 'waiting_input':
-                raise Conflict('Resolve the pending user decision before retrying recovery')
             else:
                 mode = 'review' if incident['result'].get('repair_commit') else 'recover'
             run.state.update(checkpoint=checkpoint, phase='accepted')

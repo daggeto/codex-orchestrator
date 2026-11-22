@@ -6,14 +6,14 @@ import { clearSubmissionIdentity, get, post, submissionIdentity } from '../api';
 import { Button } from './ui/Button';
 import type { RecoveryIncident } from '../types';
 
-function RetryRecovery({ endpoint, eligible, refresh }: { endpoint: string; eligible: boolean; refresh?: () => void }) {
+function RetryRecovery({ endpoint, eligible, blocked = false, refresh }: { endpoint: string; eligible: boolean; blocked?: boolean; refresh?: () => void }) {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const operation = useOperation<{ endpoint: string }>(`recovery:${endpoint}`, 'recovery-retry');
   const accepted = operation.current?.status === 'accepted';
   const [error, setError] = useState('');
   async function retry() {
-    if (lock.current || accepted || !eligible && !operation.unresolved) return;
+    if (lock.current || blocked || accepted || !eligible && !operation.unresolved) return;
     lock.current = true; setBusy(true); setError('');
     const storage = `recovery:${endpoint}`;
     let attempt;
@@ -27,18 +27,18 @@ function RetryRecovery({ endpoint, eligible, refresh }: { endpoint: string; elig
   }
   if (!eligible && !operation.current) return null;
   return <div>{accepted ? <p role="status">Recovery accepted. Follow the task or merge status for the result.</p> :
-    <Button disabled={busy || !eligible && !operation.unresolved} onClick={() => void retry()}>{busy ? 'Requesting recovery…' : operation.unresolved ? 'Check saved recovery request' : 'Retry recovery'}</Button>}
+    <Button disabled={busy || blocked || !eligible && !operation.unresolved} onClick={() => void retry()}>{busy ? 'Requesting recovery…' : operation.unresolved ? 'Check saved recovery request' : 'Retry recovery'}</Button>}
     {!operation.durable && <p role="alert">Request identity is held only in memory. Keep this page open.</p>}
     {operation.unresolved && operation.current?.warning && <p role="alert" className="error">{operation.current.warning}. Acceptance is unconfirmed. Check the same saved request.</p>}{error && !accepted && <p role="alert" className="error">{error}</p>}</div>;
 }
 
 export function RecoveryHistory(props: {
-  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; refresh?: () => void;
+  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; taskStatus?: string; refresh?: () => void;
 }) {
   return <RecoveryHistoryContent key={props.historyUrl || props.retryBase || 'history'} {...props} />;
 }
-function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = false, refresh }: {
-  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; refresh?: () => void;
+function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = false, stale = false, taskStatus, refresh }: {
+  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; taskStatus?: string; refresh?: () => void;
 }) {
   const [older, setOlder] = useState<RecoveryIncident[]>([]);
   const [exhausted, setExhausted] = useState(false);
@@ -49,14 +49,15 @@ function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = 
   useEffect(() => () => { controller.current?.abort(); }, []);
   useEffect(() => {
     // Keep rows that move out of the live first page while older pages are open.
-    if (incidents?.length) setOlder(previous => {
+    if (incidents?.length && (workspace || historyUrl)) setOlder(previous => {
       const rows = new Map(previous.map(row => [row.incident_id, row]));
       incidents.forEach(row => rows.set(row.incident_id, row));
       return [...rows.values()];
     });
-  }, [incidents]);
+  }, [incidents, workspace, historyUrl]);
   const seen = new Set((incidents ?? []).map(incident => incident.incident_id));
-  const visible = [...(incidents ?? []), ...older.filter(incident => !seen.has(incident.incident_id))]
+  const visible = [...(incidents ?? []), ...(workspace || historyUrl ? older.filter(incident => !seen.has(incident.incident_id)) : [])]
+    .filter(incident => workspace || !historyUrl || !incident.current)
     .sort((a, b) => a.created_at === b.created_at ? b.incident_id.localeCompare(a.incident_id) : b.created_at.localeCompare(a.created_at));
   async function loadOlder() {
     if (lock.current || !historyUrl || !visible.length) return;
@@ -76,18 +77,25 @@ function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = 
   if (!visible.length) return null;
   return <section className="execution-details" aria-label="Workflow assistant">
     <h2>Workflow assistant</h2>
-    {visible.map(incident => <Disclosure key={incident.incident_id} defaultOpen={['working', 'needs_input', 'awaiting_approval'].includes(incident.status)} title={<>{incident.issue} · {incident.status === 'working' ? 'Assistant working' : incident.status === 'needs_input' ? 'Needs your input' : incident.status === 'recovered' ? 'Recovered' : incident.status === 'repair_applied' ? 'Review pending' : incident.status === 'replanning' ? 'Refreshing plan' : incident.status === 'awaiting_approval' ? 'Plan ready for approval' : incident.status === 'superseded' ? 'New recovery cycle started' : 'Assessment complete'}</>}>
-      <p>{incident.result.summary}</p><p>Next step: {incident.result.next_action}</p>
-      <small>{incident.step_id} · {incident.attempts} attempt(s) · <time dateTime={incident.created_at}>{incident.created_at}</time></small>
+    {visible.map(incident => {
+      const current = !workspace && incident.current === true;
+      const inProgress = !workspace && !current && ['queued', 'active'].includes(taskStatus || '') && ['working', 'assessed', 'needs_input', 'repair_applied', 'replanning', 'awaiting_approval'].includes(incident.status);
+      const savedLabel = incident.status === 'working' ? 'Assistant working' : incident.status === 'needs_input' ? 'Needs your input' : incident.status === 'recovered' ? 'Recovered' : incident.status === 'repair_applied' ? 'Review pending' : incident.status === 'replanning' ? 'Refreshing plan' : incident.status === 'awaiting_approval' ? 'Plan ready for approval' : incident.status === 'superseded' ? 'New recovery cycle started' : 'Assessment complete';
+      return <Disclosure key={`${incident.incident_id}:${current}`} defaultOpen={workspace ? ['working', 'needs_input', 'awaiting_approval'].includes(incident.status) : current}
+        title={workspace ? `${incident.issue} · ${savedLabel}` : current ? `${incident.issue} · Needs your input` : inProgress ? `Workflow assistant working on ${incident.issue} · ${incident.status}` : `Earlier incident · ${incident.issue} · needed input at ${incident.step_id}`}>
+      {!workspace && !current && ['completed', 'cancelled', 'failed'].includes(taskStatus || '') && <p>The task continued past it.</p>}
+      <p>{incident.result.summary}</p><p>{workspace ? 'Next step:' : current ? 'Recommended next step:' : 'Recorded recommendation (no longer current):'} {incident.result.next_action}</p>
+      <small>{incident.step_id} · {incident.attempts} attempt(s) · <time dateTime={incident.created_at}>{new Date(incident.created_at).toLocaleString()}</time></small>
       {incident.agent_id && <p><Link to={`/agents/${encodeURIComponent(incident.agent_id)}`}>View agent history</Link></p>}
+      {current && (!incident.retry_eligible || stale) && <p>Retry recovery isn't available: {stale ? 'Refresh the task before retrying recovery' : incident.retry_blocked_reason || 'Recovery eligibility is unavailable'}.</p>}
       {(retryBase || !workspace && historyUrl) && (!!incident.operation_id === workspace) &&
-        <RetryRecovery key={incident.incident_id} eligible={!!retryBase && incident.status === 'needs_input'} endpoint={`${retryBase || historyUrl}/${encodeURIComponent(incident.incident_id)}/retry`} refresh={refresh} />}
+        <RetryRecovery key={incident.incident_id} blocked={!workspace && stale} eligible={workspace ? !!retryBase && incident.status === 'needs_input' : current && !!incident.retry_eligible && !stale} endpoint={`${retryBase || historyUrl}/${encodeURIComponent(incident.incident_id)}/retry`} refresh={refresh} />}
       {incident.attempt_history?.map(attempt => <details key={attempt.attempt}>
         <summary>Attempt {attempt.attempt}: {attempt.action} · {attempt.status}</summary>
         {attempt.agent_id && <p><Link to={`/agents/${encodeURIComponent(attempt.agent_id)}`}>View this attempt’s agent</Link></p>}
         <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{attempt.report}</pre>
       </details>)}
-    </Disclosure>)}
+    </Disclosure>; })}
     {historyUrl && !exhausted && (incidents?.length || older.length) >= 20 && <Button disabled={busy} onClick={() => void loadOlder()}>{busy ? 'Loading history…' : 'Older recovery history'}</Button>}
     {error && <p role="alert" className="error">{error}</p>}
   </section>;

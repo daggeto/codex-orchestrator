@@ -13,6 +13,72 @@ from copy import deepcopy
 from datetime import datetime, timezone
 
 
+OPEN_INCIDENT = {'working', 'assessed', 'needs_input', 'repair_applied', 'replanning', 'awaiting_approval'}
+STOPPED_RUN = {'paused', 'failed', 'interrupted'}
+
+
+async def recovery_context(orch, task):
+    """Read the same snapshot for presentation and explicit retry acceptance."""
+    from orchestrator.processes import owner_alive
+    from orchestrator.workflows.engine import continuation_checkpoint
+    latest = await orch.store.one('SELECT run_id FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (task['task_id'],))
+    run = await orch.store.get_workflow_run(latest['run_id']) if latest else None
+    definition = orch.workflows.get(run.workflow_name) if run else None
+    checkpoint, checkpoint_error = None, None
+    if run and definition:
+        try:
+            checkpoint = continuation_checkpoint(definition, run)
+        except ValueError as error:
+            checkpoint_error = str(error)
+    workspace = await orch.store.one("""SELECT status, EXISTS (SELECT 1 FROM workspace_leases l
+        WHERE l.workspace_id=w.workspace_id) AS leased FROM workspaces w WHERE workspace_id=?""", (task['workspace_id'],))
+    owner = task.get('owner_pid')
+    return dict(latest=latest, run=run, definition=definition, checkpoint=checkpoint,
+                checkpoint_error=checkpoint_error, workspace=workspace,
+                owner_alive=bool(owner and owner != orch.tasks.owner_pid and owner_alive(owner, task['owner_started'])))
+
+
+def retry_block(orch, task, ctx, incident):
+    """Return the authoritative refusal, without mutating recovery state."""
+    if incident['status'] != 'needs_input':
+        return 'Incident no longer needs input'
+    if task['archived_at']:
+        return 'Restore this task before retrying recovery'
+    if task['kind'] != 'workflow':
+        return 'Recovery retry is only available for workflow tasks'
+    if task['status'] not in {'failed', 'interrupted', 'waiting_input'}:
+        return 'Task is not stopped for recovery'
+    if task['task_id'] in orch.tasks.running or task['task_id'] in orch.tasks.cancelling:
+        return 'Task is running or cancelling'
+    if ctx['owner_alive']:
+        return 'Task belongs to another live service'
+    latest, run, definition = ctx['latest'], ctx['run'], ctx['definition']
+    if incident.get('run_id') and (not latest or latest['run_id'] != incident['run_id']):
+        return 'Incident belongs to an older workflow run'
+    if run:
+        if definition is None or run.status not in STOPPED_RUN:
+            return 'Workflow is unavailable or no longer stopped'
+        if ctx['checkpoint_error']:
+            return ctx['checkpoint_error']
+        if ctx['checkpoint']['iteration'] >= run.config.get('iteration_limit', definition.max_iterations):
+            return 'The workflow step budget needs explicit extension through Continue'
+        if task['status'] == 'waiting_input' and run.state.get('phase') != 'waiting_for_plan_approval':
+            return 'Resolve the pending user decision before retrying recovery'
+    if not ctx['workspace'] or ctx['workspace']['status'] != 'active':
+        return 'Workspace is not active'
+    if ctx['workspace']['leased']:
+        return 'Workspace is in use by another operation'
+    return None
+
+
+def incident_view(orch, task, ctx, incident):
+    latest, run = ctx['latest'], ctx['run']
+    current = (not incident.get('run_id') or bool(latest and incident['run_id'] == latest['run_id'])) and (
+        not run or run.status in STOPPED_RUN) and task['status'] not in {'completed', 'cancelled'} and not task['archived_at'] and incident['status'] in OPEN_INCIDENT
+    reason = retry_block(orch, task, ctx, incident)
+    return dict(current=bool(current), retry_eligible=reason is None, retry_blocked_reason=reason)
+
+
 async def checkout_evidence(ctx):
     from orchestrator.workflows.merge_request import _run
     root = ctx.variables.get('task_worktree') or ctx.variables.get('cwd')
@@ -171,7 +237,11 @@ class WorkflowRecovery:
         params.append(max(1, min(int(limit), 100)))
         rows = await self.orch.store.rows('SELECT * FROM workflow_recoveries WHERE ' + ' AND '.join(clauses)
             + ' ORDER BY created_at DESC,incident_id DESC LIMIT ?', tuple(params))
+        task = await self.orch.store.task(task_id) if task_id else None
+        ctx = await recovery_context(self.orch, task) if task else None
         for row in rows:
+            if task:
+                row.update(incident_view(self.orch, task, ctx, row))
             row.pop('evidence', None)  # Raw patches are local evidence, not dashboard payloads.
             row['attempt_history'] = await self.orch.store.rows('SELECT * FROM recovery_attempts WHERE incident_id=? ORDER BY attempt', (row['incident_id'],))
         return rows
