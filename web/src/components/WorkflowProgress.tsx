@@ -14,15 +14,16 @@ export function WorkflowProgress({ progress, taskId, selected, onSelect, taskSta
   taskStatus?: string; progress: Progress; agents: OwnedAgent[]; taskId: string; selected?: string; onSelect: (id: string) => void;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const inspecting = useRef(false);
   const current = progress.steps.find(step => step.current);
   useEffect(() => {
     const container = list.current;
     const active = container?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (container && active) container.scrollLeft = active.offsetLeft;
-  }, []);
+    if (container && active && !inspecting.current) container.scrollLeft = active.offsetLeft;
+  }, [current?.step_id]);
   return <section className="workflow-progress" aria-label="Workflow progress">
     <div className="workflow-progress-heading"><strong>{taskStatus === 'completed' ? 'Workflow completed' : current ? `Stage ${progress.steps.indexOf(current) + 1} of ${progress.steps.length} · ${current.label} · ${statusLabels[current.status] || current.status}` : 'Workflow progress'}</strong></div>
-    <ol ref={list} className="workflow-stepper">{progress.steps.map((step, index) => <li key={step.step_id}
+    <ol ref={list} className="workflow-stepper" onPointerDown={() => { inspecting.current = true; }} onKeyDown={() => { inspecting.current = true; }} onWheel={() => { inspecting.current = true; }}>{progress.steps.map((step, index) => <li key={step.step_id}
       className={`workflow-progress-step ${step.current ? 'is-current' : ''} ${step.status === 'completed' ? 'is-complete' : ''}`}
       aria-current={step.current ? 'step' : undefined}>
       <span className="workflow-step-number" aria-hidden="true">{statusGlyphs[step.status] || index + 1}</span>

@@ -32,7 +32,7 @@ describe('required action', () => {
     data.task.status = 'failed';
     data.workflow = { run_id: 'run', workflow_name: 'feature', status: 'failed', updated_at: '2026-11-22T12:00:00Z', state: {} };
     data.failure_recovery = { run_id: 'run', category: 'agent', problem: 'Agent failed', details: 'Cause', progress: 'Saved', next_step: 'Continue' };
-    expect(requiredAction(data).primary).toEqual({ label: 'Continue from saved step', targetId: 'continue-run' });
+    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run' });
     data.scope_split = { run_id: 'run', suggestions: [], error: '', source_path: null, source_branch: null, source_commit: null, destination_path: null, can_start: false };
     expect(requiredAction(data).primary?.label).toBe('Review scope options');
     data.task.archived_at = 'now';
@@ -40,6 +40,12 @@ describe('required action', () => {
     data.task.archived_at = null;
     data.task.kind = 'agent';
     expect(requiredAction(data).line).toContain('No recovery action is available for a failed agent task.');
+  });
+  it('keeps paused continuation available when scope data has no failure recovery', () => {
+    const data = view(); data.task.status = 'active';
+    data.workflow = { run_id: 'run', workflow_name: 'feature', status: 'paused', updated_at: '2026-11-22T12:00:00Z', state: {} };
+    data.scope_split = { run_id: 'run', suggestions: [], error: '', source_path: null, source_branch: null, source_commit: null, destination_path: null, can_start: false };
+    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run' });
   });
   it('explains why continuation is absent when there is no saved run', () => {
     const data = view(); data.task.status = 'failed';

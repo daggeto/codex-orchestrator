@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from orchestrator.api.recovery import accept
-from orchestrator.recovery import WorkflowRecovery, incident_view, retry_block
+from orchestrator.recovery import WorkflowRecovery, incident_view, recovery_context, retry_block
 from orchestrator.tasks import Conflict
 from orchestrator.state.store import WorkflowRunRecord
 from orchestrator.workflows.engine import Workflow
@@ -122,6 +122,51 @@ class RecoveryPresentationTests(unittest.IsolatedAsyncioTestCase):
         return dict(latest={'run_id': 'run'}, run=run, definition=definition,
                     checkpoint={'iteration': 1, 'variables': {}}, checkpoint_error=None,
                     workspace={'status': 'active', 'leased': 0}, owner_alive=False)
+
+    async def test_checkpoint_is_not_computed_for_nonretryable_task_or_run(self):
+        for task_status, run_status, kind, archived in (
+            ('completed', 'completed', 'workflow', None),
+            ('completed', 'failed', 'workflow', None),
+            ('active', 'failed', 'workflow', None),
+            ('queued', 'paused', 'workflow', None),
+            ('cancelled', 'interrupted', 'workflow', None),
+            ('failed', 'active', 'workflow', None),
+            ('failed', 'failed', 'agent', None),
+            ('failed', 'failed', 'workflow', 'now'),
+        ):
+            with self.subTest(task_status=task_status, run_status=run_status, kind=kind, archived=archived):
+                task, run = self.task(), self.run_record()
+                task.update(status=task_status, kind=kind, archived_at=archived)
+                run.status = run_status
+                orch = SimpleNamespace(store=SimpleNamespace(
+                    one=AsyncMock(side_effect=[{'run_id': 'run'}, {'status': 'active', 'leased': 0}]),
+                    get_workflow_run=AsyncMock(return_value=run)), workflows={'example': self.context()['definition']})
+                with patch('orchestrator.workflows.engine.continuation_checkpoint') as checkpoint:
+                    ctx = await recovery_context(orch, task)
+                    checkpoint.assert_not_called()
+                self.assertIsNone(ctx['checkpoint'])
+
+    async def test_malformed_stopped_checkpoint_becomes_a_shared_refusal(self):
+        for error in (ValueError('No reliable checkpoint'), KeyError('requirement'), AttributeError('checkpoint variables'), TypeError('checkpoint data')):
+            with self.subTest(error=type(error).__name__):
+                task, run = self.task(), self.run_record()
+                orch = SimpleNamespace(store=SimpleNamespace(
+                    one=AsyncMock(side_effect=[{'run_id': 'run'}, {'status': 'active', 'leased': 0}]),
+                    get_workflow_run=AsyncMock(return_value=run)), workflows={'example': self.context()['definition']},
+                    tasks=SimpleNamespace(running={}, cancelling={}))
+                with patch('orchestrator.workflows.engine.continuation_checkpoint', side_effect=error):
+                    ctx = await recovery_context(orch, task)
+                incident = dict(run_id='run', status='needs_input')
+                reason = retry_block(orch, task, ctx, incident)
+                self.assertIsNotNone(reason)
+                self.assertEqual(incident_view(orch, task, ctx, incident)['retry_blocked_reason'], reason)
+                self.assertFalse(incident_view(orch, task, ctx, incident)['retry_eligible'])
+
+    async def test_empty_history_does_not_compute_recovery_context(self):
+        orch = SimpleNamespace(store=SimpleNamespace(task=AsyncMock(return_value=self.task()), rows=AsyncMock(return_value=[])))
+        with patch('orchestrator.recovery.recovery_context', AsyncMock()) as context:
+            self.assertEqual(await WorkflowRecovery(orch).history(task_id='task'), [])
+            context.assert_not_awaited()
 
     async def test_an_accepted_request_is_reconciled_before_current_eligibility(self):
         incident = dict(incident_id='incident', operation_id=None, run_id='run', status='superseded')

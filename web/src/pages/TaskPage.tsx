@@ -89,6 +89,7 @@ function TaskContent({ taskId }: { taskId: string }) {
   const planWaiting = data.plan_approval?.status === 'waiting';
   const canContinue = workflow && workflow.state?.phase !== 'waiting_for_plan_approval' &&
     (data.failure_recovery ? ['interrupted', 'failed', 'cancelled', 'paused'].includes(workflow.status) : workflow.status === 'paused');
+  const showScope = !!data.failure_recovery && !!data.scope_split;
   const showConversation = conversationOpen ?? (task.kind === 'agent' && obligation.primary?.targetId === 'task-reply');
   const recoveryBase = `/api/tasks/${encodeURIComponent(taskId)}/recoveries`;
   return <section className="task-page">
@@ -103,11 +104,11 @@ function TaskContent({ taskId }: { taskId: string }) {
     {failure && <p role="alert" className="error">{failure}</p>}
 
       {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
-      {!!earlierIncidents.length && <a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier incidents are kept in history.</a>}
+      {!!earlierIncidents.length && <a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a>}
     </>} />
     {progress ? <WorkflowProgress progress={progress} taskStatus={task.status} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
       : <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
-    {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident || task.kind === 'agent' && !closed) && <section className="task-attention">
+    {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
       <h2>Needs your attention</h2>
       {!!inputs.length && <h3 id="task-input" tabIndex={-1}>Questions and saved responses</h3>}
     {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
@@ -123,18 +124,18 @@ function TaskContent({ taskId }: { taskId: string }) {
         <p><strong>Recommended next step:</strong> {data.failure_recovery.next_step}</p>
         {task.archived_at && <p>Restore this task before starting recovery.</p>}
       </section>}
-      {(canContinue || data.failure_recovery && data.scope_split) && <section>
-        <h3 id="continue-run" tabIndex={-1}>{data.scope_split ? 'Scope options' : 'Continue or restart workflow'}</h3>
+      {(canContinue || showScope) && <section>
+        <h3 id="continue-run" tabIndex={-1}>{showScope ? 'Scope options' : 'Continue or restart workflow'}</h3>
         {data.failure_recovery && data.scope_split && <ScopeSuggestions taskId={taskId} split={data.scope_split} disabled={!!error || !!pending} onStarted={() => { refresh(); navigation.refresh(); }} />}
-        {!data.scope_split && canContinue && workflow && <>
+        {!showScope && canContinue && workflow && <>
           <ValidationRecovery state={workflow.state} />
           <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} />
           <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
         </>}
       </section>}
-      {currentIncident && <section><h3 id="task-recovery" tabIndex={-1}>Current recovery</h3><RecoveryHistory incidents={[currentIncident]} retryBase={recoveryBase} stale={!!error || !!pending} taskStatus={task.status} refresh={() => { focusSummary(); refresh(); navigation.refresh(); }} /></section>}
-      {task.kind === 'agent' && !closed && <section><h3 id="task-reply" tabIndex={-1}>Reply to the task</h3><TaskReply taskId={taskId} workspaceId={task.workspace_id} messages={data.messages} disabled={!!error} unavailable={closed || busy || !!pending} refresh={refresh} /></section>}
+      {currentIncident && <section><h3 id="task-recovery" tabIndex={-1}>Current recovery</h3><RecoveryHistory incidents={[currentIncident]} retryBase={recoveryBase} stale={!!error} actionPending={!!pending} taskStatus={task.status} refresh={() => { focusSummary(); refresh(); navigation.refresh(); }} /></section>}
     </section>}
+      {task.kind === 'agent' && !closed && <section><h3 id="task-reply" tabIndex={-1}>Reply to the task</h3><TaskReply taskId={taskId} workspaceId={task.workspace_id} messages={data.messages} disabled={!!error} unavailable={closed || busy || !!pending} refresh={refresh} /></section>}
     {closed && workspace?.kind === 'worktree' && <section className="task-worktree"><h2>Test or merge worktree</h2>
     {closed && workspace?.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance
       key={`instance:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}
@@ -150,7 +151,7 @@ function TaskContent({ taskId }: { taskId: string }) {
       {activity.length > 10 && <Button onClick={() => setEarlierActivity(value => !value)}>{earlierActivity ? 'Show recent activity' : `Show earlier activity (${activity.length - 10})`}</Button>}
     </section>
     <section className="task-history"><h2>History</h2>
-      <details id="earlier-incidents"><summary>Earlier incidents ({earlierIncidents.length})</summary><RecoveryHistory incidents={earlierIncidents} historyUrl={recoveryBase} stale={!!error || !!pending} taskStatus={task.status} refresh={() => { refresh(); navigation.refresh(); }} /></details>
+      {!!earlierIncidents.length && <details id="earlier-incidents"><summary>Earlier incidents ({earlierIncidents.length})</summary><RecoveryHistory incidents={earlierIncidents} historyUrl={recoveryBase} stale={!!error} actionPending={!!pending} taskStatus={task.status} refresh={() => { refresh(); navigation.refresh(); }} /></details>}
       {progress && <PreviousAttempts progress={progress} agents={agents} taskId={taskId} />}
       <details open={showConversation} onToggle={event => { const open = event.currentTarget.open; if (open !== showConversation) setConversationOpen(open); }}><summary>Agent conversations ({agents.length})</summary>
         <h3 id="agent-history" tabIndex={-1}>Agent conversation</h3>

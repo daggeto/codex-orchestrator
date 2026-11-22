@@ -33,12 +33,12 @@ function RetryRecovery({ endpoint, eligible, blocked = false, refresh }: { endpo
 }
 
 export function RecoveryHistory(props: {
-  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; taskStatus?: string; refresh?: () => void;
+  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; actionPending?: boolean; taskStatus?: string; refresh?: () => void;
 }) {
   return <RecoveryHistoryContent key={props.historyUrl || props.retryBase || 'history'} {...props} />;
 }
-function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = false, stale = false, taskStatus, refresh }: {
-  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; taskStatus?: string; refresh?: () => void;
+function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = false, stale = false, actionPending = false, taskStatus, refresh }: {
+  incidents?: RecoveryIncident[]; retryBase?: string; historyUrl?: string; workspace?: boolean; stale?: boolean; actionPending?: boolean; taskStatus?: string; refresh?: () => void;
 }) {
   const [older, setOlder] = useState<RecoveryIncident[]>([]);
   const [exhausted, setExhausted] = useState(false);
@@ -81,15 +81,16 @@ function RecoveryHistoryContent({ incidents, retryBase, historyUrl, workspace = 
       const current = !workspace && incident.current === true;
       const inProgress = !workspace && !current && ['queued', 'active'].includes(taskStatus || '') && ['working', 'assessed', 'needs_input', 'repair_applied', 'replanning', 'awaiting_approval'].includes(incident.status);
       const savedLabel = incident.status === 'working' ? 'Assistant working' : incident.status === 'needs_input' ? 'Needs your input' : incident.status === 'recovered' ? 'Recovered' : incident.status === 'repair_applied' ? 'Review pending' : incident.status === 'replanning' ? 'Refreshing plan' : incident.status === 'awaiting_approval' ? 'Plan ready for approval' : incident.status === 'superseded' ? 'New recovery cycle started' : 'Assessment complete';
+      const recordedStatus = incident.status === 'needs_input' ? 'needed input' : incident.status === 'superseded' ? 'superseded' : savedLabel.toLowerCase();
       return <Disclosure key={`${incident.incident_id}:${current}`} defaultOpen={workspace ? ['working', 'needs_input', 'awaiting_approval'].includes(incident.status) : current}
-        title={workspace ? `${incident.issue} · ${savedLabel}` : current ? `${incident.issue} · Needs your input` : inProgress ? `Workflow assistant working on ${incident.issue} · ${incident.status}` : `Earlier incident · ${incident.issue} · needed input at ${incident.step_id}`}>
+        title={workspace ? `${incident.issue} · ${savedLabel}` : current ? `${incident.issue} · Needs your input` : inProgress ? `Workflow assistant working on ${incident.issue} · ${recordedStatus}` : `Earlier incident · ${incident.issue} · ${recordedStatus} at ${incident.step_id}`}>
       {!workspace && !current && ['completed', 'cancelled', 'failed'].includes(taskStatus || '') && <p>The task continued past it.</p>}
       <p>{incident.result.summary}</p><p>{workspace ? 'Next step:' : current ? 'Recommended next step:' : 'Recorded recommendation (no longer current):'} {incident.result.next_action}</p>
       <small>{incident.step_id} · {incident.attempts} attempt(s) · <time dateTime={incident.created_at}>{new Date(incident.created_at).toLocaleString()}</time></small>
       {incident.agent_id && <p><Link to={`/agents/${encodeURIComponent(incident.agent_id)}`}>View agent history</Link></p>}
-      {current && (!incident.retry_eligible || stale) && <p>Retry recovery isn't available: {stale ? 'Refresh the task before retrying recovery' : incident.retry_blocked_reason || 'Recovery eligibility is unavailable'}.</p>}
+      {current && (!incident.retry_eligible || stale || actionPending) && <p>Retry recovery isn't available: {stale ? 'Refresh the task before retrying recovery' : actionPending ? 'Wait for the current task action to finish' : incident.retry_blocked_reason || 'Recovery eligibility is unavailable'}.</p>}
       {(retryBase || !workspace && historyUrl) && (!!incident.operation_id === workspace) &&
-        <RetryRecovery key={incident.incident_id} blocked={!workspace && stale} eligible={workspace ? !!retryBase && incident.status === 'needs_input' : current && !!incident.retry_eligible && !stale} endpoint={`${retryBase || historyUrl}/${encodeURIComponent(incident.incident_id)}/retry`} refresh={refresh} />}
+        <RetryRecovery key={incident.incident_id} blocked={!workspace && (stale || actionPending)} eligible={workspace ? !!retryBase && incident.status === 'needs_input' : current && !!incident.retry_eligible && !stale && !actionPending} endpoint={`${retryBase || historyUrl}/${encodeURIComponent(incident.incident_id)}/retry`} refresh={refresh} />}
       {incident.attempt_history?.map(attempt => <details key={attempt.attempt}>
         <summary>Attempt {attempt.attempt}: {attempt.action} · {attempt.status}</summary>
         {attempt.agent_id && <p><Link to={`/agents/${encodeURIComponent(attempt.agent_id)}`}>View this attempt’s agent</Link></p>}

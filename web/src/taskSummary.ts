@@ -22,8 +22,8 @@ export function requiredAction(view: TaskView, { stale = false } = {}) {
   if (task.archived_at) return result('No recovery action is available: Restore this task before starting recovery.');
   if (task.kind === 'workflow' && (view.failure_recovery || view.workflow?.status === 'paused')) {
     const line = `Stopped at ${stage}: ${view.failure_recovery?.problem || 'Workflow paused'}.`;
-    if (view.scope_split) return result(line, 'Review scope options', 'continue-run');
-    if (view.workflow && view.workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(view.workflow.status)) return result(line, 'Continue from saved step', 'continue-run');
+    if (view.failure_recovery && view.scope_split) return result(line, 'Review scope options', 'continue-run');
+    if (view.workflow && view.workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(view.workflow.status)) return result(line, 'Review continuation', 'continue-run');
     return result(`${line} No saved stopped workflow is available to continue.`);
   }
   if (task.kind === 'agent' && ['failed', 'interrupted'].includes(task.status)) return result('No recovery action is available for a failed agent task. Archive it or start a new task from its workspace.');

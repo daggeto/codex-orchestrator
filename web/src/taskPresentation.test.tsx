@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router';
 import type { TaskRecord } from './types';
 import { TaskRow, taskStatus } from './components/TaskRow';
 import { TaskContext } from './components/TaskContext';
+import { RecoveryHistory } from './components/RecoveryHistory';
 import { TaskList } from './components/TaskList';
 
 vi.mock('./navigation', () => ({
@@ -50,5 +51,26 @@ describe('task recognition', () => {
     expect(markup).toContain('<small>Alpha · Main</small>');
     expect(markup).toContain('<small>Beta · Main</small>');
     expect(markup.match(/Restore/g)).toHaveLength(2);
+  });
+});
+
+describe('recorded recovery labels', () => {
+  it.each([
+    ['needs_input', 'needed input'],
+    ['recovered', 'recovered'],
+    ['superseded', 'superseded'],
+    ['awaiting_approval', 'plan ready for approval'],
+    ['repair_applied', 'review pending'],
+    ['replanning', 'refreshing plan'],
+    ['assessed', 'assessment complete'],
+  ])('keeps %s provenance without turning it into a current instruction', (status, label) => {
+    const html = renderToStaticMarkup(<MemoryRouter><RecoveryHistory taskStatus="completed" incidents={[{
+      incident_id: 'incident', step_id: 'implement', status, issue: 'Problem', attempts: 1,
+      created_at: '2026-11-22T10:00:00Z', agent_id: null, current: false, retry_eligible: false,
+      result: { decision: 'input', summary: 'Saved report', next_action: 'Saved recommendation' },
+    }]} /></MemoryRouter>);
+    expect(html).toContain(`Earlier incident · Problem · ${label} at implement`);
+    expect(html).not.toContain('Needs your input');
+    expect(html).not.toContain('Retry recovery');
   });
 });

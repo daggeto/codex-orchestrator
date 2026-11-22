@@ -25,11 +25,14 @@ async def recovery_context(orch, task):
     run = await orch.store.get_workflow_run(latest['run_id']) if latest else None
     definition = orch.workflows.get(run.workflow_name) if run else None
     checkpoint, checkpoint_error = None, None
-    if run and definition:
+    if (run and definition and run.status in STOPPED_RUN and task['kind'] == 'workflow'
+            and task['status'] in {'failed', 'interrupted', 'waiting_input'} and not task['archived_at']):
         try:
             checkpoint = continuation_checkpoint(definition, run)
         except ValueError as error:
             checkpoint_error = str(error)
+        except (KeyError, TypeError, AttributeError) as error:
+            checkpoint_error = f'Saved checkpoint cannot be read: {error}'
     workspace = await orch.store.one("""SELECT status, EXISTS (SELECT 1 FROM workspace_leases l
         WHERE l.workspace_id=w.workspace_id) AS leased FROM workspaces w WHERE workspace_id=?""", (task['workspace_id'],))
     owner = task.get('owner_pid')
@@ -238,7 +241,7 @@ class WorkflowRecovery:
         rows = await self.orch.store.rows('SELECT * FROM workflow_recoveries WHERE ' + ' AND '.join(clauses)
             + ' ORDER BY created_at DESC,incident_id DESC LIMIT ?', tuple(params))
         task = await self.orch.store.task(task_id) if task_id else None
-        ctx = await recovery_context(self.orch, task) if task else None
+        ctx = await recovery_context(self.orch, task) if task and rows else None
         for row in rows:
             if task:
                 row.update(incident_view(self.orch, task, ctx, row))
