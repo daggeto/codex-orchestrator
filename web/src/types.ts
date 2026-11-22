@@ -66,7 +66,7 @@ export interface WorkspaceRecord {
 }
 export interface TaskRecord {
   task_id: string; workspace_id: string; title: string; prompt: string; kind: 'agent' | 'workflow';
-  archived_at: string | null; status: string; phase: string; last_turn?: { ok: boolean } | null; settings: Record<string, unknown>; created_at: string;
+  archived_at: string | null; status: string; phase: string; last_turn?: { ok: boolean } | null; settings: Record<string, unknown>; created_at: string; updated_at?: string; completed_at?: string | null;
 }
 export interface OwnedAgent {
   agent_id: string; role: string; backend: string; task_id: string | null; status: string; retired_at: string | null;
@@ -76,10 +76,12 @@ export interface DurableEvent {
   id: number; agent_id?: string; thread_id?: string; kind: string; payload: Record<string, unknown>; turn_id: string; item_id: string | null; created_at: string;
 }
 export interface StepExecution {
+  run_id?: string; created_at?: string; updated_at?: string;
   execution_id: string; step_id: string; attempt: number; parent_id: string | null; dependencies: string[];
   agent_id: string | null; thread_id: string | null; status: string; output: Record<string, unknown>;
 }
 export interface InputRequest {
+  created_at?: string; agent_id?: string | null;
   request_id: string; kind: string; prompt: string; options: unknown[];
 }
 export interface TaskView {
@@ -100,6 +102,7 @@ export interface WorkflowProgress {
 }
 
 export interface RecoveryIncident {
+  current?: boolean; retry_eligible?: boolean; retry_blocked_reason?: string | null; run_id?: string | null; updated_at?: string;
   operation_id?: string | null;
   incident_id: string; step_id: string; status: string; issue: string;
   attempts: number; created_at: string; agent_id: string | null;
@@ -161,6 +164,7 @@ export interface AttachmentDraft {
 }
 export interface AttachmentSubmission { draft_id?: string; attachment_ids: string[] }
 export interface TaskMessage {
+  created_at?: string;
   message_id: string; origin: 'initial' | 'followup' | 'input_response'; text: string;
   attachment_ids: string[]; delivery_state: string;
 }

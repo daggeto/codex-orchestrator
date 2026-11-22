@@ -3,10 +3,11 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from orchestrator.api.recovery import accept
-from orchestrator.recovery import WorkflowRecovery
+from orchestrator.recovery import WorkflowRecovery, incident_view, recovery_context, retry_block
+from orchestrator.tasks import Conflict
 from orchestrator.state.store import WorkflowRunRecord
 from orchestrator.workflows.engine import Workflow
 from orchestrator.workflows.steps import AssignStep
@@ -32,7 +33,7 @@ class RecoveryAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         async def transaction():
             yield db
 
-        store = SimpleNamespace(one=AsyncMock(side_effect=[incident, None, {'run_id': 'run'}]),
+        store = SimpleNamespace(one=AsyncMock(side_effect=[incident, None, {'run_id': 'run'}, {'status': 'active', 'leased': 0}]),
             task=AsyncMock(return_value=self.task()), get_workflow_run=AsyncMock(return_value=run),
             transaction=transaction)
         tasks = SimpleNamespace(accept_lock=asyncio.Lock(), running={}, cancelling={}, owner_pid=1,
@@ -109,3 +110,141 @@ class RecoveryReservationStoreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(run.updated_at, saved.updated_at)
         self.assertEqual(saved.status, 'accepted')
         self.assertEqual((await store.task('task'))['status'], 'queued')
+
+
+class RecoveryPresentationTests(unittest.IsolatedAsyncioTestCase):
+    run_record = RecoveryAcceptanceTests.run_record
+    task = RecoveryAcceptanceTests.task
+
+    def context(self):
+        run = self.run_record()
+        definition = Workflow('example', steps=[AssignStep('implement', role='implementer', message_template='Fix')])
+        return dict(latest={'run_id': 'run'}, run=run, definition=definition,
+                    checkpoint={'iteration': 1, 'variables': {}}, checkpoint_error=None,
+                    workspace={'status': 'active', 'leased': 0}, owner_alive=False)
+
+    async def test_checkpoint_is_not_computed_for_nonretryable_task_or_run(self):
+        for task_status, run_status, kind, archived in (
+            ('completed', 'completed', 'workflow', None),
+            ('completed', 'failed', 'workflow', None),
+            ('active', 'failed', 'workflow', None),
+            ('queued', 'paused', 'workflow', None),
+            ('cancelled', 'interrupted', 'workflow', None),
+            ('failed', 'active', 'workflow', None),
+            ('failed', 'failed', 'agent', None),
+            ('failed', 'failed', 'workflow', 'now'),
+        ):
+            with self.subTest(task_status=task_status, run_status=run_status, kind=kind, archived=archived):
+                task, run = self.task(), self.run_record()
+                task.update(status=task_status, kind=kind, archived_at=archived)
+                run.status = run_status
+                orch = SimpleNamespace(store=SimpleNamespace(
+                    one=AsyncMock(side_effect=[{'run_id': 'run'}, {'status': 'active', 'leased': 0}]),
+                    get_workflow_run=AsyncMock(return_value=run)), workflows={'example': self.context()['definition']})
+                with patch('orchestrator.workflows.engine.continuation_checkpoint') as checkpoint:
+                    ctx = await recovery_context(orch, task)
+                    checkpoint.assert_not_called()
+                self.assertIsNone(ctx['checkpoint'])
+
+    async def test_malformed_stopped_checkpoint_becomes_a_shared_refusal(self):
+        for error in (ValueError('No reliable checkpoint'), KeyError('requirement'), AttributeError('checkpoint variables'), TypeError('checkpoint data')):
+            with self.subTest(error=type(error).__name__):
+                task, run = self.task(), self.run_record()
+                orch = SimpleNamespace(store=SimpleNamespace(
+                    one=AsyncMock(side_effect=[{'run_id': 'run'}, {'status': 'active', 'leased': 0}]),
+                    get_workflow_run=AsyncMock(return_value=run)), workflows={'example': self.context()['definition']},
+                    tasks=SimpleNamespace(running={}, cancelling={}))
+                with patch('orchestrator.workflows.engine.continuation_checkpoint', side_effect=error):
+                    ctx = await recovery_context(orch, task)
+                incident = dict(run_id='run', status='needs_input')
+                reason = retry_block(orch, task, ctx, incident)
+                self.assertIsNotNone(reason)
+                self.assertEqual(incident_view(orch, task, ctx, incident)['retry_blocked_reason'], reason)
+                self.assertFalse(incident_view(orch, task, ctx, incident)['retry_eligible'])
+
+    async def test_empty_history_does_not_compute_recovery_context(self):
+        orch = SimpleNamespace(store=SimpleNamespace(task=AsyncMock(return_value=self.task()), rows=AsyncMock(return_value=[])))
+        with patch('orchestrator.recovery.recovery_context', AsyncMock()) as context:
+            self.assertEqual(await WorkflowRecovery(orch).history(task_id='task'), [])
+            context.assert_not_awaited()
+
+    async def test_an_accepted_request_is_reconciled_before_current_eligibility(self):
+        incident = dict(incident_id='incident', operation_id=None, run_id='run', status='superseded')
+        prior = dict(incident_id='incident', task_id='task')
+        store = SimpleNamespace(one=AsyncMock(side_effect=[incident, prior]))
+        orch = SimpleNamespace(store=store, tasks=SimpleNamespace(accept_lock=asyncio.Lock()))
+        request = SimpleNamespace(app={'orch': orch}, match_info={'task_id': 'task', 'incident_id': 'incident'},
+                                  json=AsyncMock(return_value={'request_id': 'saved-request'}))
+        with patch('orchestrator.api.recovery.recovery_context', AsyncMock()) as context:
+            self.assertEqual((await accept(request)).status, 202)
+            context.assert_not_awaited()
+
+    async def test_every_refusal_is_shared_by_presentation_and_acceptance(self):
+        cases = [
+            ('Incident no longer needs input', 'incident', 'status', 'recovered'),
+            ('Restore this task before retrying recovery', 'task', 'archived_at', 'now'),
+            ('Recovery retry is only available for workflow tasks', 'task', 'kind', 'agent'),
+            ('Task is not stopped for recovery', 'task', 'status', 'completed'),
+            ('Task is running or cancelling', 'running', 'task', True),
+            ('Task is running or cancelling', 'cancelling', 'task', True),
+            ('Task belongs to another live service', 'ctx', 'owner_alive', True),
+            ('Incident belongs to an older workflow run', 'incident', 'run_id', 'old'),
+            ('Workflow is unavailable or no longer stopped', 'ctx', 'definition', None),
+            ('Workflow is unavailable or no longer stopped', 'run', 'status', 'completed'),
+            ('Saved checkpoint cannot be read', 'ctx', 'checkpoint_error', 'Saved checkpoint cannot be read'),
+            ('The workflow step budget needs explicit extension through Continue', 'checkpoint', 'iteration', 100000),
+            ('Resolve the pending user decision before retrying recovery', 'task', 'status', 'waiting_input'),
+            ('Workspace is not active', 'workspace', 'status', 'archived'),
+            ('Workspace is in use by another operation', 'workspace', 'leased', 1),
+            ('Workspace is not active', 'ctx', 'workspace', None),
+        ]
+        for reason, target, key, value in cases:
+            with self.subTest(reason=reason, target=target):
+                task, ctx = self.task(), self.context()
+                incident = dict(incident_id='incident', operation_id=None, run_id='run', status='needs_input', result={})
+                tasks = SimpleNamespace(running={}, cancelling={}, accept_lock=asyncio.Lock())
+                orch = SimpleNamespace(tasks=tasks, store=SimpleNamespace(
+                    one=AsyncMock(side_effect=[incident, None]), task=AsyncMock(return_value=task)))
+                targets = dict(task=task, incident=incident, ctx=ctx, checkpoint=ctx['checkpoint'],
+                               workspace=ctx['workspace'], running=tasks.running, cancelling=tasks.cancelling)
+                if target == 'run':
+                    setattr(ctx['run'], key, value)
+                else:
+                    targets[target][key] = value
+                self.assertEqual(retry_block(orch, task, ctx, incident), reason)
+                self.assertEqual(incident_view(orch, task, ctx, incident)['retry_blocked_reason'], reason)
+                request = SimpleNamespace(app={'orch': orch}, match_info={'task_id': 'task', 'incident_id': 'incident'},
+                                          json=AsyncMock(return_value={'request_id': 'retry'}))
+                with patch('orchestrator.api.recovery.recovery_context', AsyncMock(return_value=ctx)):
+                    with self.assertRaises(Conflict) as raised:
+                        await accept(request)
+                self.assertEqual(str(raised.exception), reason)
+
+    async def test_history_classifies_without_rewriting_saved_incidents(self):
+        for status in ('completed', 'failed', 'interrupted', 'waiting_input'):
+            with self.subTest(status=status):
+                task, ctx = self.task(), self.context()
+                task['status'] = status
+                ctx['run'].status = 'completed' if status == 'completed' else 'failed'
+                if status == 'waiting_input':
+                    ctx['run'].state['phase'] = 'waiting_for_plan_approval'
+                incidents = [dict(incident_id=i, run_id='run', status='needs_input', result={}) for i in ('plan-approval', 'architect')]
+                store = SimpleNamespace(task=AsyncMock(return_value=task), rows=AsyncMock(side_effect=[incidents, [], []]))
+                orch = SimpleNamespace(store=store, tasks=SimpleNamespace(running={}, cancelling={}))
+                with patch('orchestrator.recovery.recovery_context', AsyncMock(return_value=ctx)):
+                    history = await WorkflowRecovery(orch).history(task_id='task')
+                for incident in history:
+                    self.assertEqual(incident['status'], 'needs_input')
+                    self.assertEqual(incident['current'], status != 'completed')
+                    self.assertEqual(incident['retry_eligible'], status != 'completed')
+                self.assertEqual(store.rows.await_count, 3)
+
+    def test_no_run_and_archived_classification(self):
+        task, ctx = self.task(), self.context()
+        orch = SimpleNamespace(tasks=SimpleNamespace(running={}, cancelling={}))
+        incident = dict(run_id=None, status='needs_input')
+        ctx.update(latest=None, run=None, definition=None, checkpoint=None)
+        self.assertTrue(incident_view(orch, task, ctx, incident)['current'])
+        self.assertIsNone(retry_block(orch, task, ctx, incident))
+        task['archived_at'] = 'now'
+        self.assertFalse(incident_view(orch, task, ctx, incident)['current'])
