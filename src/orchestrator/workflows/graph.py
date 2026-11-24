@@ -319,7 +319,8 @@ class GraphNodeStep(Step):
 
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
-                 advisors: list[GraphNodeStep] | None = None, caller: str | None = None, **kwargs):
+                 advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
+                 reviews: list[str] | None = None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -330,6 +331,8 @@ class GraphNodeStep(Step):
         self.relations = relations
         self.sub_steps = advisors or []
         self.caller = caller
+        # Node ids whose results this node reviews; recovery uses it as the fresh-review route.
+        self.reviews = reviews or []
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -500,6 +503,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             relations=relation_notes(graph, node.id),
             advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
             caller=caller,
+            reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]

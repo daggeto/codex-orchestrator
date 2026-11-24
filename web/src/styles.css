@@ -676,10 +676,11 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .task-page { min-width: 0; overflow-wrap: anywhere; }
 .task-page .task-state { flex-wrap: wrap; }
 .task-page .task-obligation { flex-basis: 100%; margin: 8px 0; color: var(--foreground); font-size: 1rem; }
-.task-page .task-context > .button { margin: 8px 0; }
-.task-page .task-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.task-page .task-controls small { flex-basis: 100%; }
-.task-page .task-cancel { margin-inline-start: 16px; }
+.task-page .task-actions { position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; padding: 10px 0; background: var(--background); border-bottom: 1px solid var(--border); }
+.task-page .task-actions:empty { display: none; }
+.task-page .task-actions-slot { display: contents; }
+.task-page .task-cancel { margin-inline-start: auto; }
+.task-page [tabindex="-1"] { scroll-margin-top: 72px; }
 .task-attention, .task-worktree, .task-activity, .task-history { margin-block: 24px; min-width: 0; }
 .task-attention { border-inline-start: 3px solid var(--primary); padding-inline-start: 16px; }
 .task-page h2 { margin-block: 12px; }
@@ -693,10 +694,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .task-page :is(button, a, summary, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; }
 .task-page .workflow-progress-step small { font-size: 12px; }
 @media (max-width: 600px) {
-  .task-page .task-controls { align-items: stretch; flex-direction: column; }
-  .task-page .task-cancel { margin-inline-start: 0; }
-  .task-page .task-controls button { width: 100%; white-space: normal; }
-  .task-page .task-context > button { width: 100%; white-space: normal; }
+  .task-page .task-actions > .button { flex: 1 1 auto; white-space: normal; }
   .task-page .workflow-stepper { max-width: 100%; }
   .task-attention { padding-inline-start: 8px; }
 }
@@ -705,3 +703,4 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 @media (max-width: 600px) {
   .task-page button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
+.task-page .task-continue { margin: 8px 0; border-inline-start: 3px solid var(--primary); padding-inline-start: 8px; }

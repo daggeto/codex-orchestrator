@@ -30,6 +30,19 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s.step_id for s in workflow.steps[:3]], ['feedback-isolation', 'prepare-worktree', 'plan'])
         self.assertEqual(workflow.publication_policy, 'none')
 
+    def test_recovery_finds_feedback_graph_review_route(self):
+        from orchestrator.recovery_actions import refresh_review_source, review_route
+        graph, _ = parse_graph(FEEDBACK_GRAPH)
+        workflow = compile_graph(graph, {node.profile: object() for node in graph.nodes}, preamble=feedback_preamble())
+        review = review_route(workflow)
+        self.assertEqual((review.step_id, review.reviews), ('review', ['implement']))
+        ctx = SimpleNamespace(variables={'_graph': {'implement': {'summary': 'Built it', 'artifacts': {'commit': 'old'}},
+                                                    'review': {'status': 'changes_requested'}}})
+        refresh_review_source(ctx, review, 'Fixed the import', 'new')
+        self.assertNotIn('review', ctx.variables['_graph'])
+        self.assertEqual(ctx.variables['_graph']['implement']['artifacts']['commit'], 'new')
+        self.assertIn('Fixed the import', ctx.variables['_graph']['implement']['summary'])
+
     def test_old_feedback_builtins_removed(self):
         self.assertFalse([name for name in BUILTIN_WORKFLOWS if name.startswith('feedback-') and name != 'feedback-analysis'])
 

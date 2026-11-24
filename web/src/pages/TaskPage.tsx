@@ -34,6 +34,7 @@ function TaskContent({ taskId }: { taskId: string }) {
   const [selected, setSelected] = useState('');
   const [conversationOpen, setConversationOpen] = useState<boolean | null>(null);
   const [earlierActivity, setEarlierActivity] = useState(false);
+  const [continueSlot, setContinueSlot] = useState<HTMLSpanElement | null>(null);
   function focusSummary() { document.getElementById('task-status')?.focus(); }
   function focusTarget(id: string) { document.getElementById(id)?.focus(); }
   function selectAgent(id: string) {
@@ -93,19 +94,20 @@ function TaskContent({ taskId }: { taskId: string }) {
   const showConversation = conversationOpen ?? (task.kind === 'agent' && obligation.primary?.targetId === 'task-reply');
   const recoveryBase = `/api/tasks/${encodeURIComponent(taskId)}/recoveries`;
   return <section className="task-page">
-    <TaskContext task={task} stage={stagePhrase(progress, task)} obligation={obligation.line} actions={<>
-      {obligation.primary && <Button disabled={!!error || !!pending} onClick={() => focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
-    <div className="task-controls">
+    <TaskContext task={task} stage={stagePhrase(progress, task)} obligation={obligation.line} />
+    <div className="task-actions" role="toolbar" aria-label="Task actions">
+      {!showScope && canContinue && workflow && <span ref={setContinueSlot} className="task-actions-slot" />}
+      {obligation.primary && !(obligation.primary.targetId === 'continue-run' && !showScope && canContinue) && <Button variant="primary" disabled={!!error || !!pending} onClick={() => focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
       {task.kind === 'agent' && (!closed || task.status === 'cancelled') && <Button disabled={!!error || busy || !!pending} onClick={() => void action('complete')}>{pending === 'complete' ? 'Completing…' : 'Mark complete'}</Button>}
-      <Button disabled={!!error || !closed || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>
-      {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
-      {!closed && <small>Complete or cancel this task before archiving.</small>}
+      {closed && <Button disabled={!!error || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>}
+      {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} title="Stops execution. You can archive the task afterwards." onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
     </div>
     {failure && <p role="alert" className="error">{failure}</p>}
-
-      {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
-      {!!earlierIncidents.length && <a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a>}
-    </>} />
+    {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
+    {!showScope && canContinue && workflow && <div id="continue-run" tabIndex={-1} className="task-continue">
+      <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} defaultOpen actionSlot={continueSlot} disabled={!!error || !!pending || !!task.archived_at} />
+    </div>}
+    {!!earlierIncidents.length && <p><a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a></p>}
     {progress ? <WorkflowProgress progress={progress} taskStatus={task.status} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
       : <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
     {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
@@ -125,11 +127,10 @@ function TaskContent({ taskId }: { taskId: string }) {
         {task.archived_at && <p>Restore this task before starting recovery.</p>}
       </section>}
       {(canContinue || showScope) && <section>
-        <h3 id="continue-run" tabIndex={-1}>{showScope ? 'Scope options' : 'Continue or restart workflow'}</h3>
+        <h3 id={showScope ? 'continue-run' : undefined} tabIndex={-1}>{showScope ? 'Scope options' : 'Other recovery options'}</h3>
         {data.failure_recovery && data.scope_split && <ScopeSuggestions taskId={taskId} split={data.scope_split} disabled={!!error || !!pending} onStarted={() => { refresh(); navigation.refresh(); }} />}
         {!showScope && canContinue && workflow && <>
           <ValidationRecovery state={workflow.state} />
-          <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} />
           <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
         </>}
       </section>}

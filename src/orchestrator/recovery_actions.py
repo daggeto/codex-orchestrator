@@ -12,7 +12,39 @@ from orchestrator.state.models import now
 from orchestrator.state.store import ThreadRecord
 from orchestrator.roles.loader import RoleConfig
 from orchestrator.workflows.merge_request import _run
+from orchestrator.workflows.graph import GraphNodeStep
 from orchestrator.workflows.steps import AssignStep, ReviewStep, StepResult, task_snapshot
+
+
+def review_route(workflow):
+    """The step that gives repaired or retained source a fresh review, if the workflow has one."""
+    for s in workflow.steps:
+        if isinstance(s, ReviewStep) and s.role == 'reviewer' and not s.advisory:
+            return s
+        if isinstance(s, GraphNodeStep) and s.reviews and not s.caller and s.node.get('kind') != 'human':
+            return s
+    return None
+
+
+def refresh_review_source(ctx, review, report, commit):
+    """Point the review route at the recovered commit and drop its stale verdict.
+
+    ``report`` is the repair report, or None when existing work only needs a fresh review.
+    """
+    if not isinstance(review, GraphNodeStep):
+        if report is not None:
+            ctx.variables[review.source_key] = ctx.variables['implementation']
+        return
+    results = dict(ctx.variables.get('_graph') or {})
+    results.pop(review.step_id, None)
+    for source in review.reviews:
+        if source in results:
+            prior = dict(results[source])
+            if report is not None:
+                prior['summary'] = (prior.get('summary') or '') + '\nWorkflow repair:\n' + report
+            prior['artifacts'] = {**(prior.get('artifacts') or {}), 'commit': commit}
+            results[source] = prior
+    ctx.variables['_graph'] = results
 
 
 async def source_repair(service, ctx, decision, incident, attempt, expected_snapshot):
@@ -156,13 +188,14 @@ async def recover_step(service, ctx, workflow, step, failure):
         return failure  # A saved repair is evidence, never permission to replay it.
     started = datetime.fromisoformat(row['created_at'])
     remaining = 600 - (datetime.now(timezone.utc) - started).total_seconds()
-    review = next((s for s in workflow.steps if isinstance(s, ReviewStep) and s.role == 'reviewer' and not s.advisory), None)
+    review = review_route(workflow)
     role_name = getattr(step, 'role', None)
     current_agent = ctx.get_agent_for_role(role_name) if role_name else None
     task = await ctx.store.task(ctx.variables['task_id']) if ctx.variables.get('task_id') else None
     configured = (task['settings'].get('roles') or {}).get(role_name) if task and role_name else None
     role_config = current_agent.role if current_agent else RoleConfig(**configured) if configured else service.orch.roles.get(role_name)
-    safe_retry = (isinstance(step, (AssignStep, ReviewStep)) and role_name != 'implementer'
+    safe_retry = ((isinstance(step, (AssignStep, ReviewStep)) or (isinstance(step, GraphNodeStep) and not step.sub_steps))
+                  and role_name != 'implementer'
                   and role_config is not None and role_config.sandbox == 'read-only') or (
                       getattr(step, 'recovery_retry_safe', False) and ctx.variables.get('workspace_resolved') and ctx.variables.get('task_id'))
     result = failure
@@ -234,7 +267,7 @@ async def recover_step(service, ctx, workflow, step, failure):
                                 ctx.variables.pop(key, None)
                         ctx.variables.update(implementation=ctx.variables.get('implementation', '') + '\nWorkflow repair:\n' + report,
                                              _recovery_review_commit=commit, task_commit=commit)
-                        ctx.variables[review.source_key] = ctx.variables['implementation']
+                        refresh_review_source(ctx, review, report, commit)
                         if ctx.variables.get('_recovery_pre_failure_mr_status') == 'prepared':
                             ctx.variables['mr_status'] = 'prepared'
                         result = StepResult(True, next_step=review.step_id)
@@ -249,6 +282,7 @@ async def recover_step(service, ctx, workflow, step, failure):
                             if key.startswith('review_') or key == 'completion_reviewed_sha':
                                 ctx.variables.pop(key, None)
                         ctx.variables.update(task_commit=commit, _recovery_review_commit=commit)
+                        refresh_review_source(ctx, review, None, commit)
                         decision['repair_commit'] = commit
                         report = 'Existing commit retained; fresh source review requested at ' + commit
                         if ctx.variables.get('_recovery_pre_failure_mr_status') == 'prepared':

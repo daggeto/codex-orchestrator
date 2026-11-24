@@ -1,6 +1,7 @@
 import { useOperation } from '../useOperation';
 import { Checkbox } from './ui/primitives/checkbox';
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ApiError, get, post } from '../api';
 import type { Attachment, JsonObject, WorkflowDefinition, WorkflowRun } from '../types';
 import { Button } from './ui/Button';
@@ -41,9 +42,9 @@ export function ValidationRecovery({ state }: { state?: JsonObject }) {
   </section>;
 }
 
-export function ContinueRun({ run, disabled }: { run: RunIdentity; disabled: boolean }) {
+export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: { run: RunIdentity; disabled: boolean; defaultOpen?: boolean; actionSlot?: HTMLElement | null }) {
   // Resuming from the failed step is the default recovery; starting over is the exception.
-  const [open, setOpen] = useState(['paused', 'failed', 'interrupted'].includes(run.status));
+  const [open, setOpen] = useState(defaultOpen || ['paused', 'failed', 'interrupted'].includes(run.status));
   const [checkpoint, setCheckpoint] = useState<{
     available: boolean; reason: string | null; step: string | null;
     requires_extension?: boolean; iteration_limit?: number; next_iteration_limit?: number;
@@ -102,8 +103,19 @@ export function ContinueRun({ run, disabled }: { run: RunIdentity; disabled: boo
       setError(`${String(reason)}. Acceptance is unconfirmed. Check the saved request before starting another continuation.`);
     } finally { lock.current = false; setBusy(false); }
   };
+  // The task page hosts this button in its main actions row; the panel keeps the explanation.
+  const continueButton = <Button variant={actionSlot ? 'primary' : 'secondary'} disabled={disabled || busy || !operation.unresolved && !checkpoint?.available} onClick={() => { void continueRun(); }}>
+    {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}
+  </Button>;
   return <details className="restart-run" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Continue workflow</summary>
+    <h4>How to continue</h4>
+    <ol>
+      <li>Check the recorded cause under Needs your attention and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
+      <li>Choose <strong>{checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. Completed steps are skipped.</li>
+      <li>Follow progress on this page. If the workflow stops again, it returns here with the new cause.</li>
+    </ol>
+    {checkpoint && !checkpoint.available && <p>Continuing isn't possible for this run. Use Start over as a new task below to run it again from the beginning.</p>}
     <p>Retries the step where this task stopped, in this same task. Completed steps are skipped and their outputs are kept. If the agent's earlier conversation can't be restored after a restart, the step starts a fresh conversation with the saved plan and results. The unfinished step may repeat actions it already started.</p>
     {checkpoint?.step === 'validate' && <p>Continuing final validation runs fresh automated checks and authorizes up to three repair rounds. Repeated failures stop for your review. Earlier results are retained; resolve environment blockers before continuing.</p>}
     <p>Restore your allowance before continuing after a usage limit. Publication can proceed if it was enabled for this run.</p>
@@ -115,10 +127,9 @@ export function ContinueRun({ run, disabled }: { run: RunIdentity; disabled: boo
     {error && !accepted && <p className="error" role="alert">{error}</p>}
     {operation.unresolved && operation.current?.warning && <p role="alert" className="error">{operation.current.warning}. Acceptance is unconfirmed. Check the saved continuation.</p>}
     {!operation.durable && <p role="alert">Request identity is held only in memory. Keep this page open.</p>}
-    {accepted ? <p role="status">Continuation accepted. This run will update as it progresses.</p> :
-      <Button disabled={disabled || busy || !operation.unresolved && !checkpoint?.available} onClick={() => { void continueRun(); }}>
-        {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}
-      </Button>}
+    {accepted && <p role="status">Continuation accepted. This run will update as it progresses.</p>}
+    {!accepted && !actionSlot && continueButton}
+    {!accepted && actionSlot && createPortal(continueButton, actionSlot)}
   </details>;
 }
 
