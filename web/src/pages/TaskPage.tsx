@@ -10,6 +10,7 @@ import { AgentHistory } from '../components/AgentConversation';
 import { TaskReply } from '../components/TaskReply';
 import { AttachmentList } from '../components/AttachmentList';
 import { PendingInput } from '../components/PendingInput';
+import { viewStatus } from '../components/TaskRow';
 import { ParticipantStrip, TaskContext } from '../components/TaskContext';
 import { Button } from '../components/ui/Button';
 import { ResourceState } from '../components/ui/ResourceState';
@@ -19,7 +20,7 @@ import { ScopeSuggestions } from '../components/ScopeSuggestions';
 import { RecoveryHistory } from '../components/RecoveryHistory';
 import { MergeAndArchive } from '../components/MergeAndArchive';
 import { WorktreeInstance } from '../components/WorktreeInstance';
-import { requiredAction, stagePhrase, taskActivity } from '../taskSummary';
+import { requiredAction, reviewHint, stagePhrase, taskActivity } from '../taskSummary';
 export function TaskPage() {
   const { taskId } = useParams();
   return <TaskContent key={taskId} taskId={taskId || ''} />;
@@ -94,7 +95,8 @@ function TaskContent({ taskId }: { taskId: string }) {
   const showConversation = conversationOpen ?? (task.kind === 'agent' && obligation.primary?.targetId === 'task-reply');
   const recoveryBase = `/api/tasks/${encodeURIComponent(taskId)}/recoveries`;
   return <section className="task-page">
-    <TaskContext task={task} stage={stagePhrase(progress, task)} obligation={obligation.line} />
+    <TaskContext task={task} status={viewStatus(data)} stage={stagePhrase(progress, task)} obligation={obligation.line}
+      next={obligation.next + (closed && workspace?.kind === 'worktree' ? ' Test or merge the worktree below.' : '')} cause={obligation.cause} />
     <div className="task-actions" role="toolbar" aria-label="Task actions">
       {!showScope && canContinue && workflow && <span ref={setContinueSlot} className="task-actions-slot" />}
       {obligation.primary && !(obligation.primary.targetId === 'continue-run' && !showScope && canContinue) && <Button variant="primary" disabled={!!error || !!pending} onClick={() => focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
@@ -108,13 +110,13 @@ function TaskContent({ taskId }: { taskId: string }) {
       <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} defaultOpen actionSlot={continueSlot} disabled={!!error || !!pending || !!task.archived_at} />
     </div>}
     {!!earlierIncidents.length && <p><a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a></p>}
-    {progress ? <WorkflowProgress progress={progress} taskStatus={task.status} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
+    {progress ? <WorkflowProgress progress={progress} statusLabel={viewStatus(data)} taskStatus={task.status} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
       : <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
     {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
       <h2>Needs your attention</h2>
       {!!inputs.length && <h3 id="task-input" tabIndex={-1}>Questions and saved responses</h3>}
     {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
-    {inputs.map(input => <PendingInput key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
+    {inputs.map((input, index) => <PendingInput headingId={index === 0 ? 'task-input' : undefined} approvalHint={reviewHint(data)} key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
 
       {planWaiting && <><h3 id="plan-approval" tabIndex={-1}>Plan review</h3><details><summary>Original request for this plan</summary><MessageContent text={task.prompt} /></details>
         <PlanApproval key={`${taskId}:${data.plan_approval!.id}`} taskId={taskId} plan={data.plan_approval!} disabled={!!error || closed || !!pending} refresh={() => { refresh(); navigation.refresh(); }} /></>}

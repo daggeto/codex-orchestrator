@@ -6,14 +6,14 @@ import { useEffect, useRef, useState } from 'react';
 import { ApiError, post } from '../api';
 import { MessageContent } from './MessageContent';
 import { Button } from './ui/Button';
-import { planSections } from '../planSections';
+import { PlanReader } from './PlanReader';
 export interface PlanApprovalState {
   id: string; revision: number; markdown: string; status: string; author: string; error?: string; snapshot?: string | null;
   actions?: Record<string, unknown>; targets: Record<string, string>; approved_revision?: number;
   messages: { role: string; text: string }[];
   revisions: { revision: number; markdown: string; author: string }[];
 }
-export function PlanApproval({ taskId, plan, disabled, refresh }: { taskId: string; plan: PlanApprovalState; disabled: boolean; refresh: () => void }) {
+export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { headingId?: string; taskId: string; plan: PlanApprovalState; disabled: boolean; refresh: () => void }) {
   const storage = `plan-draft:${plan.id}`;
   const [draft, setDraft] = useState(() => { try { return sessionStorage.getItem(storage) ?? plan.markdown ?? ''; } catch { return plan.markdown ?? ''; } });
   const [baseRevision, setBaseRevision] = useState(() => { try { const value = sessionStorage.getItem(`${storage}:revision`); return value === null ? (draft === plan.markdown ? plan.revision : -1) : Number(value); } catch { return plan.revision; } });
@@ -68,7 +68,7 @@ export function PlanApproval({ taskId, plan, disabled, refresh }: { taskId: stri
     } finally { lock.current = false; setBusy(false); }
   }
   return <section className="plan-approval" aria-label="Developer plan approval" aria-busy={busy}>
-    <header><h2>{plan.status === 'approved' ? 'Approved plan' : 'Review the plan'}</h2><p>Revision {plan.revision || 0} · {plan.author} · {plan.status}</p></header>
+    <header><h2 id={headingId} tabIndex={headingId ? -1 : undefined}>{plan.status === 'approved' ? 'Approved plan' : 'Review the plan'}</h2><p>Revision {plan.revision || 0} · {plan.author} · {plan.status}</p></header>
     <p>Scan the section summaries and expand for details. Approval sends the complete saved plan to implementers.</p>
     {plan.error && <p role="alert" className="error">{plan.error}</p>}
     {conflict && <div role="alert" className="operation-warning"><p>The saved plan changed from revision {baseRevision} to {plan.revision}. Your edits are retained. Compare them with the current saved plan before continuing.</p><Button disabled={busy || operation.unresolved} onClick={() => { setBaseRevision(plan.revision); try { sessionStorage.setItem(`${storage}:revision`, String(plan.revision)); } catch { setDurable(false); } }}>Keep edits against revision {plan.revision}</Button><Button disabled={busy || operation.unresolved} onClick={() => { bump(`${storage}:identity`, draftIdentity); setDraft(plan.markdown); setBaseRevision(plan.revision); setEditing(false); try { sessionStorage.removeItem(storage); sessionStorage.removeItem(`${storage}:revision`); } catch { setDurable(false); } }}>Use saved plan</Button></div>}
@@ -77,14 +77,7 @@ export function PlanApproval({ taskId, plan, disabled, refresh }: { taskId: stri
     <Disclosure key={plan.status === 'approved' ? 'approved' : 'review'} title={plan.status === 'approved' ? 'Read approved plan' : 'Saved plan'} defaultOpen={plan.status !== 'approved'}>
     <section className="plan-document" aria-label="Saved plan">
       {plan.markdown ? <div key={`${plan.id}:${plan.revision}`}>
-        {planSections(plan.markdown).map((section, index) => <Disclosure className="plan-section" key={index} title={<>
-            <span className="plan-section-title">{section.title}</span>
-            <span className="plan-section-preview"><strong>{section.hasTldr ? 'TL;DR' : 'Excerpt'}: </strong>{section.preview}</span>
-            <span className="plan-section-toggle"><span className="plan-read-more">Read more</span><span className="plan-read-less">Read less</span></span>
-          </>}>
-          <MessageContent text={section.markdown} />
-        </Disclosure>)}
-        <Disclosure className="plan-full" title="Read full plan"><MessageContent text={plan.markdown} /></Disclosure>
+        <PlanReader markdown={plan.markdown} />
       </div> : <p>Plan preparation needs attention. Send feedback to a planning agent to retry.</p>}
     </section>
     </Disclosure>

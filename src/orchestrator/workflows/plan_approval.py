@@ -22,6 +22,18 @@ PLAN_READING_FORMAT = (
 )
 
 
+PLAN_SUMMARY_KEY = 'plan_summary'
+PLAN_SUMMARY_FORMAT = (
+    '\n\nPlain-language summary: Also return outputs.plan_summary for the developer who approves this work. '
+    'Write short Markdown under these level-two (##) headings: "What changes for you", "Main steps", '
+    '"Shortcuts and risks", "What done means". Use everyday words, about 250 words at most. '
+    'Do not include file paths, code identifiers, function signatures, commands or code blocks. '
+    'The summary is shown only to the developer and is never passed to other agents. '
+    'Keep every other output complete and as detailed as the assignment asks; '
+    'the summary must not replace or shorten them.'
+)
+
+
 def recover_plan(state, variables, sources):
     """Expose completed planning output even for a failed first approval entry."""
     if state.get('markdown', '').strip():

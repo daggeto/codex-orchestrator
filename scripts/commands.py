@@ -90,6 +90,7 @@ COMMANDS = (
             "Checkouts reserved for a local-main merge or merge recovery reject task execution. "
             "Feature includes UX and technical planning followed by mandatory developer plan approval in the web task page. "
             "Feedback planning, backend architecture and bug investigation require saved read-only roles before applicability assessment. Startup recovery reserves the stopped task and run before assessment or retained-commit review; it does not replay interrupted mutations. "
+            "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
             "Plans show short section summaries with expandable details; approval passes the complete saved plan to implementers. "
             "The readable plan remains available if preparation fails; feedback can return it to planning. Explicitly rejected plan actions show their error and permit correction or retry; uncertain transport outcomes retain the saved request for reconciliation. "
             "Planning accepts existing uncommitted edits and binds approval to checkout contents. Implementation handoff, source review, and specialist consultation bind to the task commit, preserve unrelated working edits, and inspect committed content; final QA runs on the selected checkout including local edits, and publication pushes only approved commits. Existing local edits do not block workflow stages. "
@@ -141,6 +142,7 @@ COMMANDS = (
             "Built-ins are small-change, ui-small, backend-feature, feature, feature-lite, bugfix, review, research, pr-completion, feedback-analysis (read-only feedback assessment), and scope-options (read-only recovery planning). Saved graph workflows are listed too, including the default feedback graph that implements approved feedback.",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
+            "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
             "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
             "feature-lite keeps UX and architecture planning and developer approval, then implements once, reports advisory findings and hands off manual acceptance without QA, repair loops or publication. "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "

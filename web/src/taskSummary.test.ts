@@ -12,17 +12,17 @@ function view(): TaskView {
 }
 describe('required action', () => {
   it('does not turn historical input incidents into obligations', () => {
-    expect(requiredAction(view())).toEqual({ line: 'Completed. Nothing is needed from you.', primary: undefined });
+    expect(requiredAction(view())).toEqual({ line: 'Completed.', next: 'Nothing is needed from you.', cause: undefined, primary: undefined });
   });
   it('prioritizes questions, then plan approval, then authoritative current recovery', () => {
     const data = view();
     data.recoveries![0].current = true;
     data.plan_approval = { id: 'plan', revision: 2, status: 'waiting', author: 'planner', markdown: 'Plan', targets: {}, messages: [], revisions: [] };
     data.pending_input = [{ request_id: 'input', agent_id: 'agent', kind: 'backend_input', prompt: 'Questions', options: [{ id: 'one' }, { id: 'two' }] }];
-    expect(requiredAction(data).line).toBe('Needs your input: 2 question(s) from implementer.');
+    expect(requiredAction(data).line).toBe('Implementer asked 2 questions.');
     expect(requiredAction(data).primary?.targetId).toBe('task-input');
     data.pending_input = [];
-    expect(requiredAction(data).line).toBe('Needs your review: plan revision 2 is ready for approval.');
+    expect(requiredAction(data).line).toBe('Planner prepared plan revision 2 for your approval.');
     data.plan_approval.status = 'approved';
     expect(requiredAction(data).primary?.targetId).toBe('task-recovery');
     expect(requiredAction(data, { stale: true }).primary).toBeUndefined();
@@ -32,11 +32,11 @@ describe('required action', () => {
     data.task.status = 'failed';
     data.workflow = { run_id: 'run', workflow_name: 'feature', status: 'failed', updated_at: '2026-11-22T12:00:00Z', state: {} };
     data.failure_recovery = { run_id: 'run', category: 'agent', problem: 'Agent failed', details: 'Cause', progress: 'Saved', next_step: 'Continue' };
-    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run' });
+    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run', action: undefined });
     data.scope_split = { run_id: 'run', suggestions: [], error: '', source_path: null, source_branch: null, source_commit: null, destination_path: null, can_start: false };
     expect(requiredAction(data).primary?.label).toBe('Review scope options');
     data.task.archived_at = 'now';
-    expect(requiredAction(data).line).toContain('Restore this task');
+    expect(requiredAction(data).cause?.fix).toContain('Restore this task');
     data.task.archived_at = null;
     data.task.kind = 'agent';
     expect(requiredAction(data).line).toContain('No recovery action is available for a failed agent task.');
@@ -45,22 +45,80 @@ describe('required action', () => {
     const data = view(); data.task.status = 'active';
     data.workflow = { run_id: 'run', workflow_name: 'feature', status: 'paused', updated_at: '2026-11-22T12:00:00Z', state: {} };
     data.scope_split = { run_id: 'run', suggestions: [], error: '', source_path: null, source_branch: null, source_commit: null, destination_path: null, can_start: false };
-    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run' });
+    expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run', action: undefined });
   });
   it('explains why continuation is absent when there is no saved run', () => {
     const data = view(); data.task.status = 'failed';
     data.failure_recovery = { run_id: null, category: 'preparation', problem: 'Preparation failed', details: 'Cause', progress: 'Saved', next_step: 'Review' };
     expect(requiredAction(data).primary).toBeUndefined();
-    expect(requiredAction(data).line).toContain('No saved stopped workflow is available to continue.');
+    expect(requiredAction(data).next).toContain('No saved stopped workflow is available to continue.');
   });
   it('distinguishes ready, queued, working and cancelled tasks', () => {
     const data = view(); data.task.kind = 'agent'; data.task.status = 'active';
     data.task.phase = 'Ready for your next message';
     expect(requiredAction(data).primary?.targetId).toBe('task-reply');
     data.task.phase = 'Agent running';
-    expect(requiredAction(data).line).toContain('Working:');
+    expect(requiredAction(data).line).toContain('is working on this stage.');
     data.task.status = 'queued'; expect(requiredAction(data).line).toContain('Queued.');
     data.task.status = 'cancelled'; expect(requiredAction(data).line).toBe('Cancelled. Saved work is kept.');
+  });
+  it('names review routes without guessing a target and uses approval activity wording', () => {
+    const data = view(); data.task.status = 'waiting_input';
+    data.pending_input = [{ request_id: 'review', kind: 'review', agent_id: 'agent', prompt: 'Plan', options: [], created_at: '2026-11-22T10:05:00Z' }];
+    data.workflow_progress = { steps: [{ step_id: 'review', label: 'Plan approval', role: null, agent_id: null, status: 'waiting_input', current: true, routes: { approved: 'Build', changes_requested: 'Planning' } }], agent_ids: [], other_agent_ids: [], history: [] };
+    expect(requiredAction(data).primary?.label).toBe('Review plan');
+    expect(requiredAction(data).next).toBe('Next: approve to start Build, or request changes to send it back to Planning.');
+    expect(taskActivity(data).map(row => row.summary)).toContain('Implementer requested your approval');
+    data.workflow_progress.steps[0].routes = { approved: null };
+    expect(requiredAction(data).next).toContain('approve to finish the workflow');
+    data.pending_input[0].kind = 'approval';
+    expect(requiredAction(data).primary?.label).toBe('Review request');
+  });
+  it('names graph preparers from summaries, then the revision route, without requiring an agent id', () => {
+    const data = view(); data.task.status = 'waiting_input';
+    data.pending_input = [{ request_id: 'review', kind: 'review', prompt: 'Plan', options: [
+      { type: 'plan_summary', node: 'architect', label: 'prototype architect', summary: 'A simpler page.' },
+    ] }];
+    data.workflow_progress = { steps: [{ step_id: 'review', label: 'Plan approval', role: null, agent_id: null, status: 'waiting_input', current: true, routes: { approved: 'Build', changes_requested: 'Planning' } }], agent_ids: [], other_agent_ids: [], history: [] };
+    expect(requiredAction(data).line).toBe('Prototype architect prepared a plan for your approval.');
+    data.pending_input[0].options = [];
+    expect(requiredAction(data).line).toBe('Planning prepared a plan for your approval.');
+    data.workflow_progress.steps[0].routes = {};
+    expect(requiredAction(data).line).toBe('The agent prepared a plan for your approval.');
+    data.pending_input = []; data.task.status = 'active';
+    expect(requiredAction(data).line).toBe('The agent is working on this stage.');
+  });
+  it.each(['x'.repeat(300), 'First line\nFull cause'])('keeps full incident causes and supplies a nonempty fix', issue => {
+    const data = view();
+    Object.assign(data.recoveries![0], { current: true, issue, result: { summary: 'Stopped.', next_action: '  ' } });
+    const action = requiredAction(data);
+    expect(action.line).toBe('Stopped.');
+    expect(action.cause?.line).toBe(issue.split('\n')[0].slice(0, 240));
+    expect(action.cause?.full).toBe(issue);
+    expect(action.cause?.fix).toBe('Review the recovery details and choose how to continue.');
+    expect(action.primary?.targetId).toBe('task-recovery');
+  });
+  it('only adds missing terminal punctuation for failure and incident copy', () => {
+    const data = view(); data.task.status = 'failed'; data.task.archived_at = 'now';
+    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Setup failed.', details: 'Cause', progress: 'Saved', next_step: 'Fix setup' };
+    expect(requiredAction(data).line).toBe('Setup failed.');
+    data.task.archived_at = null;
+    expect(requiredAction(data).line).toBe('Setup failed.');
+    data.failure_recovery.problem = 'setup failed';
+    expect(requiredAction(data).line).toBe('Setup failed.');
+    Object.assign(data.recoveries![0], { current: true, result: { summary: 'Try again?', next_action: 'Review' } });
+    expect(requiredAction(data).line).toBe('Try again?');
+    data.recoveries![0].result.summary = 'Needs review';
+    expect(requiredAction(data).line).toBe('Needs review.');
+    data.recoveries![0].issue = 'Short cause';
+    expect(requiredAction(data).cause?.full).toBeUndefined();
+  });
+  it('bounds recorded causes and retains the complete detail for disclosure', () => {
+    const data = view(); data.task.status = 'failed';
+    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Failed', details: 'x'.repeat(300) + '\nMore detail', progress: 'Saved', next_step: 'Fix setup' };
+    expect(requiredAction(data).cause?.line).toHaveLength(240);
+    expect(requiredAction(data).cause?.full).toBe(data.failure_recovery.details);
+    expect(requiredAction(data).cause?.fix).toBe('Fix setup');
   });
   it('only names an active stage for nonterminal tasks', () => {
     const data = view();
@@ -91,7 +149,7 @@ describe('significant activity', () => {
     data.messages = ['initial', 'input_response', 'followup'].map((origin, i) => ({ message_id: `m${i}`, origin: origin as 'initial' | 'input_response' | 'followup', text: '', attachment_ids: [], delivery_state: 'delivered', created_at: `2026-11-22T10:0${i}:00Z` }));
     const summaries = taskActivity(data).map(row => row.summary);
     expect(summaries).toContain('Recovery superseded: earlier problem');
-    expect(summaries).toContain('implementer asked 1 question(s)');
+    expect(summaries).toContain('Implementer asked 1 question');
     expect(summaries).toContain('Task submitted');
     expect(summaries).toContain('You answered a question');
     expect(summaries).toContain('You sent a follow-up');

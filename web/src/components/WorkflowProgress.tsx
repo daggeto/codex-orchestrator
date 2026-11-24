@@ -1,6 +1,7 @@
 import { Link } from 'react-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { OwnedAgent, WorkflowProgress as Progress } from '../types';
+import { Button } from './ui/Button';
 import { ParticipantStrip } from './TaskContext';
 
 const statusGlyphs: Record<string, string> = { completed: '✓', active: '●', waiting_input: '?', failed: '✕', interrupted: '!', paused: '‖', cancelled: '–', pending: '○' };
@@ -10,30 +11,42 @@ const statusLabels: Record<string, string> = {
   cancelled: 'Cancelled', paused: 'Paused',
 };
 
-export function WorkflowProgress({ progress, taskId, selected, onSelect, taskStatus }: {
-  taskStatus?: string; progress: Progress; agents: OwnedAgent[]; taskId: string; selected?: string; onSelect: (id: string) => void;
+export function foldCompleted(steps: Progress['steps'], width: number): number[] {
+  if (width >= steps.length * 128) return [];
+  const current = steps.findIndex(step => step.current);
+  const before = current < 0 ? steps.length - 1 : current;
+  const folded = steps.flatMap((step, index) => index < before && step.status === 'completed' ? [index] : []);
+  return folded.length >= 2 ? folded : [];
+}
+export function WorkflowProgress({ progress, taskId, selected, onSelect, statusLabel }: {
+  statusLabel?: string; progress: Progress; agents: OwnedAgent[]; taskId: string; selected?: string; onSelect: (id: string) => void;
 }) {
-  const list = useRef<HTMLOListElement>(null);
-  const inspecting = useRef(false);
-  const current = progress.steps.find(step => step.current);
+  const section = useRef<HTMLElement>(null);
+  const [width, setWidth] = useState(Infinity);
+  const [expanded, setExpanded] = useState(false);
   useEffect(() => {
-    const container = list.current;
-    const active = container?.querySelector<HTMLElement>('[aria-current="step"]');
-    if (container && active && !inspecting.current) container.scrollLeft = active.offsetLeft;
-  }, [current?.step_id]);
-  return <section className="workflow-progress" aria-label="Workflow progress">
-    <div className="workflow-progress-heading"><strong>{taskStatus === 'completed' ? 'Workflow completed' : current ? `Stage ${progress.steps.indexOf(current) + 1} of ${progress.steps.length} · ${current.label} · ${statusLabels[current.status] || current.status}` : 'Workflow progress'}</strong></div>
-    <ol ref={list} className="workflow-stepper" onPointerDown={() => { inspecting.current = true; }} onKeyDown={() => { inspecting.current = true; }} onWheel={() => { inspecting.current = true; }}>{progress.steps.map((step, index) => <li key={step.step_id}
-      className={`workflow-progress-step ${step.current ? 'is-current' : ''} ${step.status === 'completed' ? 'is-complete' : ''}`}
-      aria-current={step.current ? 'step' : undefined}>
-      <span className="workflow-step-number" aria-hidden="true">{statusGlyphs[step.status] || index + 1}</span>
-      <div>{step.agent_id ? <button aria-pressed={selected === step.agent_id} onClick={() => onSelect(step.agent_id!)}>{step.label}</button>
-        : <strong>{step.label}</strong>}
-        <small>{step.role && <span>{step.role} · </span>}{statusLabels[step.status] || step.status}{step.current && ' · Current'}{step.agent_id && selected === step.agent_id && ' · Showing conversation'}</small>
-      </div>
-      {step.agent_id && <Link className="workflow-step-detail" aria-label={`Open ${step.label} agent details`}
-        to={`/agents/${step.agent_id}?task_id=${encodeURIComponent(taskId)}`}>↗</Link>}
-    </li>)}</ol>
+    if (typeof ResizeObserver === 'undefined' || !section.current) return;
+    const observer = new ResizeObserver(entries => setWidth(entries[0].contentRect.width));
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, []);
+  const folded = foldCompleted(progress.steps, width);
+  const renderStep = (step: Progress['steps'][number], index: number) => <li key={step.step_id}
+    className={`workflow-progress-step ${step.current ? 'is-current' : ''} ${step.status === 'completed' ? 'is-complete' : ''} ${step.status === 'pending' ? 'is-upcoming' : ''} ${step.status === 'waiting_input' ? 'is-waiting' : ''} ${['failed', 'interrupted', 'cancelled'].includes(step.status) ? 'is-problem' : ''}`}
+    aria-current={step.current ? 'step' : undefined}>
+    <span className="visually-hidden">Stage {index + 1} of {progress.steps.length}: </span>
+    <span className="workflow-step-number" aria-hidden="true">{statusGlyphs[step.status] || index + 1}</span>
+    <div>{step.agent_id ? <button aria-pressed={selected === step.agent_id} onClick={() => onSelect(step.agent_id!)}>{step.label}</button> : <strong>{step.label}</strong>}
+      <small>{step.role && <span className="workflow-step-role">{step.role} · </span>}{step.current ? statusLabel ?? statusLabels[step.status] ?? step.status : statusLabels[step.status] || step.status}{step.agent_id && selected === step.agent_id && ' · Showing conversation'}</small>
+    </div>
+    {step.agent_id && <Link className="workflow-step-detail" aria-label={`Open ${step.label} agent details`} to={`/agents/${step.agent_id}?task_id=${encodeURIComponent(taskId)}`}>↗</Link>}
+  </li>;
+  return <section ref={section} className={`workflow-progress ${folded.length ? 'is-folded' : ''}`} aria-label="Workflow progress">
+    <ol className="workflow-stepper">
+      {folded.length > 0 && <li className="workflow-progress-step is-complete"><Button aria-expanded={expanded} aria-controls="workflow-completed-steps" onClick={() => setExpanded(value => !value)}>✓ {folded.length} complete</Button></li>}
+      {progress.steps.map((step, index) => folded.includes(index) ? null : renderStep(step, index))}
+    </ol>
+    {folded.length > 0 && <ol id="workflow-completed-steps" className="workflow-completed-steps" hidden={!expanded}>{folded.map(index => renderStep(progress.steps[index], index))}</ol>}
     {!progress.steps.length && <p className="muted">Waiting for workflow steps…</p>}
   </section>;
 }

@@ -1,3 +1,5 @@
+import type { PlanSummaryOption } from './types';
+
 interface PlanSection { title: string; markdown: string; preview: string; hasTldr: boolean }
 
 function section(title: string, markdown: string): PlanSection {
@@ -46,4 +48,13 @@ export function planSections(markdown: string): PlanSection[] {
     if (body) result.push(section(heading.title, body));
   });
   return result.length ? result : [section('Plan overview', markdown)];
+}
+
+export function planSummaries(options: unknown[]): PlanSummaryOption[] {
+  return options.filter((value): value is PlanSummaryOption => {
+    if (!value || typeof value !== 'object') return false;
+    const item = value as Partial<PlanSummaryOption>;
+    return item.type === 'plan_summary' && typeof item.node === 'string' && typeof item.label === 'string'
+      && typeof item.summary === 'string' && !!item.summary.trim();
+  });
 }

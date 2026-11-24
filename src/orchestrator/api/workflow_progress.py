@@ -1,5 +1,7 @@
 """Read-only workflow progress and historical execution attempts."""
 
+from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE, SUCCESS
+
 
 async def presentation(orch, task, workflow, agents, executions):
     if task['kind'] != 'workflow':
@@ -10,7 +12,14 @@ async def presentation(orch, task, workflow, agents, executions):
     run_steps = [row for row in executions if workflow and row['run_id'] == workflow['run_id']]
     latest = {row['step_id']: row for row in run_steps if not row['parent_id']}
     current = state.get('current_step')
-    waiting = state.get('phase') == 'waiting_for_plan_approval'
+    run_status = workflow['status'] if workflow else None
+    # A stopped run can retain its old wait marker. An actual pending approval
+    # still counts while paused, as required by the built-in plan approval step.
+    waiting = (run_status not in {'failed', 'interrupted', 'cancelled'}
+               and (task['status'] == 'waiting_input'
+                    or (run_status != 'paused'
+                        and (state.get('phase') in {'waiting_for_plan_approval', WAITING_FOR_HUMAN_PHASE}
+                             or bool(state.get(WAITING_FOR_HUMAN))))))
     progress = []
     for step in definition.steps if definition else []:
         execution = latest.get(step.step_id)
@@ -23,6 +32,13 @@ async def presentation(orch, task, workflow, agents, executions):
         progress.append({'step_id': step.step_id, 'label': step.name, 'role': getattr(step, 'role', None),
                          'agent_id': team.get(getattr(step, 'role', None)), 'status': status,
                          'current': step.step_id == current and workflow['status'] != 'completed'})
+        if hasattr(step, 'node') and isinstance(getattr(step, 'table', None), dict):
+            def label(target):
+                resolved = definition.get_step(target) if target else None
+                return (resolved.name if resolved else target) or None
+            progress[-1]['routes'] = {status: label(step.table.get(status)) for status in step.allowed
+                                      if status in step.table or status in SUCCESS}
+
 
     # A continuation keeps its run ID but starts a new team. Task status events
     # preserve attempt boundaries and stop reasons even after run state changes.

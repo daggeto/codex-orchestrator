@@ -139,7 +139,7 @@ class OwnershipStore:
         await self.write('INSERT INTO input_requests (request_id,task_id,prompt,kind,agent_id,execution_id,options_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
                          (request_id, task_id, prompt, kind, agent_id, execution_id, json.dumps(options or []), now(), now()))
         if task_id:
-            await self.task_status(task_id, 'waiting_input', 'Waiting for your input',
+            await self.task_status(task_id, 'waiting_input', 'Approval needed' if kind in {'review', 'approval'} else 'Waiting for your input',
                                    expected=('queued', 'active', 'waiting_input'))
 
     async def resolve_input(self, request_id, response):
