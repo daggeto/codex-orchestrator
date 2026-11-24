@@ -1,3 +1,4 @@
+import { viewStatus } from '../components/TaskRow';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { post } from '../api';
@@ -19,7 +20,7 @@ import { ScopeSuggestions } from '../components/ScopeSuggestions';
 import { RecoveryHistory } from '../components/RecoveryHistory';
 import { MergeAndArchive } from '../components/MergeAndArchive';
 import { WorktreeInstance } from '../components/WorktreeInstance';
-import { requiredAction, stagePhrase, taskActivity } from '../taskSummary';
+import { requiredAction, reviewHint, stagePhrase, taskActivity } from '../taskSummary';
 export function TaskPage() {
   const { taskId } = useParams();
   return <TaskContent key={taskId} taskId={taskId || ''} />;
@@ -93,39 +94,34 @@ function TaskContent({ taskId }: { taskId: string }) {
   const showConversation = conversationOpen ?? (task.kind === 'agent' && obligation.primary?.targetId === 'task-reply');
   const recoveryBase = `/api/tasks/${encodeURIComponent(taskId)}/recoveries`;
   return <section className="task-page">
-    <TaskContext task={task} stage={stagePhrase(progress, task)} obligation={obligation.line} actions={<>
-      {obligation.primary && <Button disabled={!!error || !!pending} onClick={() => focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
+    <TaskContext task={task} status={viewStatus(data)} stage={stagePhrase(progress, task)} obligation={obligation.line}
+      next={obligation.next + (closed && workspace?.kind === 'worktree' ? ' Test or merge the worktree below.' : '')} cause={obligation.cause}
+      primary={obligation.primary && <Button variant="primary" disabled={!!error || !!pending} onClick={() => obligation.primary!.action === 'restore' ? void action('archive', { archived: false }) : focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>} actions={<>
     <div className="task-controls">
       {task.kind === 'agent' && (!closed || task.status === 'cancelled') && <Button disabled={!!error || busy || !!pending} onClick={() => void action('complete')}>{pending === 'complete' ? 'Completing…' : 'Mark complete'}</Button>}
-      <Button disabled={!!error || !closed || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>
+      {obligation.primary?.action !== 'restore' && <Button disabled={!!error || !closed || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>}
       {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
       {!closed && <small>Complete or cancel this task before archiving.</small>}
     </div>
     {failure && <p role="alert" className="error">{failure}</p>}
 
-      {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
-      {!!earlierIncidents.length && <a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a>}
-    </>} />
-    {progress ? <WorkflowProgress progress={progress} taskStatus={task.status} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
-      : <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
-    {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
-      <h2>Needs your attention</h2>
-      {!!inputs.length && <h3 id="task-input" tabIndex={-1}>Questions and saved responses</h3>}
-    {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
-    {inputs.map(input => <PendingInput key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
+      {error && <p className="error" role="alert">{error} · Showing saved task state. Refresh before acting. <Button onClick={refresh}>Retry task</Button></p>}
 
-      {planWaiting && <><h3 id="plan-approval" tabIndex={-1}>Plan review</h3><details><summary>Original request for this plan</summary><MessageContent text={task.prompt} /></details>
-        <PlanApproval key={`${taskId}:${data.plan_approval!.id}`} taskId={taskId} plan={data.plan_approval!} disabled={!!error || closed || !!pending} refresh={() => { refresh(); navigation.refresh(); }} /></>}
+    </>} />
+    {progress ? <WorkflowProgress progress={progress} statusLabel={viewStatus(data)} agents={agents} taskId={taskId} selected={showConversation ? participant?.agent_id : undefined} onSelect={selectAgent} />
+      : <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
+    {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention" aria-label="Needs your attention">
+    {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
+    {inputs.map((input, index) => <PendingInput headingId={index === 0 ? "task-input" : undefined} approvalHint={reviewHint(data)} key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
+
+      {planWaiting && <><details><summary>Original request for this plan</summary><MessageContent text={task.prompt} /></details>
+        <PlanApproval headingId="plan-approval" key={`${taskId}:${data.plan_approval!.id}`} taskId={taskId} plan={data.plan_approval!} disabled={!!error || closed || !!pending} refresh={() => { refresh(); navigation.refresh(); }} /></>}
       {data.failure_recovery && <section aria-label="Task recovery">
-        <h3>{data.failure_recovery.problem}</h3>
-        <p><strong>Recorded cause:</strong> {data.failure_recovery.details?.split('\n')[0].slice(0, 240) || 'No cause was recorded.'}</p>
-        {(data.failure_recovery.details.includes('\n') || data.failure_recovery.details.length > 240) && <details><summary>Full recorded cause</summary><MessageContent text={data.failure_recovery.details} /></details>}
         <p><strong>Progress kept:</strong> {data.failure_recovery.progress}</p>
-        <p><strong>Recommended next step:</strong> {data.failure_recovery.next_step}</p>
         {task.archived_at && <p>Restore this task before starting recovery.</p>}
       </section>}
       {(canContinue || showScope) && <section>
-        <h3 id="continue-run" tabIndex={-1}>{showScope ? 'Scope options' : 'Continue or restart workflow'}</h3>
+        <h2 id="continue-run" tabIndex={-1}>{showScope ? 'Scope options' : 'Continue or restart workflow'}</h2>
         {data.failure_recovery && data.scope_split && <ScopeSuggestions taskId={taskId} split={data.scope_split} disabled={!!error || !!pending} onStarted={() => { refresh(); navigation.refresh(); }} />}
         {!showScope && canContinue && workflow && <>
           <ValidationRecovery state={workflow.state} />
@@ -133,9 +129,9 @@ function TaskContent({ taskId }: { taskId: string }) {
           <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
         </>}
       </section>}
-      {currentIncident && <section><h3 id="task-recovery" tabIndex={-1}>Current recovery</h3><RecoveryHistory incidents={[currentIncident]} retryBase={recoveryBase} stale={!!error} actionPending={!!pending} taskStatus={task.status} refresh={() => { focusSummary(); refresh(); navigation.refresh(); }} /></section>}
+      {currentIncident && <section><h2 id="task-recovery" tabIndex={-1}>Current recovery</h2><RecoveryHistory incidents={[currentIncident]} retryBase={recoveryBase} stale={!!error} actionPending={!!pending} taskStatus={task.status} refresh={() => { focusSummary(); refresh(); navigation.refresh(); }} /></section>}
     </section>}
-      {task.kind === 'agent' && !closed && <section><h3 id="task-reply" tabIndex={-1}>Reply to the task</h3><TaskReply taskId={taskId} workspaceId={task.workspace_id} messages={data.messages} disabled={!!error} unavailable={closed || busy || !!pending} refresh={refresh} /></section>}
+      {task.kind === 'agent' && !closed && <section><h2 id="task-reply" tabIndex={-1}>Reply to the task</h2><TaskReply taskId={taskId} workspaceId={task.workspace_id} messages={data.messages} disabled={!!error} unavailable={closed || busy || !!pending} refresh={refresh} /></section>}
     {closed && workspace?.kind === 'worktree' && <section className="task-worktree"><h2>Test or merge worktree</h2>
     {closed && workspace?.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance
       key={`instance:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}

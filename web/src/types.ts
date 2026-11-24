@@ -80,6 +80,7 @@ export interface StepExecution {
   execution_id: string; step_id: string; attempt: number; parent_id: string | null; dependencies: string[];
   agent_id: string | null; thread_id: string | null; status: string; output: Record<string, unknown>;
 }
+export type PlanSummaryOption = { type: 'plan_summary'; node: string; label: string; summary: string };
 export interface InputRequest {
   created_at?: string; agent_id?: string | null;
   request_id: string; kind: string; prompt: string; options: unknown[];
@@ -96,7 +97,7 @@ export interface TaskView {
 }
 
 export interface WorkflowProgress {
-  steps: { step_id: string; label: string; role: string | null; agent_id: string | null; status: string; current: boolean }[];
+  steps: { step_id: string; label: string; role: string | null; agent_id: string | null; status: string; current: boolean; routes?: Record<string, string | null> }[];
   agent_ids: string[]; other_agent_ids: string[];
   history: { id: string; started_at: string; stopped_at: string | null; status: string | null; reason: string; agent_ids: string[] }[];
 }

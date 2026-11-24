@@ -24,6 +24,7 @@ from typing import Any
 
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
+from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT
 from orchestrator.workflows.engine import Workflow
 from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
 
@@ -193,6 +194,12 @@ def inputs(graph: GraphDef, node_id: str) -> list[str]:
     return found
 
 
+def review_sources(graph: GraphDef) -> set[str]:
+    return {nid for human in graph.nodes if human.kind == "human"
+            and "changes_requested" in statuses(graph, human)
+            for nid in inputs(graph, human.id) if graph.node(nid).kind == "agent"}
+
+
 def relation_notes(graph: GraphDef, node_id: str) -> list[str]:
     def name(nid):
         n = graph.node(nid)
@@ -319,7 +326,7 @@ class GraphNodeStep(Step):
 
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
-                 advisors: list[GraphNodeStep] | None = None, caller: str | None = None, **kwargs):
+                 advisors: list[GraphNodeStep] | None = None, caller: str | None = None, summarize: bool = False, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -330,6 +337,7 @@ class GraphNodeStep(Step):
         self.relations = relations
         self.sub_steps = advisors or []
         self.caller = caller
+        self.summarize = summarize
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -365,9 +373,13 @@ class GraphNodeStep(Step):
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
         if self.caller:
             assignment += "\n\nYou are advising another agent. Do not edit files; return status done with your advice in summary and outputs."
+        declared = self.node.get("outputs") or []
+        requested = declared + [PLAN_SUMMARY_KEY] if self.summarize and PLAN_SUMMARY_KEY not in declared else declared
+        if self.summarize:
+            assignment += PLAN_SUMMARY_FORMAT
         message = render_inbound(role=self.node.get("label") or self.step_id, assignment=assignment,
                                  context=self._context(ctx, results), allowed_statuses=self.allowed,
-                                 outputs=self.node.get("outputs") or [], relations=self.relations)
+                                 outputs=requested, relations=self.relations)
         edits = agent.role.sandbox != "read-only" and not self.caller
         if edits:
             message += checkout_instructions(ctx)
@@ -383,13 +395,13 @@ class GraphNodeStep(Step):
             if not turn.ok:
                 return StepResult(False, output={f"{self.step_id}_text": text}, error=turn.error or "Agent turn did not complete")
             try:
-                envelope = parse_envelope(text, allowed_statuses=self.allowed, outputs=self.node.get("outputs") or [])
+                envelope = parse_envelope(text, allowed_statuses=self.allowed, outputs=declared)
             except EnvelopeError as exc:
                 repairs += 1
                 if repairs > MAX_REPAIRS:
                     error = f"{self.step_id} did not return a valid result block: {exc}"
                     break
-                pending = repair_prompt(str(exc), self.allowed, self.node.get("outputs") or [])
+                pending = repair_prompt(str(exc), self.allowed, requested)
                 continue
             if envelope.status == "needs_input" and "needs_input" not in self.table and rounds < MAX_QUESTION_ROUNDS:
                 answers = await self._ask(ctx, envelope.questions)
@@ -403,6 +415,16 @@ class GraphNodeStep(Step):
         if error:
             return StepResult(False, output={f"{self.step_id}_text": text}, error=error)
 
+        if self.summarize:
+            summaries = dict(ctx.variables.get("_graph_summaries") or {})
+            summary = envelope.outputs.get(PLAN_SUMMARY_KEY, '').strip()
+            # Presentation metadata must never alter the technical handoff.
+            if PLAN_SUMMARY_KEY not in declared:
+                envelope.outputs.pop(PLAN_SUMMARY_KEY, None)
+            if summary:
+                summaries[self.step_id] = {'label': self.node.get('label') or self.step_id, 'summary': summary}
+            else:
+                summaries.pop(self.step_id, None)
         data = envelope.to_dict()
         if edits and ctx.variables.get("task_worktree"):
             from orchestrator.workflows.merge_request import _run
@@ -417,6 +439,8 @@ class GraphNodeStep(Step):
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
         output = {"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary}
+        if self.summarize:
+            output["_graph_summaries"] = summaries
         if self.caller:
             return StepResult(True, output=output)
         target = self.table.get(envelope.status)
@@ -426,7 +450,7 @@ class GraphNodeStep(Step):
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
 
-    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600) -> str | None:
+    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None) -> str | None:
         service = getattr(ctx.registry, "task_service", None)
         if not service:
             return None
@@ -438,7 +462,7 @@ class GraphNodeStep(Step):
             prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
         try:
             return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind,
-                                               execution_id=_execution.get(), timeout=timeout)
+                                               execution_id=_execution.get(), timeout=timeout, options=options)
         except TimeoutError:
             return None
 
@@ -463,9 +487,13 @@ class GraphNodeStep(Step):
         if summaries:
             prompt += "\n\nLatest results:\n" + "\n".join(summaries)
         reviewing = "changes_requested" in self.allowed
+        saved = ctx.variables.get('_graph_summaries') or {}
+        options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
+                    'summary': saved[nid]['summary']} for nid in self.upstream
+                   if nid in results and nid in saved] if reviewing else None
         await self._mark_waiting(ctx, True)
         # No agent turn is held open, so a person may answer whenever they return.
-        answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None)
+        answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None, options=options)
         await self._mark_waiting(ctx, False)
         if answer is None:
             return StepResult(False, error="Timed out waiting for human input")
@@ -488,6 +516,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     errors = validate_graph(graph, profiles, reserved)
     if errors:
         raise GraphError(errors)
+    sources = review_sources(graph)
     advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
 
     def build(node: Node, caller: str | None = None) -> GraphNodeStep:
@@ -499,7 +528,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             upstream=[] if caller else inputs(graph, node.id),
             relations=relation_notes(graph, node.id),
             advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
-            caller=caller,
+            caller=caller, summarize=not caller and node.id in sources,
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]
@@ -512,7 +541,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
         name=graph.name,
         description=graph.description or "Custom agent workflow",
         steps=steps,
-        initial_variables={"_graph": {}, "_graph_visits": {}},
+        initial_variables={"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}},
         max_iterations=graph.max_iterations,
     )
 
@@ -521,18 +550,21 @@ def preview_graph(graph: GraphDef, profiles: dict[str, Any], sample_task: str = 
     """Render each node's first inbound message without running any agent."""
     variables = {"task_description": sample_task, "cwd": "/path/to/checkout"}
     previews = []
+    sources = review_sources(graph)
     for node in graph.nodes:
         advisor_of = next((e.source for e in graph.edges if e.relation == "consult" and e.target == node.id), None)
         allowed = ["done", "blocked"] if advisor_of else statuses(graph, node)
         context = {"task": sample_task, "workspace": {"cwd": variables["cwd"]},
                    "upstream": {nid: {"status": "…", "summary": f"(result from {nid})"} for nid in inputs(graph, node.id)}}
+        summarize = not advisor_of and node.id in sources
+        requested = node.outputs + [PLAN_SUMMARY_KEY] if summarize and PLAN_SUMMARY_KEY not in node.outputs else node.outputs
         previews.append({
             "node": node.id, "kind": node.kind, "profile": node.profile,
             "routes": {} if advisor_of else routes(graph, node),
             "message": render_inbound(role=node.label or node.id,
-                                      assignment=render_template(node.instructions, variables, {}),
+                                      assignment=render_template(node.instructions, variables, {}) + (PLAN_SUMMARY_FORMAT if summarize else ""),
                                       context=context, allowed_statuses=allowed,
-                                      outputs=node.outputs, relations=relation_notes(graph, node.id))
+                                      outputs=requested, relations=relation_notes(graph, node.id))
             if node.kind == "agent" else render_template(node.instructions, variables, {}),
         })
     return previews

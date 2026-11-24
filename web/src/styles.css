@@ -230,19 +230,26 @@ small, time, .muted { color: var(--muted-foreground); }
 .participant small { margin-left: 8px; font-size: 10px; }
 .participant-detail { border-left: 1px solid var(--border) !important; }
 .workflow-progress { margin: 16px 0; }
-.workflow-progress-heading { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: baseline; margin-bottom: 8px; font-size: 13px; }
-.workflow-progress-heading > span { color: var(--primary); }
-.workflow-stepper { position: relative; display: flex; overflow-x: auto; list-style: none; margin: 0; padding: 4px 0 12px; gap: 8px; }
-.workflow-progress-step { display: flex; align-items: flex-start; gap: 8px; flex: 0 0 200px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted-foreground); }
+.workflow-stepper { position: relative; display: flex; list-style: none; margin: 0; padding: 4px 0 12px; gap: 4px; }
+.workflow-progress-step { position: relative; display: flex; align-items: flex-start; gap: 4px; flex: 1 1 0; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: 10px; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.workflow-stepper > .workflow-progress-step + .workflow-progress-step::before { content: ''; position: absolute; top: 20px; left: -5px; width: 4px; border-top: 1px solid var(--border); }
+.workflow-progress-step.is-current strong, .workflow-progress-step.is-current button { font-weight: 700; }
+.workflow-progress-step.is-waiting .workflow-step-number { font-weight: 700; }
+.workflow-progress-step.is-problem { border-color: var(--destructive); }
+.is-folded .is-upcoming .workflow-step-role { display: none; }
+.workflow-completed-steps { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.workflow-completed-steps[hidden] { display: none; }
+.workflow-completed-steps > li { flex-basis: 128px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .workflow-progress-step.is-current { border-color: var(--primary); background: var(--accent); color: var(--primary); }
 .workflow-progress-step.is-complete .workflow-step-number { color: var(--primary); }
 .workflow-step-number { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; }
 .workflow-progress-step > div { min-width: 0; flex: 1; }
-.workflow-progress-step button { display: block; padding: 0; margin: 0; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; font-weight: 600; }
+.workflow-progress-step button { display: block; white-space: normal; overflow-wrap: anywhere; padding: 0; margin: 0; min-height: 24px; min-width: 24px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; font-weight: 600; }
 .workflow-progress-step button[aria-pressed=true] { text-decoration: underline; text-underline-offset: 3px; }
 .workflow-progress-step strong { font-size: inherit; }
 .workflow-progress-step small { display: block; margin-top: 5px; font-size: 11px; overflow-wrap: anywhere; }
-.workflow-step-detail { color: inherit; text-decoration: none; }
+.workflow-step-detail { min-width: 24px; min-height: 24px; color: inherit; text-decoration: none; }
 .workflow-history { margin-top: 8px; color: var(--muted-foreground); font-size: 13px; }
 .workflow-history summary { cursor: pointer; padding: 8px 0; }
 .workflow-history article { border-top: 1px solid var(--border); padding: 12px 0; }
@@ -705,3 +712,9 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 @media (max-width: 600px) {
   .task-page button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
+
+.task-status-block { padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
+.task-status-block .task-next, .task-status-block .task-cause, .task-status-block .task-fix { flex-basis: 100%; margin: 4px 0; }
+.task-status-block > .button { margin-top: 12px; }
+.review-reader { max-width: 76ch; max-height: none; overflow-wrap: anywhere; }
+.review-reader .message-content { max-height: none; }
