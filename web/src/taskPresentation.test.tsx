@@ -107,7 +107,7 @@ describe('approval presentation', () => {
     expect(html).not.toContain('Working');
   });
   it.each([false, true])('renders the review reader with summary=%s and preserves technical content', summary => {
-    const options = summary ? [{ type: 'plan_summary', node: 'plan', label: 'Planning', summary: 'A simpler task page.' }] : [];
+    const options = summary ? [{ type: 'plan_summary', node: 'plan', label: 'Planning', summary: '## What changes for you\nA simpler task page.\n### Details\nLess clutter.' }] : [];
     const html = renderToStaticMarkup(<PendingInput input={{ request_id: 'review', kind: 'review', prompt: '## Technical plan\nExact technical content', options }} headingId="task-input" approvalHint="Approving starts Build." />);
     expect(html).toContain('id="task-input"');
     expect(html).toContain('Review plan');
@@ -118,6 +118,12 @@ describe('approval presentation', () => {
     expect(html).not.toContain('pending-prompt');
     if (summary) {
       expect(html).toContain('A simpler task page.');
+      const summarySection = html.match(/<section aria-label="Plain-language summary">([\s\S]*?)<\/section>/)?.[1];
+      expect(summarySection).toBeDefined();
+      expect(summarySection).toContain('<h3>Summary</h3>');
+      expect(summarySection).toContain('<h4>What changes for you</h4>');
+      expect(summarySection).toContain('<h5>Details</h5>');
+      expect(summarySection).not.toMatch(/<h[12]\b/);
       expect(html).not.toContain('No plain-language summary');
       expect(html.indexOf('A simpler task page.')).toBeLessThan(html.indexOf('Full technical plan'));
     } else expect(html).toContain('No plain-language summary was recorded for this plan.');

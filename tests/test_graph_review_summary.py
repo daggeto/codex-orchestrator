@@ -108,6 +108,31 @@ class GraphSummaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(review['routes'], {'approved': 'Implementation', 'changes_requested': 'Planning'})
                 self.assertIsNone(result['steps'][-1]['routes']['done'])
 
+    async def test_stopped_runs_override_stale_wait_markers(self):
+        definition = compile_graph(graph(), {'architect': object(), 'implementer': object()})
+        orch = SimpleNamespace(workflows={definition.name: definition}, store=SimpleNamespace(rows=AsyncMock(return_value=[])))
+        for run_status in ['failed', 'interrupted', 'cancelled', 'paused']:
+            for marker in [{WAITING_FOR_HUMAN: 'review'}, {'phase': WAITING_FOR_HUMAN_PHASE},
+                           {'phase': 'waiting_for_plan_approval'}]:
+                with self.subTest(run_status=run_status, marker=marker):
+                    result = await presentation(orch,
+                        {'kind': 'workflow', 'task_id': 'task', 'status': run_status},
+                        {'workflow_name': 'prototype', 'run_id': 'run', 'status': run_status,
+                         'state': {'current_step': 'review', **marker}}, [], [])
+                    self.assertEqual(result['steps'][1]['status'], run_status)
+
+    async def test_paused_actual_approval_remains_waiting_but_terminal_run_does_not(self):
+        definition = compile_graph(graph(), {'architect': object(), 'implementer': object()})
+        orch = SimpleNamespace(workflows={definition.name: definition}, store=SimpleNamespace(rows=AsyncMock(return_value=[])))
+        for run_status in ['paused', 'failed', 'interrupted', 'cancelled']:
+            with self.subTest(run_status=run_status):
+                result = await presentation(orch,
+                    {'kind': 'workflow', 'task_id': 'task', 'status': 'waiting_input'},
+                    {'workflow_name': 'prototype', 'run_id': 'run', 'status': run_status,
+                     'state': {'current_step': 'review', 'phase': 'waiting_for_plan_approval'}}, [], [])
+                self.assertEqual(result['steps'][1]['status'],
+                                 'waiting_input' if run_status == 'paused' else run_status)
+
     async def test_kind_aware_input_phase(self):
         for kind in ['review', 'approval', 'text']:
             store = SimpleNamespace(write=AsyncMock(), task_status=AsyncMock())

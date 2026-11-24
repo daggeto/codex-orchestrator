@@ -100,7 +100,7 @@ function TaskContent({ taskId }: { taskId: string }) {
     <div className="task-controls">
       {task.kind === 'agent' && (!closed || task.status === 'cancelled') && <Button disabled={!!error || busy || !!pending} onClick={() => void action('complete')}>{pending === 'complete' ? 'Completing…' : 'Mark complete'}</Button>}
       {obligation.primary?.action !== 'restore' && <Button disabled={!!error || !closed || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>}
-      {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
+      {!closed && <Button className="task-cancel" variant="secondary" disabled={!!error || !!pending} onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
       {!closed && <small>Complete or cancel this task before archiving.</small>}
     </div>
     {failure && <p role="alert" className="error">{failure}</p>}

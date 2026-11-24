@@ -29,6 +29,17 @@ const markdownComponents: Components = {
   },
 };
 
+// Review summaries sit below the reader's h3; keep their Markdown nested there.
+const summaryMarkdownComponents: Components = {
+  ...markdownComponents,
+  h1: ({ children }) => <h4>{children}</h4>,
+  h2: ({ children }) => <h4>{children}</h4>,
+  h3: ({ children }) => <h5>{children}</h5>,
+  h4: ({ children }) => <h6>{children}</h6>,
+  h5: ({ children }) => <h6>{children}</h6>,
+  h6: ({ children }) => <h6>{children}</h6>,
+};
+
 interface ResultEnvelope { status: string; summary: string; outputs?: Record<string, string>; findings?: { id?: string; severity?: string; text: string; file?: string | null }[]; artifacts?: { commit?: string | null; files?: string[]; commands?: string[] }; questions?: string[] }
 const RESULT_BLOCK = /```[ \t]*orchestrator-result[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/;
 export function splitResult(text: string): { body: string; result: ResultEnvelope | null } {
@@ -54,7 +65,7 @@ function ResultCard({ result }: { result: ResultEnvelope }) {
   </section>;
 }
 
-export function MessageContent({ text: raw }: { text: string }) {
+export function MessageContent({ text: raw, headingBase }: { text: string; headingBase?: 4 }) {
   const { body: text, result } = splitResult(raw);
   const [formattedSource, setFormattedSource] = useState<string | null>(null);
   const canFormat = !text.includes('\n') && (text.match(/\\n\\n/g)?.length || 0) >= 2;
@@ -63,7 +74,7 @@ export function MessageContent({ text: raw }: { text: string }) {
   // persisted messages unchanged. Users can always return to the original.
   const markdown = formatted ? text.replace(/\\r\\n|\\n/g, '\n') : text;
   return <div className="message-content"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^(https?:\/\/|mailto:|#|\/api\/)/.test(url) ? url : ''}
-    components={markdownComponents}>{markdown}</Markdown>
+    components={headingBase === 4 ? summaryMarkdownComponents : markdownComponents}>{markdown}</Markdown>
     {result && <ResultCard result={result} />}
     {canFormat && <Button aria-pressed={formatted} onClick={() => setFormattedSource(formatted ? null : text)}>{formatted ? 'Show original text' : 'Format escaped line breaks'}</Button>}
   </div>;

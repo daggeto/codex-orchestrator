@@ -1,6 +1,16 @@
 import type { TaskView, WorkflowProgress, TaskRecord, InputRequest } from './types';
+import { planSummaries } from './planSections';
 import { taskStatus } from './components/TaskRow';
 
+function capitalize(text: string) { return text.charAt(0).toUpperCase() + text.slice(1); }
+function sentence(text: string) {
+  const trimmed = text.trim();
+  return capitalize(trimmed && !/[.!?…]$/.test(trimmed) ? `${trimmed}.` : trimmed);
+}
+function recordedCause(details: string, fix: string): NonNullable<RequiredAction['cause']> {
+  return { line: details.split('\n')[0].slice(0, 240) || 'No cause was recorded.',
+    full: details.includes('\n') || details.length > 240 ? details : undefined, fix };
+}
 export function questionCount(input: InputRequest) {
   return input.kind === 'backend_input' ? input.options.filter(value => value && typeof value === 'object' && 'id' in value).length || 1 : 1;
 }
@@ -35,10 +45,14 @@ export function requiredAction(view: TaskView, { stale = false } = {}): Required
   const stage = current?.label || task.phase || 'the saved stage';
   const role = view.agents.find(agent => agent.agent_id === (pending_input[0]?.agent_id || current?.agent_id))?.role || current?.role || 'the agent';
   const result = (line: string, next: string, label?: string, targetId?: string, cause?: RequiredAction['cause'], action?: 'restore'): RequiredAction => ({
-    line, next, cause, primary: label && targetId && !stale ? { label, targetId, action } : undefined,
+    line: sentence(line), next, cause, primary: label && targetId && !stale ? { label, targetId, action } : undefined,
   });
   const input = pending_input[0];
-  if (input?.kind === 'review') return result(`${role} prepared a plan for your approval.`, reviewNext(view), 'Review plan', 'task-input');
+  if (input?.kind === 'review') {
+    const preparer = planSummaries(input.options).find(summary => summary.label.trim())?.label.trim()
+      || reviewTarget(view).revision || role;
+    return result(`${preparer} prepared a plan for your approval.`, reviewNext(view), 'Review plan', 'task-input');
+  }
   if (input?.kind === 'approval') return result(`${role} needs your approval to continue.`, `Next: ${role} continues after your decision.`, 'Review request', 'task-input');
   if (input) {
     const count = pending_input.reduce((n, item) => n + questionCount(item), 0);
@@ -46,11 +60,11 @@ export function requiredAction(view: TaskView, { stale = false } = {}): Required
   }
   if (plan?.status === 'waiting') return result(`${plan.author} prepared plan revision ${plan.revision} for your approval.`, `Next: approve to start ${reviewTarget(view).approved || 'implementation'}, or send it back to a planning agent.`, 'Review plan', 'plan-approval');
   const incident = view.recoveries?.find(incident => incident.current);
-  if (incident) return result(`${incident.result.summary || incident.issue}.`, 'Next: review the recommended recovery.', 'Review recovery', 'task-recovery', { line: incident.issue.split('\n')[0].slice(0, 240), fix: incident.result.next_action });
+  if (incident) return result(incident.result.summary || incident.issue, 'Next: review the recommended recovery.', 'Review recovery', 'task-recovery', recordedCause(incident.issue, incident.result.next_action?.trim() || 'Review the recovery details and choose how to continue.'));
   const failure = view.failure_recovery;
   const details = failure?.details || '';
-  const cause = { line: details.split('\n')[0].slice(0, 240) || 'No cause was recorded.', full: details.includes('\n') || details.length > 240 ? details : undefined, fix: failure?.next_step || 'Continue the saved workflow.' };
-  if (task.archived_at && (failure || view.workflow?.status === 'paused')) return result(`${failure?.problem || 'Workflow paused'}.`, 'Next: restore this task to review recovery.', 'Restore task', 'task-status', { ...cause, fix: 'Restore this task before starting recovery.' }, 'restore');
+  const cause = recordedCause(details, failure?.next_step?.trim() || 'Continue the saved workflow.');
+  if (task.archived_at && (failure || view.workflow?.status === 'paused')) return result(failure?.problem || 'Workflow paused', 'Next: restore this task to review recovery.', 'Restore task', 'task-status', { ...cause, fix: 'Restore this task before starting recovery.' }, 'restore');
   if (task.kind === 'workflow' && failure) {
     if (view.scope_split) return result(failure.problem, 'Next: review the recommended scope options.', 'Review scope options', 'continue-run', cause);
     if (view.workflow && view.workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(view.workflow.status)) return result(failure.problem, 'Next: review how to continue the saved workflow.', 'Review continuation', 'continue-run', cause);
@@ -85,7 +99,7 @@ export function taskActivity(view: TaskView): TaskActivity[] {
     if (['recovered', 'superseded'].includes(incident.status)) add({ id: `${incident.incident_id}:closed`, time: incident.updated_at, summary: `Recovery ${incident.status}: ${incident.issue}`, agent_id: incident.agent_id });
   }
   for (const message of view.messages || []) add({ id: message.message_id, time: message.created_at, summary: { initial: 'Task submitted', followup: 'You sent a follow-up', input_response: 'You answered a question' }[message.origin] });
-  for (const input of view.pending_input) add({ id: input.request_id, time: input.created_at, summary: `${view.agents.find(agent => agent.agent_id === input.agent_id)?.role || 'Agent'} ${input.kind === 'review' ? 'requested your approval' : input.kind === 'approval' ? 'requested approval' : `asked ${questionCount(input)} ${questionCount(input) === 1 ? 'question' : 'questions'}`}`, agent_id: input.agent_id });
+  for (const input of view.pending_input) add({ id: input.request_id, time: input.created_at, summary: `${capitalize(view.agents.find(agent => agent.agent_id === input.agent_id)?.role || 'Agent')} ${input.kind === 'review' ? 'requested your approval' : input.kind === 'approval' ? 'requested approval' : `asked ${questionCount(input)} ${questionCount(input) === 1 ? 'question' : 'questions'}`}`, agent_id: input.agent_id });
   if (['completed', 'failed', 'cancelled'].includes(view.task.status)) add({ id: `${view.task.task_id}:outcome`, time: view.task.completed_at, summary: `Task ${view.task.status}` });
   rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time) || a.id.localeCompare(b.id));
   const grouped: TaskActivity[] = [];

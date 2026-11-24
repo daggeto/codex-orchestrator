@@ -12,8 +12,14 @@ async def presentation(orch, task, workflow, agents, executions):
     run_steps = [row for row in executions if workflow and row['run_id'] == workflow['run_id']]
     latest = {row['step_id']: row for row in run_steps if not row['parent_id']}
     current = state.get('current_step')
-    waiting = (state.get('phase') in {'waiting_for_plan_approval', WAITING_FOR_HUMAN_PHASE}
-               or bool(state.get(WAITING_FOR_HUMAN)) or task['status'] == 'waiting_input')
+    run_status = workflow['status'] if workflow else None
+    # A stopped run can retain its old wait marker. An actual pending approval
+    # still counts while paused, as required by the built-in plan approval step.
+    waiting = (run_status not in {'failed', 'interrupted', 'cancelled'}
+               and (task['status'] == 'waiting_input'
+                    or (run_status != 'paused'
+                        and (state.get('phase') in {'waiting_for_plan_approval', WAITING_FOR_HUMAN_PHASE}
+                             or bool(state.get(WAITING_FOR_HUMAN))))))
     progress = []
     for step in definition.steps if definition else []:
         execution = latest.get(step.step_id)
