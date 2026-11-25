@@ -223,6 +223,7 @@ class ClaudeSession:
                     "cost_usd": data.get("cost_usd"),
                     "duration_ms": data.get("duration_ms"),
                     "is_error": data.get("is_error", False),
+                    "result": data.get("result", ""),
                     "num_turns": data.get("num_turns"),
                 },
             )
@@ -361,7 +362,7 @@ class ClaudeAgent(Agent):
             if event.event_type == EventType.ERROR:
                 error = event.params.get("message", "Unknown error")
             if event.is_turn_completed and event.params.get("is_error"):
-                error = "Turn completed with error"
+                error = event.params.get("result") or "Turn completed with error"
             completed = completed or event.is_turn_completed
 
         if not completed and not error:

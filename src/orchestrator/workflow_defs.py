@@ -11,6 +11,7 @@ import json
 import logging
 from typing import Any
 
+from orchestrator.fallback import default_fallback
 from orchestrator.state.models import now
 from orchestrator.workflows.graph import GraphError, compile_graph, parse_graph, preview_graph, validate_graph
 
@@ -60,6 +61,28 @@ class WorkflowDefService:
         await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
                                (name, json.dumps(data), stamp, stamp))
         await self._revision(name, 1, data)
+
+    async def apply_default_fallbacks(self) -> None:
+        """Fill absent fallback keys; explicit null preserves a user's opt-out."""
+        rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL")
+        for row in rows:
+            data = row["definition"]
+            changed = False
+            for node in data.get("nodes", []):
+                if node.get("kind", "agent") != "agent" or "fallback" in node:
+                    continue
+                role = self.orch.roles.get(node.get("profile"))
+                if role is None:
+                    continue
+                node["fallback"] = default_fallback(role)
+                changed = True
+            if changed:
+                version = row["version"] + 1
+                await self.store.write(
+                    "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                    (json.dumps(data), version, now(), row["name"]))
+                await self._revision(row["name"], version, data)
+        await self.reload()
 
     async def reload(self) -> None:
         rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL")
