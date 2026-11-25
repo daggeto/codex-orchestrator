@@ -531,9 +531,8 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             upstream=[] if caller else inputs(graph, node.id),
             relations=relation_notes(graph, node.id),
             advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
-            caller=caller,
-            reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             caller=caller, summarize=not caller and node.id in sources,
+            reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]
