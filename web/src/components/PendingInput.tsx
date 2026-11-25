@@ -16,6 +16,7 @@ import type { AttachmentContext } from '../useAttachments';
 import { AttachmentPicker } from './AttachmentPicker';
 import { Button } from './ui/Button';
 import { MessageContent } from './MessageContent';
+import { questionPrompt } from '../questionPrompt';
 type Question = { id: string; question?: string; header?: string; options?: { label: string; description?: string }[] };
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
@@ -49,6 +50,8 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   const ready = items.length ? items.every(q => answers[q.id]?.trim()) : !!response.trim();
   const review = input.kind === 'review';
   const summaries = planSummaries(input.options);
+  const question = review ? null : questionPrompt(input.prompt);
+  const answerHint = question && question.parts > 1 ? `Answer each part, for example:\n${Array.from({ length: question.parts }, (_, i) => `${i + 1}. …`).join('\n')}` : undefined;
   async function send(replay = false, decision?: string) {
     if (lock.current || accepted || disabled || (!replay && (inactive || operation.unresolved || !(ready || decision) || !attachments.ready))) return;
     lock.current = true; setPending(true); setError('');
@@ -74,7 +77,7 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   }
   return <form className="pending-input" aria-busy={pending} onSubmit={event => {
     event.preventDefault(); void send();
-  }}><h2 id={headingId} tabIndex={headingId ? -1 : undefined}>{review ? 'Review plan' : input.kind === 'approval' ? 'Approval needed' : 'Questions'}</h2>
+  }}><h2 id={headingId} tabIndex={headingId ? -1 : undefined}>{review ? 'Review plan' : input.kind === 'approval' ? 'Approval needed' : question?.asker ? `${question.asker} needs your input` : 'Questions'}</h2>
     {disabled && <p role="status">Task state is stale. Refresh the task before sending; your response remains editable.</p>}
     {inactive && <p role="status">This request is no longer active. It expired or was answered elsewhere. Your response is retained for reference.</p>}
     <FieldSet disabled={pending || accepted || inactive}>{items.length ? items.map(q => <FieldSet key={q.id}><legend>{q.header}{q.header && ': '}{q.question || 'Your response'}</legend>
@@ -83,7 +86,7 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
     </FieldSet>) : <>{review ? <div className="review-reader">
       {summaries.length ? summaries.map(summary => <section key={summary.node} aria-label="Plain-language summary"><h3>{summaries.length === 1 ? 'Summary' : `Summary from ${summary.label}`}</h3><MessageContent text={summary.summary} headingBase={4} /></section>) : <p className="muted">No plain-language summary was recorded for this plan.</p>}
       <Disclosure title="Full technical plan" defaultOpen={!summaries.length}><PlanReader markdown={input.prompt} /></Disclosure>
-    </div> : <div className="pending-prompt"><MessageContent text={input.prompt} /></div>}{input.kind === 'approval' ? <label>Decision<NativeSelect required value={response} onChange={event => { edited(); setResponse(event.target.value); }}><option value="">Choose…</option><option value="approved">Approve</option><option value="rejected">Reject</option></NativeSelect></label> : <label>{review ? 'Changes you want (optional)' : 'Your response'}<Textarea required={!review} value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>}</>}
+    </div> : <div className="pending-prompt"><MessageContent text={question?.markdown ?? input.prompt} /></div>}{input.kind === 'approval' ? <label>Decision<NativeSelect required value={response} onChange={event => { edited(); setResponse(event.target.value); }}><option value="">Choose…</option><option value="approved">Approve</option><option value="rejected">Reject</option></NativeSelect></label> : <label>{review ? 'Changes you want (optional)' : 'Your response'}<Textarea required={!review} placeholder={answerHint} rows={answerHint ? Math.min(8, (question?.parts || 0) + 2) : undefined} value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>}</>}
     {attachmentContext && <AttachmentPicker controller={attachments} disabled={pending || accepted || inactive || operation.unresolved} />}
     {review ? <div className="review-actions"><Button type="button" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !attachments.ready} onClick={() => void send(false, 'approve')}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Approve plan'}</Button><Button type="submit" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>Request changes</Button>{approvalHint && <p className="muted">{approvalHint}</p>}</div>
     : <Button type="submit" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Send response'}</Button>}</FieldSet>{operation.unresolved && <Button disabled={pending || disabled} onClick={() => void send(true)}>Check saved response</Button>}{(!durable || !operation.durable) && <p role="alert">Storage is unavailable. Your response is retained only while this page stays open.</p>}{inactive && <Button onClick={onDismiss}>Dismiss saved response</Button>}{operation.unresolved && operation.current?.warning && <p role="alert" className="error">{operation.current.warning}</p>}{error && !accepted && <p role="alert" className="error">{error}</p>}

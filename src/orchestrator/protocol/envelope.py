@@ -57,7 +57,8 @@ def schema(allowed_statuses: list[str] | tuple[str, ...] = STATUSES,
         "outputs": {key: "string" for key in outputs} or {"<key>": "string (optional)"},
         "findings": [{"id": "F1", "severity": " | ".join(SEVERITIES), "text": "...", "file": "path or null"}],
         "artifacts": {"commit": "sha or null", "files": ["changed paths"], "commands": ["commands you ran"]},
-        "questions": ["only when status is needs_input"],
+        "questions": ["only when status is needs_input: one self-contained question per entry, "
+                      "shortest ask first; Markdown lists for steps and fenced code blocks for commands"],
         "next": None,
     }
 
