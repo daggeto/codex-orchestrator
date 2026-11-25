@@ -256,6 +256,7 @@ FEEDBACK_GRAPH = {
     'prepare_worktree': True,
     'nodes': [
         {'id': 'plan', 'label': 'Planner', 'kind': 'agent', 'profile': 'feedback-planner',
+         'fallback': {'provider': 'codex', 'model': 'gpt-6.1-sol', 'effort': 'high'},
          'instructions': 'Plan the implementation of this approved feedback.\n\n{{task}}\n\n'
             'Analyst routing assessment: {{routing}}\n\n' + _EVIDENCE +
             '\nCheckout: {{cwd}}. Read the relevant source and produce ordered implementation directions, '
@@ -267,6 +268,7 @@ FEEDBACK_GRAPH = {
          'outputs': ['directions', 'affected_files', 'acceptance_criteria'],
          'position': {'x': 40.0, 'y': 40.0}},
         {'id': 'ux-advisor', 'label': 'UX Advisor', 'kind': 'agent', 'profile': 'feedback-ux-advisor',
+         'fallback': {'provider': 'codex', 'model': 'gpt-6.1-sol', 'effort': 'high'},
          'instructions': 'Advise the planner on the user experience of this approved feedback.\n\n{{task}}\n\n'
             'Analyst routing assessment: {{routing}}\n\n' + _EVIDENCE +
             '\nReview the existing interface in {{cwd}}. Give concise guidance on flow, states, copy and '
@@ -274,6 +276,7 @@ FEEDBACK_GRAPH = {
             'impact, say so in one sentence.',
          'allowed_statuses': [], 'outputs': [], 'position': {'x': 40.0, 'y': 220.0}},
         {'id': 'implement', 'label': 'Implementer', 'kind': 'agent', 'profile': 'implementer',
+         'fallback': {'provider': 'claude', 'model': 'claude-opus-5-5', 'effort': 'medium'},
          'instructions': 'Implement the approved feedback in {{cwd}}.\n\n{{task}}\n\n'
             'Plan:\n{{plan.outputs.directions}}\n\nAffected files: {{plan.outputs.affected_files}}\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n' + _EVIDENCE +
@@ -284,6 +287,7 @@ FEEDBACK_GRAPH = {
          'outputs': ['changes', 'checks_run', 'known_issues'],
          'position': {'x': 340.0, 'y': 40.0}},
         {'id': 'review', 'label': 'Reviewer', 'kind': 'agent', 'profile': 'feedback-reviewer',
+         'fallback': {'provider': 'codex', 'model': 'gpt-6.1-sol', 'effort': 'high'},
          'instructions': 'Review the implementation in {{cwd}} against the approved feedback and plan.\n\n{{task}}\n\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\nReported changes: {{implement.outputs.changes}}\n\n'
             'Inspect the diff from the task baseline. Check correctness, security, scope and the acceptance criteria '
