@@ -700,6 +700,8 @@ class CodexAgent(Agent):
         }
         if model:
             params["model"] = model
+        if getattr(message, "effort", None):
+            params["effort"] = message.effort
 
         started = await self._request("turn/start", params, timeout=10)
         self._active_turn_ids[thread_id] = started.get("turn", {}).get("id")

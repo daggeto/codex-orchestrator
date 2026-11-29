@@ -14,6 +14,7 @@ import re
 from dataclasses import asdict, fields
 from typing import Any
 
+from orchestrator.fallback import check_fallback
 from orchestrator.providers import get_provider
 from orchestrator.roles.loader import RoleConfig
 from orchestrator.state.models import now
@@ -61,9 +62,24 @@ def role_from_config(config: dict[str, Any], new: bool = False) -> RoleConfig:
     for key in ("max_threads", "max_turn_seconds"):
         if key in data and (not isinstance(data[key], int) or data[key] < 0):
             raise ValueError(f"{key} must be a non-negative integer")
+    fb = data.get("fallback")
+    if fb is not None and not isinstance(fb, dict):
+        raise ValueError("fallback must be an object or null")
+    if isinstance(fb, dict):
+        data["fallback"] = fb = {k: v for k, v in fb.items() if v not in (None, "")}
     role = RoleConfig(**data)
     get_provider(role.backend).validate(role)
+    if fb is not None and fb.get("enabled") is not False:
+        try:
+            check_fallback(role, fb, get_provider)
+        except (KeyError, ValueError) as exc:
+            raise ValueError(f"Fallback: {exc}") from None
     return role
+
+
+def _normalized(config: dict[str, Any]) -> dict[str, Any]:
+    """Fill fields added after a config was stored so comparisons stay fair."""
+    return asdict(RoleConfig(**{k: v for k, v in config.items() if k in _FIELDS}))
 
 
 def _toml_value(value: Any) -> str:
@@ -76,7 +92,7 @@ def _toml_value(value: Any) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(v) for v in value) + "]"
     if isinstance(value, dict):
-        return "{ " + ", ".join(f"{json.dumps(k)} = {_toml_value(v)}" for k, v in value.items()) + " }"
+        return "{ " + ", ".join(f"{json.dumps(k)} = {_toml_value(v)}" for k, v in value.items() if v is not None) + " }"
     raise ValueError(f"Cannot export value {value!r}")
 
 
@@ -107,7 +123,7 @@ class ProfileService:
             "source": row["source"], "version": row["version"],
             "updated_at": row["updated_at"], "created_at": row["created_at"],
             "has_seed": seed is not None,
-            "diverged": row["source"] == "user" and seed is not None and seed != row["config"],
+            "diverged": row["source"] == "user" and seed is not None and _normalized(seed) != _normalized(row["config"]),
         }
 
     async def sync_seeds(self, seeds: dict[str, RoleConfig]) -> None:

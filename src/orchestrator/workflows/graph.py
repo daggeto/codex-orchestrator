@@ -23,7 +23,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-from orchestrator.fallback import fallback_role, is_limit_error
+from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_limit_error, node_fallback
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
@@ -62,11 +62,16 @@ class Node:
     label: str = ""
     kind: str = "agent"
     profile: str | None = None
-    fallback: dict[str, Any] | None = None
+    # INHERIT (no key) uses the profile's fallback, None turns it off, a dict overrides it.
+    fallback: dict[str, Any] | str | None = INHERIT
     instructions: str = ""
     allowed_statuses: list[str] = field(default_factory=list)
     outputs: list[str] = field(default_factory=list)
     position: dict[str, float] = field(default_factory=dict)
+    # Per-node reasoning effort; None uses the profile's effort.
+    effort: str | None = None
+    # Start a new conversation on every visit instead of resuming the node's thread.
+    fresh_thread: bool = False
 
 
 @dataclass
@@ -96,7 +101,10 @@ class GraphDef:
         return {
             "name": self.name, "description": self.description, "entry": self.entry,
             "max_iterations": self.max_iterations, "prepare_worktree": self.prepare_worktree,
-            "nodes": [vars(n) for n in self.nodes],
+            "nodes": [{k: v for k, v in vars(n).items()
+                       if not (k == "fallback" and v == INHERIT)
+                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)}
+                      for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
                        "condition": e.condition, "note": e.note} for e in self.edges],
         }
@@ -125,14 +133,20 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
         if raw.get("fallback") is not None and not isinstance(raw["fallback"], dict):
             errors.append({"path": f"{path}.fallback", "message": "must be an object or null"})
         position = raw.get("position") if isinstance(raw.get("position"), dict) else {}
+        if raw.get("effort") is not None and not isinstance(raw["effort"], str):
+            errors.append({"path": f"{path}.effort", "message": "must be a string or null"})
+        if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
+            errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
         nodes.append(Node(
             id=str(raw.get("id") or ""), label=str(raw.get("label") or ""),
             kind=str(raw.get("kind") or "agent"), profile=raw.get("profile") or None,
-            fallback=raw.get("fallback") if isinstance(raw.get("fallback"), dict) else None,
+            fallback=(raw["fallback"] if isinstance(raw["fallback"], dict) else None) if "fallback" in raw else INHERIT,
             instructions=str(raw.get("instructions") or ""),
             allowed_statuses=_str_list(raw.get("allowed_statuses"), f"{path}.allowed_statuses", errors),
             outputs=_str_list(raw.get("outputs"), f"{path}.outputs", errors),
             position={k: float(v) for k, v in position.items() if k in ("x", "y") and isinstance(v, (int, float))},
+            effort=raw["effort"] if isinstance(raw.get("effort"), str) and raw["effort"] else None,
+            fresh_thread=raw.get("fresh_thread") is True,
         ))
     edges = []
     for i, raw in enumerate(data.get("edges") or []):
@@ -258,25 +272,24 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
                 add(f"{path}.profile", "choose an agent profile")
             elif node.profile not in profiles:
                 add(f"{path}.profile", f"unknown profile '{node.profile}'")
-        if node.fallback is not None:
+        if isinstance(node.fallback, dict):
             if node.kind == "human":
                 add(f"{path}.fallback", "human nodes cannot have a fallback")
             elif node.kind == "agent" and node.profile in profiles:
                 try:
-                    fb = node.fallback
-                    if not isinstance(fb.get("provider"), str) or not fb["provider"]:
-                        raise ValueError("choose a fallback provider")
-                    if not isinstance(fb.get("model"), str) or not fb["model"]:
-                        raise ValueError("choose a fallback model")
-                    if fb.get("effort") is not None and not isinstance(fb["effort"], str):
-                        raise ValueError("effort must be a string or null")
-                    base = profiles[node.profile]
-                    role = fallback_role(base, fb)
-                    get_provider(role.backend).validate(role)
-                    if role.backend == base.backend and role.configured_model == base.configured_model:
-                        raise ValueError("fallback must use a different provider or model")
+                    check_fallback(profiles[node.profile], node.fallback, get_provider)
                 except (KeyError, ValueError) as exc:
                     add(f"{path}.fallback", str(exc))
+        if node.effort:
+            if node.kind != "agent":
+                add(f"{path}.effort", "only agent nodes have a reasoning effort")
+            elif node.profile in profiles:
+                try:
+                    levels = get_provider(profiles[node.profile].backend).capabilities.reasoning_effort_levels
+                except (KeyError, ValueError):
+                    levels = ()
+                if levels and node.effort not in levels:
+                    add(f"{path}.effort", f"must be one of {', '.join(levels)}")
         if not node.instructions.strip():
             add(f"{path}.instructions", "write instructions for this node")
         for status in node.allowed_statuses:
@@ -391,12 +404,19 @@ class GraphNodeStep(Step):
             context["revision"] = visits
         return context
 
-    async def _fallback_agent(self, ctx, primary):
-        name = f"{primary.role.name}--fallback"
-        agent = ctx.get_agent_for_role(name)
+    def _turn(self, message):
+        """Carry the node's reasoning effort with every turn, including repairs."""
+        effort = self.node.get("effort")
+        if not effort:
+            return message
+        from orchestrator.agents.base import AgentInput
+        return AgentInput(message, effort=effort)
+
+    async def _fallback_agent(self, ctx, primary, fb):
+        role = fallback_role(primary.role, fb)
+        agent = ctx.get_agent_for_role(role.name)
         if agent:
             return agent
-        role = fallback_role(primary.role, self.node["fallback"])
         agent = await ctx.registry.create_agent(role, task_id=ctx.variables.get("task_id"))
         await ctx.registry.start_agent(agent.agent_id)
         return agent
@@ -414,8 +434,9 @@ class GraphNodeStep(Step):
         primary = agent
         using_fallback = False
         primary_error = None
-        if self.node.get("fallback") and primary.role.backend in ctx.variables.get("_limited_backends", []):
-            agent = await self._fallback_agent(ctx, primary)
+        fb = node_fallback(self.node.get("fallback", INHERIT), primary.role)
+        if fb and primary.role.backend in ctx.variables.get("_limited_backends", []):
+            agent = await self._fallback_agent(ctx, primary, fb)
             using_fallback = True
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
         if self.caller:
@@ -433,21 +454,22 @@ class GraphNodeStep(Step):
             message += checkout_instructions(ctx)
         cwd = ctx.variables.get("cwd")
         thread_key = f"{self.thread_key}:fallback" if using_fallback else self.thread_key
-        thread = await ctx.acquire_thread(agent, thread_key, cwd=cwd)
+        fresh = bool(self.node.get("fresh_thread"))
+        thread = await ctx.acquire_thread(agent, thread_key, cwd=cwd, fresh=fresh)
         await ctx.persist_step_thread(agent, thread)
 
         envelope, text, error = None, "", None
         pending, repairs, rounds = message, 0, 0
         while True:
-            turn = await agent.send_message(thread, pending)
+            turn = await agent.send_message(thread, self._turn(pending))
             text = turn.full_text
             if not turn.ok:
-                if self.node.get("fallback") and not using_fallback and is_limit_error(turn.error or "", text):
+                if fb and not using_fallback and is_limit_error(turn.error or "", text):
                     primary_error = turn.error or text or "Agent turn did not complete"
                     limited = ctx.variables.setdefault("_limited_backends", [])
                     if primary.role.backend not in limited:
                         limited.append(primary.role.backend)
-                    agent = await self._fallback_agent(ctx, primary)
+                    agent = await self._fallback_agent(ctx, primary, fb)
                     switch = {
                         "step": self.step_id,
                         "from": f"{primary.role.backend}/{primary.role.configured_model}",
@@ -458,7 +480,7 @@ class GraphNodeStep(Step):
                     logger.warning("Graph node %s switching from %s to %s: %s",
                                    self.step_id, switch["from"], switch["to"], primary_error)
                     using_fallback = True
-                    thread = await ctx.acquire_thread(agent, f"{self.thread_key}:fallback", cwd=cwd)
+                    thread = await ctx.acquire_thread(agent, f"{self.thread_key}:fallback", cwd=cwd, fresh=fresh)
                     await ctx.persist_step_thread(agent, thread)
                     edits = agent.role.sandbox != "read-only" and not self.caller
                     message = full_message + (checkout_instructions(ctx) if edits else "")
@@ -637,7 +659,9 @@ def preview_graph(graph: GraphDef, profiles: dict[str, Any], sample_task: str = 
         summarize = not advisor_of and node.id in sources
         requested = node.outputs + [PLAN_SUMMARY_KEY] if summarize and PLAN_SUMMARY_KEY not in node.outputs else node.outputs
         previews.append({
-            "node": node.id, "kind": node.kind, "profile": node.profile, "fallback": node.fallback,
+            "node": node.id, "kind": node.kind, "profile": node.profile,
+            "fallback": node_fallback(node.fallback, profiles[node.profile])
+            if node.kind == "agent" and node.profile in profiles else None,
             "routes": {} if advisor_of else routes(graph, node),
             "message": render_inbound(role=node.label or node.id,
                                       assignment=render_template(node.instructions, variables, {}) + (PLAN_SUMMARY_FORMAT if summarize else ""),

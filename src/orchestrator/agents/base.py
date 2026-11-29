@@ -21,11 +21,13 @@ logger = logging.getLogger(__name__)
 
 class AgentInput(str):
     """String compatible turn input with an originating message and task resources."""
-    def __new__(cls, text, message_id=None, attachments=None, public_text=None):
+    def __new__(cls, text, message_id=None, attachments=None, public_text=None, effort=None):
         value = super().__new__(cls, text)
         value.message_id = message_id
         value.attachments = attachments or []
         value.public_text = public_text
+        # Optional per-turn reasoning effort; backends without support ignore it.
+        value.effort = effort
         return value
 
     def with_manifest(self):
@@ -198,11 +200,15 @@ class Agent(ABC):
         resolver = getattr(self, 'attachment_resolver', None)
         if resolver and getattr(self, 'task_id', None):
             resources = await resolver(self.task_id)
+        # Step-supplied evidence (for example UX screenshots) travels with the turn.
+        resources = list(resources) + [a for a in getattr(message, 'attachments', [])
+                                       if a not in resources and a.get('step_evidence')]
         message_id = getattr(message, 'message_id', None)
         if not message_id and getattr(self, 'store', None) and getattr(self, 'task_id', None):
             latest = await self.store.one('SELECT message_id FROM task_messages WHERE task_id=? ORDER BY created_at DESC LIMIT 1', (self.task_id,))
             message_id = latest['message_id'] if latest else None
-        value = AgentInput(str(message), message_id, resources, getattr(message, 'public_text', None))
+        value = AgentInput(str(message), message_id, resources, getattr(message, 'public_text', None),
+                           getattr(message, 'effort', None))
         try:
             await self.validate_attachment_input(value)
         except Exception as exc:

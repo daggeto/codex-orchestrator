@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Bot, Eye, Pencil, Shield, ShieldAlert } from 'lucide-react';
 import { BuilderAssistant } from '../components/BuilderAssistant';
+import { FallbackFields, describeFallback, initialFallback, profileFallback } from '../components/FallbackFields';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, get, post, send } from '../api';
 import { useResource } from '../useResource';
@@ -9,13 +10,13 @@ import { Button } from '../components/ui/Button';
 import { Disclosure } from '../components/ui/Disclosure';
 import { PageHeader } from '../components/ui/PageHeader';
 import { NativeSelect } from '../components/ui/primitives/native-select';
-import type { AgentProfile, BuilderProposal, JsonSchema, ProfileConfig, ProfileRevision, ProviderInfo } from '../types';
+import type { AgentProfile, BuilderProposal, FallbackConfig, JsonSchema, ProfileConfig, ProfileRevision, ProviderInfo } from '../types';
 
 const blank = (provider: string): ProfileConfig => ({
   name: '', backend: provider, description: '', system_prompt: '', model: null, effort: null,
   sandbox: 'workspace-write', approval_policy: 'on-failure', max_threads: 5, max_turn_seconds: 0,
   max_tokens_per_turn: null, features: {}, config_overrides: {}, tags: [], provider_options: {},
-  claude_flags: [], mcp_config: null,
+  claude_flags: [], mcp_config: null, fallback: null,
 });
 
 export function AgentProfilesPage() {
@@ -138,6 +139,8 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
       </div>
     </fieldset>
 
+    <FallbackSection draft={draft} providers={providers} onChange={fallback => update({ fallback })} />
+
     <fieldset className="builder-section">
       <legend>What it may do</legend>
       <div className="choice-grid" role="radiogroup" aria-label="Permissions">
@@ -186,12 +189,29 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
   </div>;
 }
 
+function FallbackSection({ draft, providers, onChange }: { draft: ProfileConfig; providers: ProviderInfo[]; onChange: (fallback: FallbackConfig | null) => void }) {
+  const mode = draft.fallback?.enabled === false ? 'off' : draft.fallback?.provider ? 'custom' : 'auto';
+  const builtIn = providers.find(item => item.id === draft.backend)?.default_fallback || null;
+  return <fieldset className="builder-section">
+    <legend>Fallback</legend>
+    <p className="section-hint">If this agent hits a usage or rate limit in a workflow builder workflow, the step runs again once on this model. Nodes can override it.</p>
+    <div className="segmented" role="radiogroup" aria-label="Fallback">
+      <button type="button" role="radio" aria-checked={mode === 'auto'} onClick={() => onChange(null)}>Automatic</button>
+      <button type="button" role="radio" aria-checked={mode === 'custom'} onClick={() => mode !== 'custom' && onChange(initialFallback(draft.backend, providers))}>Custom</button>
+      <button type="button" role="radio" aria-checked={mode === 'off'} onClick={() => onChange({ enabled: false })}>Off</button>
+    </div>
+    {mode === 'auto' && <small>{builtIn ? `Switches to ${describeFallback(profileFallback(draft, providers), providers)}.` : 'This provider has no built-in fallback, so limits stop the step.'}</small>}
+    {mode === 'off' && <small>Limits stop the step. Workflow nodes can still set their own fallback.</small>}
+    {mode === 'custom' && draft.fallback && <FallbackFields idPrefix="profile" value={draft.fallback} providers={providers} onChange={onChange} />}
+  </fieldset>;
+}
+
 function ProfileSummary({ config }: { config: ProfileConfig }) {
   return <div className="proposal-body">
     <p><strong>{config.name}</strong>{config.description && <> · {config.description}</>}</p>
     <div className="chip-row static">
       <span className="chip">{config.backend}</span><span className="chip">{config.model || 'default model'}</span>
-      <span className="chip">{config.effort || 'auto effort'}</span><span className="chip">{sandboxInfo[config.sandbox]?.label || config.sandbox}</span>
+      <span className="chip">{config.effort || 'auto effort'}</span>{config.fallback?.provider && <span className="chip">fallback {config.fallback.provider} · {config.fallback.model}</span>}<span className="chip">{sandboxInfo[config.sandbox]?.label || config.sandbox}</span>
       {config.tags?.map(tag => <span className="chip" key={tag}>#{tag}</span>)}
     </div>
     {config.system_prompt && <details><summary>Instructions</summary><pre className="workflow-preview">{config.system_prompt}</pre></details>}

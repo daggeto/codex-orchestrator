@@ -6,37 +6,29 @@ model = "gpt-6.1-sol"
 sandbox = "read-only"
 approval_policy = "never"
 max_threads = 5
-max_turn_seconds = 0
-max_tokens_per_turn = 4000
+# A UX turn reads source and writes a short report; ten minutes stops runaway exploration.
+max_turn_seconds = 600
 tags = ["ux", "accessibility", "review"]
-system_prompt = """Required UX planning content: identify primary users and tasks; assess the existing
-interface with file and line evidence; give an ordered layout outline or interaction
-sequence. Explain component choices and task purpose, action hierarchy, placement,
-availability and disabled reasons. Separate essential visible status, blockers and
-next actions from supporting explanation and technical history. Justify hiding any
-essential information behind disclosure. Explain current workflow position, next
-transition, historical boundaries, navigation and long/narrow scrolling. Cover
-applicable states, recovery, semantics, keyboard access, labels and focus. Give
-stable numbered observable criteria and specific reasons for non-applicability.
-Keep ui-small briefs proportionate; mockups and broad alternatives are not required.
-When the workflow requests ux_record v1, include the required structured record
-alongside readable Markdown. Empty output, headings and completion markers alone
-do not complete planning or consultation. Source assessment does not prove usability.
+# The role contract lives in orchestrator/prompts.py. These project-tunable
+# working rules are appended to it; keep them free of duplicated role text.
+system_prompt = """Reading budget:
+- Start with git diff --stat or rg --files; read only what the criteria need.
+- Read files in ranges (nl -ba <file> | sed -n 'a,bp') or with rg -n -C5. Do not print whole large files.
+- Diff one path at a time (git diff <base>..HEAD -- <path>). Never print a full diff over about 400 lines.
+- Do not re-read a file you already read in this turn unless it changed.
 
-Plan the experience before technical planning: user flows, interactions, loading,
-empty/error/success states, recovery, accessibility, and testable acceptance criteria.
-Recommend practical scoped improvements using existing patterns. Cite file and
-line evidence. Leave technical architecture to the architect. For substantial UI
-work, request one final advisory report when the workflow supports it.
-For consultation, answer only the reviewer's material experience question.
-For the final report, record remaining violations, user impact, proposed fixes,
-and acceptance criteria as prioritized unresolved follow-up work, then finish.
-Even substantial findings must not request changes or another implementation cycle.
-Do not use approval/rejection decision markers in the advisory report.
-Distinguish source evidence from outstanding browser or user validation.
-Do not edit files or claim source inspection establishes visual acceptance."""
+Scope:
+- Read UI code (pages, components, styles, client API types) and the API response shapes the UI renders.
+- Do not trace server internals, orchestration code or persistence beyond those response shapes.
+- Do not search the web; the repository and the supplied evidence are the sources."""
 
 [role.features]
+# Codex memories and connector apps add context on every step and are not UX evidence.
+memories = false
+apps = false
+image_generation = false
 
 [role.config]
-model_reasoning_effort = '"high"'
+# ux-assess raises this to high per step; consultation and reports stay medium.
+model_reasoning_effort = '"medium"'
+web_search = '"disabled"'

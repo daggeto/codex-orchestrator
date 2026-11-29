@@ -16,6 +16,7 @@ from orchestrator.state.models import now
 from orchestrator.workflows.graph import GraphError, compile_graph, parse_graph, preview_graph, validate_graph
 
 logger = logging.getLogger(__name__)
+_INHERIT_MARKER = "workflow_fallbacks_inherit"
 
 
 class Conflict(Exception):
@@ -48,40 +49,47 @@ class WorkflowDefService:
         return graph, errors
 
     async def seed_defaults(self) -> None:
-        """Create the feedback graph once. A user edit or deletion is never overwritten."""
+        """Create each default graph once. A user edit or deletion is never overwritten."""
+        from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
         from orchestrator.workflows.feedback import FEEDBACK_GRAPH
-        name = FEEDBACK_GRAPH['name']
-        if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
-            return
-        graph, errors = self.check(FEEDBACK_GRAPH)
-        if errors:
-            logger.warning("Default workflow %s was not seeded: %s", name, errors)
-            return
-        stamp, data = now(), graph.to_dict()
-        await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
-                               (name, json.dumps(data), stamp, stamp))
-        await self._revision(name, 1, data)
+        for default in (FEEDBACK_GRAPH, FEATURE_LITE_GRAPH):
+            name = default['name']
+            if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
+                continue
+            graph, errors = self.check(default)
+            if errors:
+                logger.warning("Default workflow %s was not seeded: %s", name, errors)
+                continue
+            stamp, data = now(), graph.to_dict()
+            await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
+                                   (name, json.dumps(data), stamp, stamp))
+            await self._revision(name, 1, data)
 
-    async def apply_default_fallbacks(self) -> None:
-        """Fill absent fallback keys; explicit null preserves a user's opt-out."""
+    async def inherit_profile_fallbacks(self) -> None:
+        """Once, drop node fallbacks that startup filled with the built-in default.
+
+        Those nodes then follow their agent profile's fallback. Explicit null
+        opt-outs and fallbacks that differ from the default are kept."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_INHERIT_MARKER,)):
+            return await self.reload()
         rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL")
         for row in rows:
             data = row["definition"]
             changed = False
             for node in data.get("nodes", []):
-                if node.get("kind", "agent") != "agent" or "fallback" in node:
-                    continue
                 role = self.orch.roles.get(node.get("profile"))
-                if role is None:
+                if role is None or not isinstance(node.get("fallback"), dict):
                     continue
-                node["fallback"] = default_fallback(role)
-                changed = True
+                if node["fallback"] == default_fallback(role):
+                    del node["fallback"]
+                    changed = True
             if changed:
                 version = row["version"] + 1
                 await self.store.write(
                     "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
                     (json.dumps(data), version, now(), row["name"]))
                 await self._revision(row["name"], version, data)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_INHERIT_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:

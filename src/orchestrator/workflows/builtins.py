@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from orchestrator.workflows.engine import Workflow
-from orchestrator.workflows.feature_lite import feature_lite_workflow
 from orchestrator.workflows.plan_approval import PLAN_READING_FORMAT, PlanApprovalStep
 from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep, FeatureApplicabilityStep
 from orchestrator.workflows.merge_request import CreateMergeRequestStep, PrepareMergeRequestStep, PrepareWorktreeStep, VerifyMergeRequestStep
@@ -12,6 +11,7 @@ from orchestrator.workflows.pr_completion import (
     PublishCompletionStep, RepairCompletionStep,
 )
 from orchestrator.workflows.validation import FinalValidationStep, DEFER_CHECKS
+from orchestrator.workflows.ux_evidence import REPORT_FORMAT, UXCaptureStep, UXReportStep
 from orchestrator.workflows.steps import (
     AssignStep,
     GateStep,
@@ -101,16 +101,14 @@ def _feature_workflow() -> Workflow:
                 message_template=(
                     "Plan the user experience before technical planning.\n\n"
                     "Feature: {task_description}\nWorking directory: {cwd}\n\n"
-                    "Trace existing flows and contracts. Define the smallest practical user flow, "
-                    "interactions, loading/empty/error/success states, recovery, accessibility, "
-                    "and numbered UX acceptance criteria with file and line evidence. "
-                    "Own experience decisions; leave implementation architecture to the architect. "
-                    "Separate source findings from assumptions and outstanding browser/user validation. "
+                    "Trace the affected screens and the API response shapes they render. Define the "
+                    "smallest practical user flow, its states and recovery, accessibility, and "
+                    "numbered observable UX acceptance criteria with file:line evidence. "
                     "For backend-only work, give a brief applicability assessment without inventing UI work. "
-                    "For a substantial UI/visual redesign, include the standalone marker "
-                    "FINAL_UX_REVIEW_REQUIRED to request one final advisory report after code approval. "
-                    "Routine or backend-only changes do not need that pass."
-                ), cwd="{cwd}", output_key="ux_assessment",
+                    "For a substantial UI/visual change, include the standalone marker "
+                    "FINAL_UX_REVIEW_REQUIRED to request one final advisory report with screenshots "
+                    "after code approval. Routine or backend-only changes do not need that pass."
+                ), cwd="{cwd}", output_key="ux_assessment", effort="high",
             ),
             AssignStep(
                 step_id="plan", name="Technical Planning", role="architect",
@@ -189,12 +187,14 @@ def _feature_workflow() -> Workflow:
                 step_id="ux-consult", name="UX Consultation", role="senior-ux-designer",
                 message_template=(
                     "Answer the reviewer's specific experience question.\n"
-                    "Request: {task_description}\nUX plan: {ux_assessment}\nTechnical plan: {plan}\n"
-                    "Implementation: {implementation}\nReviewer question: {review_text}\n"
+                    "Request: {task_description}\nUX plan: {ux_assessment}\n"
+                    "Reviewer question: {review_text}\n"
+                    "Inspect only the code the question concerns (git diff {task_baseline}..HEAD -- <paths>). "
                     "Give a scoped decision, tradeoffs, and updated acceptance criteria. "
                     "Do not edit files or request a new workflow cycle. The reviewer consumes "
                     "your advice and owns the next implementation decision."
                 ), cwd="{cwd}", output_key="ux_consultation", next_step="review", stable_snapshot=True,
+                fresh_thread=True,
             ),
             AssignStep(
                 step_id="architect-consult", name="Architecture Consultation", role="architect",
@@ -209,27 +209,25 @@ def _feature_workflow() -> Workflow:
             ),
             GateStep(
                 step_id="final-ux-gate", name="Final UX Report Selection",
-                condition_key="ux_final_required", on_true="ux-report", on_false="done",
+                condition_key="ux_final_required", on_true="ux-capture", on_false="done",
             ),
-            ReviewStep(
+            UXCaptureStep(step_id="ux-capture", name="Capture UX Evidence", next_step="ux-report"),
+            UXReportStep(
                 step_id="ux-report", name="Final UX Report (Advisory)", role="senior-ux-designer",
                 review_template=(
-                    "Provide ONE final advisory UX report after code approval.\n\n"
-                    "Feature: {task_description}\nUX plan: {ux_assessment}\nTechnical plan: {plan}\n"
-                    "Implementation: {source}\nFiles changed: {implementation_files}\n"
-                    "Code review: {review_text}\n\n"
+                    "Write ONE final advisory UX report for the approved implementation.\n\n"
+                    "Feature: {task_description}\n"
+                    "UX acceptance criteria:\n{ux_criteria}\n\n"
+                    "Files changed: {implementation_files}\n"
+                    "{ux_capture_summary}\n\n"
                 ) + diff_scope + (
-                    "Inspect the agreed experience and cite file/line, affected task, user impact, "
-                    "suggested fix, and acceptance criterion for remaining violations. "
-                    "Record even substantial problems as prioritized unresolved follow-up work in "
-                    "this report, then finish. Do not edit files, request changes, start another "
-                    "cycle, or use approval/rejection decision markers. Findings are advisory and "
-                    "do not block workflow completion or publication. Backend-only work needs a "
-                    "brief applicability assessment. Distinguish source evidence from outstanding "
-                    "visual, keyboard, responsive, and user validation. Do not run browser checks "
-                    "or claim source alone establishes usability."
-                ), source_key="implementation", output_namespace="ux_report", advisory=True,
-                on_approve="done", on_reject="done",
+                    "Start from git diff --stat, then read only the UI files and API types the "
+                    "criteria concern. Use the screenshots for layout, hierarchy, copy, states and "
+                    "narrow-width behaviour; use source for semantics, focus and keyboard handling. "
+                    "Report every criterion. Findings are advisory: they do not block completion "
+                    "or publication and do not start another cycle.\n\n"
+                ) + REPORT_FORMAT.replace("{", "{{").replace("}", "}}"), source_key="implementation", output_namespace="ux_report",
+                on_approve="done", on_reject="done", effort="medium",
             ),
             FeatureSummaryStep(step_id="done", name="Completion Report"),
             CreateMergeRequestStep(step_id="create-mr", name="Create Draft PR/MR"),
@@ -478,6 +476,7 @@ def ui_small_workflow():
                                      source_revision_count=0)
     for i, step in enumerate(workflow.steps):
         if step.step_id == 'ux-assess':
+            step.effort = 'medium'
             step.message_template += ('\nKeep this brief: existing pattern, proposed change, and acceptance criteria. '
                                       'No broad redesign. Keep the required proposal within small-task rules. '
                                       'Put optional features or work exceeding those rules in separate follow-up suggestions. '
@@ -509,7 +508,7 @@ def backend_feature_workflow():
     workflow = _feature_workflow()
     workflow.name = 'backend-feature'
     workflow.description = 'Backend feature: architecture plan → implement ⇄ reviewer approval → final checks → optional publication'
-    workflow.steps = [s for s in workflow.steps if s.step_id not in {'ux-assess', 'ux-consult', 'ux-report', 'final-ux-gate'}]
+    workflow.steps = [s for s in workflow.steps if s.step_id not in {'ux-assess', 'ux-consult', 'ux-capture', 'ux-report', 'final-ux-gate'}]
     workflow.initial_variables['ux_assessment'] = 'Backend task: reviewer applicability assessment is required before edits; material UX decisions require scope recovery.'
     for step in workflow.steps:
         if isinstance(step, AssignStep):
@@ -530,14 +529,14 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
     "ui-small": ui_small_workflow(),
     "backend-feature": backend_feature_workflow(),
     "feature": feature_workflow(),
-    "feature-lite": feature_lite_workflow(),
     "bugfix": bugfix_workflow(),
     "review": review_workflow(),
     "research": research_workflow(),
     "pr-completion": pr_completion_workflow(),
 }
 
-# Approved feedback runs the editable 'feedback' graph workflow (see workflow_defs).
+# Approved feedback runs the editable 'feedback' graph workflow and feature-lite is an
+# editable graph too; both are seeded by workflow_defs.
 
 
 from orchestrator.workflows.steps import Step, StepResult

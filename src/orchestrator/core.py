@@ -150,7 +150,7 @@ class Orchestrator:
     async def _load_custom_workflows(self):
         """Seed default graphs, then compile web-built graph workflows stored in the database."""
         await self.workflow_defs.seed_defaults()
-        await self.workflow_defs.apply_default_fallbacks()
+        await self.workflow_defs.inherit_profile_fallbacks()
 
     # ── Agent Management ────────────────────────────────────────────────
 

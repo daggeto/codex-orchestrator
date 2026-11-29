@@ -113,6 +113,11 @@ class FeatureSummaryStep(Step):
                            ("ux_report_text", "Final UX report (advisory; no revision cycle)")):
             if v.get(key):
                 sections.append(label + ":\n" + v[key])
+        if v.get("ux_followups"):
+            sections.append("UX follow-up work to schedule (" + str(len(v["ux_followups"])) + "):\n" + "\n".join(
+                f"- [{f.get('priority', 'P?')}] {f.get('criterion', '')} {f['issue']}"
+                + (f" ({f['location']})" if f.get('location') else "") + (f" Fix: {f['fix']}" if f.get('fix') else "")
+                for f in v["ux_followups"]))
         if v.get("ux_report_status") == "unavailable":
             sections.append("Final UX report was selected but unavailable; advisory UX assessment remains outstanding.")
         elif not v.get("ux_report_text"):

@@ -1,18 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router';
-import { useAppearance } from '../appearance';
 import { useIsMobile } from '../hooks/use-mobile';
 import { FeedbackWidget } from './FeedbackWidget';
 import { UsageWidget } from './UsageWidget';
-import { BackendControls } from './BackendControls';
+import { ShellMenu } from './ShellMenu';
 import { RepositorySidebar } from './RepositorySidebar';
 import { Button } from './ui/Button';
 import { Sidebar, SidebarProvider } from './ui/primitives/sidebar';
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from './ui/primitives/sheet';
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { theme, toggleTheme } = useAppearance();
   const location = useLocation();
   const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
@@ -33,8 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="app-body">
         <div className="shell-toolbar"><SheetTrigger ref={trigger} render={<Button className="mobile-menu" />} onClick={() => { destination.current = false; }}>Open navigation</SheetTrigger>
           <span className="shell-context">Workspace / <strong>{location.pathname === '/monitor' ? 'Service monitor' : 'Orchestrator'}</strong></span>
-          <BackendControls />
-          <Button onClick={toggleTheme} aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</Button>
+          <ShellMenu />
         </div>
         <main id="page-content" className="repository-content" tabIndex={-1}>{children}</main>
       </div>

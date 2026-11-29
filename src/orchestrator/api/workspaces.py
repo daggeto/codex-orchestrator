@@ -5,6 +5,7 @@ from orchestrator.api.filesystem import permitted
 from orchestrator.api.tasks import body
 from orchestrator.api.submissions import own_task
 import asyncio
+import sys
 
 
 async def repositories(request):
@@ -51,6 +52,44 @@ async def detail(request):
     record['available'] = Path(record['path']).is_dir()
     record['archive'] = await store.one('SELECT * FROM archives WHERE workspace_id=? ORDER BY created_at DESC LIMIT 1', (wid,))
     return web.json_response({'workspace': record})
+
+
+ITERM_SCRIPT = '''on run argv
+    set target to item 1 of argv
+    tell application "iTerm2"
+        activate
+        if (count of windows) = 0 then
+            create window with default profile
+        else
+            tell current window to create tab with default profile
+        end if
+        tell current session of current window to write text "cd " & quoted form of target
+    end tell
+end run'''
+
+
+async def open_terminal(request):
+    """Open an iTerm2 tab in the workspace checkout. The path comes from the store, never the client."""
+    wid = request.match_info['workspace_id']
+    record = await request.app['orch'].store.one('SELECT path FROM workspaces WHERE workspace_id=?', (wid,))
+    if not record:
+        raise LookupError('Workspace not found')
+    if sys.platform != 'darwin':
+        raise ValueError('Opening iTerm2 is only supported on macOS.')
+    if not Path(record['path']).is_dir():
+        raise ValueError('The workspace checkout no longer exists.')
+    process = await asyncio.create_subprocess_exec(
+        'osascript', '-e', ITERM_SCRIPT, record['path'],
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+    try:
+        _, stderr = await asyncio.wait_for(process.communicate(), 15)
+    except asyncio.TimeoutError:
+        process.kill()
+        await process.wait()
+        raise ValueError('iTerm2 did not respond. Check that it is installed and allow automation access if macOS asks.')
+    if process.returncode != 0:
+        raise ValueError(f'Could not open iTerm2: {stderr.decode().strip() or "osascript failed"}')
+    return web.json_response({'opened': True})
 
 
 async def archived_workspaces(request):
@@ -182,6 +221,7 @@ def register(app):
     app.router.add_get('/api/navigation', navigation)
     app.router.add_get('/api/workspaces/archived', archived_workspaces)
     app.router.add_get('/api/workspaces/{workspace_id}', detail)
+    app.router.add_post('/api/workspaces/{workspace_id}/terminal', open_terminal)
     app.router.add_get('/api/workspaces/{workspace_id}/archive', archive_status)
     app.router.add_get('/api/repositories', repositories)
     app.router.add_post('/api/repositories', register_repository)

@@ -45,6 +45,9 @@ class RoleConfig:
     # Resource limits
     max_turn_seconds: int = 0  # Zero disables the elapsed-time limit.
     max_tokens_per_turn: int | None = None
+    # Provider-limit fallback: None = built-in default, {"enabled": False} = off,
+    # or {"provider", "model", "effort"}. See orchestrator.fallback.
+    fallback: dict[str, Any] | None = None
 
     @property
     def provider(self) -> str:

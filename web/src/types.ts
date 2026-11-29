@@ -36,12 +36,16 @@ export interface ProviderInfo {
   id: string; display_name: string; available: boolean;
   capabilities: { resume_threads: boolean; fork_threads: boolean; images: boolean; reasoning_effort_levels: string[]; sandbox_modes: string[]; approval_modes: string[]; needs_port: boolean };
   models: { id: string; label: string }[]; settings_schema: JsonSchema;
+  default_fallback: { provider: string; model: string } | null;
 }
+/** Provider-limit fallback. On a profile, null means the built-in default and `enabled: false` turns it off. */
+export interface FallbackConfig { provider?: string; model?: string | null; effort?: string | null; enabled?: false }
 export interface ProfileConfig {
   name: string; backend: string; description: string; system_prompt: string; model: string | null; effort: string | null;
   sandbox: string; approval_policy: string; max_threads: number; max_turn_seconds: number; max_tokens_per_turn: number | null;
   features: Record<string, boolean>; config_overrides: Record<string, unknown>; tags: string[];
   provider_options: Record<string, unknown>; claude_flags: string[]; mcp_config: string | null;
+  fallback?: FallbackConfig | null;
 }
 export interface AgentProfile { name: string; provider: string; config: ProfileConfig; source: 'seed' | 'user'; version: number; updated_at: string; created_at: string; has_seed: boolean; diverged: boolean }
 export interface ProfileRevision { version: number; source: string; created_at: string; config: ProfileConfig }
@@ -170,14 +174,14 @@ export interface TaskMessage {
   attachment_ids: string[]; delivery_state: string;
 }
 
-export interface GraphNode { id: string; label: string; kind: 'agent' | 'human'; profile: string | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number } }
+export interface GraphNode { id: string; label: string; kind: 'agent' | 'human'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
 export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string }
 export interface GraphDefinition { name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
 export interface GraphProblem { path: string; message: string }
 export interface StoredWorkflow { name: string; definition: GraphDefinition; version: number; updated_at: string; created_at: string; runnable: boolean; errors: GraphProblem[] }
 export interface SystemWorkflow { name: string; description: string; required_roles: string[] }
 export interface WorkflowMeta { statuses: string[]; relations: { id: string; label: string; description: string }[]; template_variables: string[] }
-export interface NodePreview { node: string; kind: string; profile: string | null; routes: Record<string, string>; message: string }
+export interface NodePreview { node: string; kind: string; profile: string | null; fallback?: FallbackConfig | null; routes: Record<string, string>; message: string }
 export interface BuilderMessage { role: 'user' | 'assistant'; content: string; proposal?: BuilderProposal | null; problems?: GraphProblem[]; applied?: boolean; error?: boolean }
 export interface BuilderProposal { profile?: ProfileConfig; workflow?: GraphDefinition; profiles?: ProfileConfig[] }
 export interface BuilderReply { reply: string; proposal: BuilderProposal | null; problems: GraphProblem[] }

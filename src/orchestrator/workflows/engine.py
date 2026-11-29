@@ -83,9 +83,15 @@ class WorkflowContext:
         self._persist_revision = timestamp
         self._persist_generation = record.state.get('_operation_generation')
 
-    async def acquire_thread(self, agent, step_id, cwd=None, model=None):
+    async def acquire_thread(self, agent, step_id, cwd=None, model=None, fresh=False):
         # Role identity survives replacement of a stopped backend process.
         key = f"{agent.role.name}:{agent.role.backend}:{step_id}"
+        if fresh:
+            # One conversation per step attempt: earlier rounds' tool output
+            # would otherwise be resent on every later model call. Step
+            # messages carry the saved plan and prior results.
+            self._threads.pop(key, None)
+            self._attached.discard(key)
         thread = self._threads.get(key)
         if thread and key not in self._attached:
             from orchestrator.providers import get_provider

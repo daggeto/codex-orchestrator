@@ -131,6 +131,15 @@ def reviewer_criteria(variables) -> str:
     return "\n\n" + "\n\n".join(sections)
 
 
+def turn_input(message, step, evidence=None):
+    """Attach optional per-step reasoning effort and image evidence to a turn."""
+    effort = getattr(step, 'effort', None)
+    if not effort and not evidence:
+        return message
+    from orchestrator.agents.base import AgentInput
+    return AgentInput(message, attachments=evidence, effort=effort)
+
+
 class AssignStep(Step):
     """Assign a task to an agent and collect the response."""
 
@@ -145,11 +154,15 @@ class AssignStep(Step):
         next_step: str | None = None,
         stable_snapshot: bool = False,
         thread_key: str | None = None,
+        effort: str | None = None,
+        fresh_thread: bool = False,
         **kwargs,
     ):
         super().__init__(step_id, **kwargs)
         self.role = role
         self.message_template = message_template
+        self.effort = effort
+        self.fresh_thread = fresh_thread
         self.cwd = cwd
         self.model = model
         self.output_key = output_key
@@ -229,10 +242,11 @@ class AssignStep(Step):
             return StepResult(success=False, error=str(exc))
         if before:
             message += committed_source_instructions(before)
-        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id, cwd=cwd, model=self.model)
+        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id, cwd=cwd,
+                                          model=self.model, fresh=getattr(self, 'fresh_thread', False))
 
         await ctx.persist_step_thread(agent, thread)
-        result = await agent.send_message(thread, message, model=self.model)
+        result = await agent.send_message(thread, turn_input(message, self), model=self.model)
         if not result.ok:
             return StepResult(success=False, output={self.output_key: result.full_text}, error=result.error or "Agent turn did not complete")
 
@@ -287,11 +301,15 @@ class ReviewStep(Step):
         strict_decision: bool = False,
         advisory: bool = False,
         thread_key: str | None = None,
+        effort: str | None = None,
+        fresh_thread: bool = False,
         **kwargs,
     ):
         super().__init__(step_id, **kwargs)
         self.role = role
         self.review_template = review_template
+        self.effort = effort
+        self.fresh_thread = fresh_thread
         self.source_key = source_key
         self.approve_keyword = approve_keyword
         self.reject_keyword = reject_keyword
@@ -327,6 +345,10 @@ class ReviewStep(Step):
         result = await self._execute(ctx)
         return await finish_attempt(ctx, projection, 'review_mapping', attempt, result)
 
+    def evidence(self, ctx: WorkflowContext) -> list[dict[str, Any]]:
+        """Step-owned image evidence delivered with the review turn."""
+        return []
+
     async def _execute(self, ctx: WorkflowContext) -> StepResult:
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
@@ -343,7 +365,8 @@ class ReviewStep(Step):
             if ctx.variables.get('_ux_policy_version') == VERSION:
                 message += protocol('review_mapping') + handoff(ctx)
 
-        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id, cwd=ctx.variables.get("cwd"))
+        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id,
+                                          cwd=ctx.variables.get("cwd"), fresh=getattr(self, 'fresh_thread', False))
 
         reviewed = {}
         if ctx.variables.get("task_worktree"):
@@ -356,7 +379,7 @@ class ReviewStep(Step):
             except (OSError, RuntimeError, ValueError) as exc:
                 return StepResult(success=False, error=str(exc))
         await ctx.persist_step_thread(agent, thread)
-        result = await agent.send_message(thread, message)
+        result = await agent.send_message(thread, turn_input(message, self, self.evidence(ctx)))
         if reviewed:
             try:
                 if await task_snapshot(ctx, committed_only=True) != reviewed[f"{self.output_namespace}_commit"]:

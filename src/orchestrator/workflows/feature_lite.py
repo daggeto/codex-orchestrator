@@ -1,13 +1,11 @@
-"""MVP planning and implementation with a single, non-blocking source report."""
+"""Seed for the editable feature-lite graph: MVP planning, one implementation,
+an advisory source review and a human acceptance step. Local only."""
 from __future__ import annotations
 
-from orchestrator.workflows.engine import Workflow
-from orchestrator.workflows.merge_request import PrepareWorktreeStep
-from orchestrator.workflows.plan_approval import PLAN_READING_FORMAT, PlanApprovalStep
-from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot
+FEATURE_LITE_WORKFLOW = 'feature-lite'
 
 MANUAL_ONLY = (
-    '\nDo not run tests, typecheck, lint, builds, browser checks, or install dependencies. '
+    '\n\nDo not run tests, typecheck, lint, builds, browser checks, or install dependencies. '
     'Manual acceptance is pending. Do not push, publish, merge, or restart services.'
 )
 MVP_BRIEF = (
@@ -16,84 +14,102 @@ MVP_BRIEF = (
     'and deferred improvements. Mocks or disposable shortcuts must be explicitly '
     'disclosed for developer approval. Keep the plan concise and source-grounded. '
     'Do not make optional polish or future extensibility prerequisites. '
-    'Do not edit files.\nRequest: {task_description}\nCheckout: {cwd}\n'
+    'Do not edit files.\n\nRequest: {{task}}\nCheckout: {{cwd}}\n\n'
 )
 ADVISORY_REVIEW = (
     'You provide one advisory source review for feature-lite. Inspect the committed '
     'task diff and relevant dependencies for correctness, security, data loss, '
     'regressions and usability against the approved MVP criteria. Report broken '
     'criteria and serious risks first, with file/line evidence and impact. Separate '
-    'polish and future improvements. Do not grant or deny approval, use approval '
-    'markers, edit files, request specialist consultation, or initiate repairs. '
-    'All findings are unresolved follow-up work for the developer to select.'
-) + MANUAL_ONLY
+    'polish and future improvements. Do not grant or deny approval, edit files, '
+    'request specialist consultation, or initiate repairs. All findings are '
+    'unresolved follow-up work for the developer to select.'
+)
 
-
-class LiteImplementation(AssignStep):
-    async def execute(self, ctx):
-        result = await super().execute(ctx)
-        if result.success and result.output[self.output_key].strip().splitlines()[-1:] != ['FEATURE_LITE_DELIVERED']:
-            return StepResult(False, output=result.output,
-                              error='Implementation did not confirm delivery; inspect its report before retrying.')
-        return result
-
-
-class LiteSummary(Step):
-    async def execute(self, ctx):
-        v = ctx.variables
-        try:
-            if not v.get('implementation') or not v.get('advisory_report', '').strip():
-                raise ValueError('Implementation and advisory review reports are required')
-            head = await task_snapshot(ctx, committed_only=True)
-            if not head or head != v.get('advisory-review_commit') or head != v.get('task_commit'):
-                raise ValueError('Task commit changed; advisory report is stale')
-        except (ValueError, OSError, RuntimeError) as exc:
-            return StepResult(False, error=str(exc))
-        report = v['implementation'].rstrip().removesuffix('FEATURE_LITE_DELIVERED').rstrip()
-        return StepResult(True, output={'summary': '\n\n'.join([
-            'Implementation delivered; manual acceptance pending.', report,
-            'Advisory source review (findings remain unresolved):\n' + v['advisory_report'],
-            'Source approval was not requested. Automated checks and browser acceptance were not performed. '
-            'Use the manual acceptance steps in the implementation report. '
-            'Choose any follow-up fixes explicitly; no repairs or publication were started.',
-        ])}, next_step='__end__')
-
-
-def feature_lite_workflow():
-    return Workflow(
-        name='feature-lite',
-        description='MVP: UX brief → technical plan → developer approval → implement → one advisory review → manual acceptance; local only',
-        initial_variables={'_requires_plan_approval': True},
-        role_overrides={'reviewer': {'system_prompt': ADVISORY_REVIEW, 'sandbox': 'read-only'}},
-        steps=[
-            PrepareWorktreeStep(step_id='prepare-worktree', name='Prepare Task Worktree'),
-            AssignStep(step_id='ux-assess', name='MVP UX Brief', role='senior-ux-designer',
-                       message_template=MVP_BRIEF + 'Own the user flow and experience criteria. '
-                       'For backend work describe relevant user impact without inventing UI work.'
-                       + MANUAL_ONLY + PLAN_READING_FORMAT, output_key='ux_assessment'),
-            AssignStep(step_id='plan', name='MVP Technical Plan', role='architect',
-                       message_template=MVP_BRIEF + 'UX brief: {ux_assessment}\n'
-                       'Consolidate UX decisions into a feasible technical plan with contracts, '
-                       'data changes, essential safety constraints and manual acceptance steps. '
-                       'Respect the original request and identify any deviations.'
-                       + MANUAL_ONLY + PLAN_READING_FORMAT, output_key='plan'),
-            PlanApprovalStep(step_id='plan-approval', name='Developer Plan Approval',
-                             author_role='architect', sources=['ux_assessment', 'plan'],
-                             targets={'ux-assess': 'UX planning', 'plan': 'Architect'}, next_step='implement'),
-            LiteImplementation(step_id='implement', name='MVP Implementation', role='implementer',
-                message_template='Implement the approved MVP slice once using existing patterns. '
-                'Request: {task_description}\nUX brief: {ux_assessment}\nTechnical plan: {plan}\n'
-                'Preserve unrelated edits and commit all task changes in the selected checkout. '
-                'If unable to deliver, explain the blocker without claiming delivery. '
-                'Report the commit, built behavior, exclusions, shortcuts, checks not run, '
-                'and short manual acceptance steps including essential failure cases. '
-                'Do not silently expand scope. When delivered, end with a standalone '
-                'FEATURE_LITE_DELIVERED line.' + MANUAL_ONLY, output_key='implementation'),
-            AssignStep(step_id='advisory-review', name='Advisory MVP Review', role='reviewer',
-                message_template=ADVISORY_REVIEW + '\nRequest: {task_description}\n'
-                'UX brief: {ux_assessment}\nTechnical plan: {plan}\nImplementation: {implementation}\n'
-                'Inspect git diff {task_baseline}..HEAD in {cwd}.',
-                output_key='advisory_report', stable_snapshot=True),
-            LiteSummary(step_id='done', name='Manual Acceptance Handoff'),
-        ],
-    )
+# Seed for the editable feature-lite graph. Node profiles are repository roles.
+FEATURE_LITE_GRAPH = {
+    'name': FEATURE_LITE_WORKFLOW,
+    'description': 'MVP: UX brief, technical plan, developer approval, implement, one advisory review, '
+                   'then human acceptance. Local only; never publishes.',
+    'entry': 'ux',
+    'max_iterations': 30,
+    'prepare_worktree': True,
+    'nodes': [
+        {'id': 'ux', 'label': 'MVP UX Brief', 'kind': 'agent', 'profile': 'senior-ux-designer',
+         'instructions': MVP_BRIEF + 'Own the user flow and experience criteria. '
+            'For backend work describe relevant user impact without inventing UI work.' + MANUAL_ONLY,
+         'allowed_statuses': ['done', 'blocked'],
+         'outputs': ['user_flow', 'experience_criteria'],
+         # The brief shapes every later step, so it gets the deeper reasoning pass.
+         'effort': 'high',
+         'position': {'x': 40.0, 'y': 40.0}},
+        {'id': 'plan', 'label': 'MVP Technical Plan', 'kind': 'agent', 'profile': 'architect',
+         'instructions': MVP_BRIEF +
+            'UX brief: {{ux.summary}}\nUser flow: {{ux.outputs.user_flow}}\n'
+            'Experience criteria: {{ux.outputs.experience_criteria}}\n\n'
+            'Consolidate UX decisions into a feasible technical plan with contracts, '
+            'data changes, essential safety constraints and manual acceptance steps. '
+            'Respect the original request and identify any deviations.\n\n'
+            'If this is a revision, address the latest feedback first:\n'
+            'Developer: {{plan-approval.summary}}\nImplementer: {{implement.summary}}' + MANUAL_ONLY,
+         'allowed_statuses': ['done', 'blocked'],
+         'outputs': ['directions', 'acceptance_criteria', 'manual_acceptance_steps', 'shortcuts'],
+         'position': {'x': 340.0, 'y': 40.0}},
+        {'id': 'plan-approval', 'label': 'Developer Plan Approval', 'kind': 'human',
+         'instructions': 'The MVP plan is ready for your approval.\n\n'
+            'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
+            'Disclosed shortcuts: {{plan.outputs.shortcuts}}\n\n'
+            'Reply approved to start implementation, or describe the changes you want and the architect will revise the plan.',
+         'allowed_statuses': ['approved', 'changes_requested'],
+         'outputs': [], 'position': {'x': 640.0, 'y': 40.0}},
+        {'id': 'implement', 'label': 'MVP Implementation', 'kind': 'agent', 'profile': 'implementer',
+         'instructions': 'Implement the approved MVP slice in {{cwd}} using existing patterns.\n\n'
+            'Request: {{task}}\n\nUX brief: {{ux.summary}}\nPlan:\n{{plan.outputs.directions}}\n\n'
+            'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
+            'If this is a revision, address the developer\'s acceptance feedback first: {{acceptance.summary}}\n\n'
+            'Preserve unrelated edits and commit all task changes. Do not silently expand scope. '
+            'Report the built behavior, exclusions, shortcuts, checks not run, and short manual '
+            'acceptance steps including essential failure cases. If the plan cannot work, return '
+            'blocked with the concrete blocker and do not claim delivery.' + MANUAL_ONLY,
+         'allowed_statuses': ['done', 'blocked'],
+         'outputs': ['changes', 'exclusions', 'checks_not_run', 'manual_acceptance_steps'],
+         'position': {'x': 940.0, 'y': 40.0}},
+        {'id': 'advisory-review', 'label': 'Advisory MVP Review', 'kind': 'agent', 'profile': 'advisory-reviewer',
+         'instructions': ADVISORY_REVIEW + '\n\nRequest: {{task}}\n\n'
+            'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
+            'Reported changes: {{implement.outputs.changes}}\n\n'
+            'Inspect git diff {{task_baseline}}..HEAD in {{cwd}}. Return done with findings '
+            '(broken criteria and serious risks) and polish (non-blocking improvements).' + MANUAL_ONLY,
+         'allowed_statuses': ['done', 'blocked'],
+         'outputs': ['findings', 'polish'],
+         'position': {'x': 1240.0, 'y': 40.0}},
+        {'id': 'acceptance', 'label': 'Manual acceptance', 'kind': 'human',
+         'instructions': 'The MVP is implemented and ready for your manual acceptance.\n\n'
+            'Worktree: {{cwd}}\n\n'
+            'Manual acceptance steps:\n{{implement.outputs.manual_acceptance_steps}}\n\n'
+            'Checks not run: {{implement.outputs.checks_not_run}}\n'
+            'Exclusions: {{implement.outputs.exclusions}}\n\n'
+            'Advisory findings (unresolved, not source approval):\n{{advisory-review.outputs.findings}}\n\n'
+            'Polish: {{advisory-review.outputs.polish}}\n\n'
+            'Reply approved to finish, or describe the fixes you want and the implementer will make them. '
+            'Nothing is merged, published or restarted automatically.',
+         'allowed_statuses': ['approved', 'changes_requested'],
+         'outputs': [], 'position': {'x': 1540.0, 'y': 40.0}},
+    ],
+    'edges': [
+        {'id': 'ux-plan', 'from': 'ux', 'to': 'plan', 'relation': 'handoff', 'condition': 'done',
+         'note': 'The architect builds on the UX brief'},
+        {'id': 'plan-review', 'from': 'plan', 'to': 'plan-approval', 'relation': 'review', 'condition': '*',
+         'note': 'Requested plan changes return to the architect'},
+        {'id': 'approval-implement', 'from': 'plan-approval', 'to': 'implement', 'relation': 'handoff',
+         'condition': 'approved', 'note': 'Implementation starts only after developer approval'},
+        {'id': 'implement-plan', 'from': 'implement', 'to': 'plan', 'relation': 'handoff', 'condition': 'blocked',
+         'note': 'A plan that cannot work goes back to the architect and through approval again'},
+        {'id': 'implement-review', 'from': 'implement', 'to': 'advisory-review', 'relation': 'handoff',
+         'condition': 'done', 'note': 'One advisory review; findings never trigger repairs'},
+        {'id': 'review-acceptance', 'from': 'advisory-review', 'to': 'acceptance', 'relation': 'handoff',
+         'condition': 'done', 'note': 'The developer decides which findings to fix'},
+        {'id': 'acceptance-implement', 'from': 'acceptance', 'to': 'implement', 'relation': 'handoff',
+         'condition': 'changes_requested', 'note': 'Fixes the developer requests return to the implementer'},
+    ],
+}

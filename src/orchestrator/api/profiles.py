@@ -23,8 +23,10 @@ async def _body(request) -> dict:
 
 
 async def providers(request):
+    from orchestrator.fallback import DEFAULT_FALLBACK
     from orchestrator.providers import all_providers
-    return web.json_response({"providers": [p.describe() for p in all_providers()]})
+    return web.json_response({"providers": [
+        {**p.describe(), "default_fallback": DEFAULT_FALLBACK.get(p.id)} for p in all_providers()]})
 
 
 async def listing(request):

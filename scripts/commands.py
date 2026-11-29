@@ -34,6 +34,9 @@ COMMANDS = (
             "with target-project roles/ loaded as well. "
             "Role files seed agent profiles in the database; profiles edited on the web Agents page keep their edits when files change. "
             "Workflows built on the web Workflows page are compiled at startup alongside the built-ins. "
+            "When an agent in a saved graph workflow hits a provider usage or rate limit, the step retries once on a fallback model. "
+            "Each agent profile sets its fallback (automatic switch to the other provider, a custom provider and model, or off; role files use a fallback table), "
+            "and each workflow node uses its agent's fallback unless it sets its own or turns it off. "
             "Runs until Ctrl+C, which stops the service and its agents. "
             "Use --cwd for the target project, --roles-dir for separate role definitions, "
             "--api-port to change the port, --no-api to disable HTTP, and repeat --spawn-team for initial agents. "
@@ -41,6 +44,7 @@ COMMANDS = (
             "accepts durable tasks asynchronously, and starts a task-owned team. "
             "Browser disconnects leave accepted work running; service shutdown interrupts it. "
             "Workspace details can merge a captured worktree commit into the checkout holding local main. "
+            "The top-right menu holds backend Stop/Start and Restart, the theme toggle, and, on a worktree or its task page, Open worktree in iTerm2 (macOS only; macOS may ask to allow automation the first time). "
             "For Orchestrator worktrees, Start test instance launches checkout source on separate frontend/API ports with fresh temporary data. "
             "Install that worktree's frontend dependencies first. Open test app opens its URL; Stop test instance or server shutdown stops its processes. "
             "Test instances select a Vite-compatible Node from PATH or installed nvm versions; ORCH_NODE_BINARY supplies an explicit candidate. "
@@ -72,7 +76,7 @@ COMMANDS = (
             "starts task-owned workflow agents, waits for the result, and prints the run ID. "
             "Uses the service's project directory unless --cwd is supplied. --workflow selects a workflow "
             "(small-change by default); --api-url selects another service port. Repeat --var/-v KEY=VALUE for inputs. "
-            "feature-lite retains UX and architecture MVP planning and developer plan approval, then implements once and provides one advisory source review. Findings never trigger automatic repairs; no QA, automated checks, publication or CI stages run. Delivery awaits manual acceptance and does not imply source approval. "
+            "feature-lite is an editable saved graph: UX and architecture MVP planning, developer plan approval (requested changes return to the architect), one implementation, one advisory source review, then a manual acceptance step in the task page. Advisory findings never trigger automatic repairs; at acceptance, reply approved to finish or describe fixes for the implementer. No QA, automated checks, publication or CI stages run, and the advisory review does not imply source approval. "
             "small-change uses implementer and reviewer at medium effort, read-only UX applicability before edits, combined source review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. "
             "Small tasks have one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small; file count alone does not stop work. "
@@ -139,12 +143,12 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "Built-ins are small-change, ui-small, backend-feature, feature, feature-lite, bugfix, review, research, pr-completion, feedback-analysis (read-only feedback assessment), and scope-options (read-only recovery planning). Saved graph workflows are listed too, including the default feedback graph that implements approved feedback.",
+            "Built-ins are small-change, ui-small, backend-feature, feature, bugfix, review, research, pr-completion, feedback-analysis (read-only feedback assessment), and scope-options (read-only recovery planning). Saved graph workflows are listed too, including the default feedback graph that implements approved feedback and the default feature-lite graph.",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
             "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
-            "feature-lite keeps UX and architecture planning and developer approval, then implements once, reports advisory findings and hands off manual acceptance without QA, repair loops or publication. "
+            "feature-lite is a saved graph seeded on first start and changed in the workflow builder; deleting it is permanent. It keeps UX and architecture planning and developer approval, implements once, reports advisory findings from the advisory-reviewer role, and waits for manual acceptance, where requested fixes return to the implementer. It runs no QA or publication. "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
@@ -174,9 +178,11 @@ COMMANDS = (
             "Unclear decisions stop without requesting implementation; unchanged rejected commits stop with the implementer report. "
             "ui-small uses a brief UX plan and reviewer approval; backend-feature uses architecture planning and reviewer approval; bugfix uses investigation and reviewer approval. "
             "Only material decisions trigger a scoped UX or architecture consultation. "
-            "Substantial UI work can receive one final advisory UX report: violations remain unresolved follow-up work "
-            "without another revision cycle. Completion compiles saved reports without another architect assignment. "
-            "Source inspection does not establish visual/usability validation. Optional feature publication "
+            "Substantial UI work can receive one final advisory UX report: QA first tries to capture screenshots at desktop and phone widths "
+            "plus an axe scan from a disposable copy of the task commit, then the UX designer reports each criterion as met, unmet or not verifiable. "
+            "Violations remain unresolved follow-up work without another revision cycle, and the completion report lists them. "
+            "When the app cannot start, the report proceeds from source and lists visual checks as outstanding. "
+            "Completion compiles saved reports without another architect assignment. Optional feature publication "
             "requires code approval for the current commit, not UX approval. Incomplete agent turns cannot enter review. Implementation handoff and source review use the committed revision while preserving unrelated working edits; reviewers must inspect Git objects and reject requested changes missing from the commit. Final QA discloses local edits in its evidence; publication pushes approved commits while preserving those edits. small-change, feature, bugfix, and pr-completion "
             "reuse a selected worktree or create one from Main with task words and a unique suffix in its branch and folder name, shared by implementation, review, QA, and publication. "
             "Review uses the selected publication target even when the task branch differs. "

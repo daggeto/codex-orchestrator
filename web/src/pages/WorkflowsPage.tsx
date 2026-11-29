@@ -9,7 +9,8 @@ import { Disclosure } from '../components/ui/Disclosure';
 import { PageHeader } from '../components/ui/PageHeader';
 import { NativeSelect } from '../components/ui/primitives/native-select';
 import { BuilderAssistant, moveChat, readJson, removeStored, writeJson } from '../components/BuilderAssistant';
-import type { AgentProfile, BuilderProposal, GraphDefinition, GraphEdge, GraphNode, GraphProblem, NodePreview, ProviderInfo, StoredWorkflow, SystemWorkflow, WorkflowMeta } from '../types';
+import { FallbackFields, describeFallback, initialFallback, profileFallback } from '../components/FallbackFields';
+import type { AgentProfile, BuilderProposal, FallbackConfig, GraphDefinition, GraphEdge, GraphNode, GraphProblem, NodePreview, ProviderInfo, StoredWorkflow, SystemWorkflow, WorkflowMeta } from '../types';
 
 const statusLabels: Record<string, string> = { done: 'done', approved: 'approved', changes_requested: 'changes requested', blocked: 'blocked', needs_input: 'needs input', escalate: 'escalate' };
 const relationVerb: Record<GraphEdge['relation'], string> = { handoff: 'hands off', review: 'reviewed by', consult: 'consults' };
@@ -365,7 +366,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       </div>
 
       <aside className="wf-inspector" aria-label="Inspector">
-        {selectedNode ? <NodeInspector key={`node-${nodeIndex(selectedNode.id)}`}node={selectedNode} draft={draft} profiles={profiles} meta={meta} problems={problemsFor(selectedNode.id)}
+        {selectedNode ? <NodeInspector key={`node-${nodeIndex(selectedNode.id)}`} node={selectedNode} draft={draft} profiles={profiles} providers={providers} meta={meta} problems={problemsFor(selectedNode.id)}
           onChange={patch => updateNode(selectedNode.id, patch)} onStart={() => update({ entry: selectedNode.id })} onRemove={() => removeNode(selectedNode.id)}
           onSelectEdge={id => setSelected({ type: 'edge', id })} labelOf={labelOf} />
           : selectedEdge ? <EdgeInspector edge={selectedEdge} draft={draft} meta={meta} problems={edgeProblems(selectedEdge.id)} labelOf={labelOf}
@@ -388,7 +389,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       suggestions={['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review']} />
 
     {previews && <section aria-label="Prompt preview" className="wf-previews"><h2>Prompt preview</h2><p className="workflow-hint">The first message each agent receives, with sample values. No agents are started.</p>
-      {previews.map(item => <Disclosure key={item.node} title={`${labelOf(item.node)} · ${item.profile || 'you'} · ${Object.entries(item.routes).map(([status, target]) => `${statusLabels[status] || status} → ${labelOf(target)}`).join(', ') || 'ends the workflow'}`}>
+      {previews.map(item => <Disclosure key={item.node} title={`${labelOf(item.node)} · ${item.profile || 'you'}${item.fallback ? ` (fallback ${describeFallback(item.fallback, providers)})` : ''} · ${Object.entries(item.routes).map(([status, target]) => `${statusLabels[status] || status} → ${labelOf(target)}`).join(', ') || 'ends the workflow'}`}>
         <pre className="workflow-preview">{item.message}</pre>
       </Disclosure>)}
     </section>}
@@ -402,8 +403,8 @@ function insertAtCursor(area: HTMLTextAreaElement | null, value: string, text: s
   requestAnimationFrame(() => { area?.focus(); area?.setSelectionRange(start + text.length, start + text.length); });
 }
 
-function NodeInspector({ node, draft, profiles, meta, problems, onChange, onStart, onRemove, onSelectEdge, labelOf }: {
-  node: GraphNode; draft: GraphDefinition; profiles: AgentProfile[]; meta: WorkflowMeta; problems: GraphProblem[];
+function NodeInspector({ node, draft, profiles, providers, meta, problems, onChange, onStart, onRemove, onSelectEdge, labelOf }: {
+  node: GraphNode; draft: GraphDefinition; profiles: AgentProfile[]; providers: ProviderInfo[]; meta: WorkflowMeta; problems: GraphProblem[];
   onChange: (patch: Partial<GraphNode>) => void; onStart: () => void; onRemove: () => void; onSelectEdge: (id: string) => void; labelOf: (id: string) => string;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
@@ -414,7 +415,7 @@ function NodeInspector({ node, draft, profiles, meta, problems, onChange, onStar
   return <div className="inspector-body">
     <div className="segmented full" role="radiogroup" aria-label="Node type">
       <button type="button" role="radio" aria-checked={node.kind === 'agent'} onClick={() => onChange({ kind: 'agent', profile: node.profile || profiles[0]?.name || null })}><Bot size={14} aria-hidden /> Agent</button>
-      <button type="button" role="radio" aria-checked={node.kind === 'human'} onClick={() => onChange({ kind: 'human', profile: null })}><UserRound size={14} aria-hidden /> Ask me</button>
+      <button type="button" role="radio" aria-checked={node.kind === 'human'} onClick={() => onChange({ kind: 'human', profile: null, fallback: undefined })}><UserRound size={14} aria-hidden /> Ask me</button>
     </div>
     <label>Name<input value={node.label} placeholder={node.kind === 'human' ? 'e.g. Confirm scope' : 'e.g. Planner'} autoFocus={!node.label} onChange={event => {
       const label = event.target.value;
@@ -428,6 +429,11 @@ function NodeInspector({ node, draft, profiles, meta, problems, onChange, onStar
     </NativeSelect>
       {profile ? <small>{profile.provider} · {profile.config.model || 'default model'} · {profile.config.sandbox} · <Link to={`/profiles/${profile.name}`}>edit</Link></small>
         : <small><Link to="/profiles/new">Create a new agent</Link></small>}</label>}
+    {node.kind === 'agent' && <NodeFallback node={node} profile={profile} providers={providers} onChange={fallback => onChange({ fallback })} />}
+    {node.kind === 'agent' && <label>Reasoning effort<NativeSelect value={node.effort || ''} onChange={event => onChange({ effort: event.target.value || undefined })}>
+      <option value="">Agent default{profile?.config.effort ? ` (${profile.config.effort})` : ''}</option>
+      {(providers.find(item => item.id === profile?.provider)?.capabilities.reasoning_effort_levels || []).map(level => <option key={level} value={level}>{level}</option>)}
+    </NativeSelect><small>Overrides the agent's effort for this step only.</small></label>}
     <label>{node.kind === 'human' ? 'Question for you' : 'Instructions for this step'}
       <textarea ref={area} className="workflow-instructions" value={node.instructions} onChange={event => onChange({ instructions: event.target.value })}
         placeholder={node.kind === 'human' ? 'What should the workflow ask you here?' : 'What this agent must do in this workflow.'} /></label>
@@ -452,6 +458,24 @@ function NodeInspector({ node, draft, profiles, meta, problems, onChange, onStar
       <Button disabled={draft.entry === node.id} onClick={onStart}>{draft.entry === node.id ? 'Starts here' : 'Start here'}</Button>
       <Button variant="danger" onClick={onRemove}><Trash2 size={14} aria-hidden /> Remove</Button>
     </div>
+  </div>;
+}
+
+function NodeFallback({ node, profile, providers, onChange }: {
+  node: GraphNode; profile?: AgentProfile; providers: ProviderInfo[]; onChange: (fallback: FallbackConfig | null | undefined) => void;
+}) {
+  const mode = node.fallback === undefined ? 'agent' : node.fallback === null ? 'off' : 'custom';
+  const inherited = profile ? profileFallback(profile.config, providers) : null;
+  return <div className="inspector-fallback">
+    <span className="field-label">Fallback on usage limits</span>
+    <div className="segmented full" role="radiogroup" aria-label="Fallback on usage limits">
+      <button type="button" role="radio" aria-checked={mode === 'agent'} onClick={() => onChange(undefined)}>Agent's</button>
+      <button type="button" role="radio" aria-checked={mode === 'custom'} onClick={() => mode !== 'custom' && onChange(inherited ? { ...inherited } : initialFallback(profile?.provider || '', providers))}>Custom</button>
+      <button type="button" role="radio" aria-checked={mode === 'off'} onClick={() => onChange(null)}>Off</button>
+    </div>
+    {mode === 'agent' && <small>{profile ? <>Uses {describeFallback(inherited, providers)}. <Link to={`/profiles/${profile.name}`}>Change on the agent</Link></> : 'Choose an agent first.'}</small>}
+    {mode === 'off' && <small>A usage limit stops this step.</small>}
+    {mode === 'custom' && node.fallback && <FallbackFields idPrefix={`node-${node.id}`} value={node.fallback} providers={providers} onChange={onChange} />}
   </div>;
 }
 

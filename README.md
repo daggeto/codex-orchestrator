@@ -290,10 +290,18 @@ The same specialist cannot be requested repeatedly for the same commit.
 
 Substantial UI changes can receive one final UX report after code approval. The
 UX plan or reviewer requests it with `FINAL_UX_REVIEW_REQUIRED` on its own line.
-Routine and backend-only changes can skip this pass. The report is advisory:
+Routine and backend-only changes can skip this pass. Before the report, QA tries
+to start the app from a disposable detached copy of the task commit and capture
+screenshots at 1280 and 390 pixels wide, plus an axe accessibility scan when
+available. The screenshots are stored under `~/.codex-orchestrator/ux-evidence/`
+and attached to the report turn as images. If the app cannot start, the report
+proceeds from source and lists visual checks as outstanding validation.
+
+The report rates each UX criterion as met, unmet or not verifiable. It is advisory:
 even substantial violations are recorded as prioritized unresolved follow-up work,
-with file/line evidence, user impact, suggested fixes, and acceptance criteria.
-It never requests another implementation cycle and does not gate publication.
+with file/line evidence, user impact and suggested fixes, and the completion
+report lists them. It never requests another implementation cycle and does not
+gate publication.
 `ux_report_text`, `ux_report_status`, and `ux_report_commit` identify this evidence;
 they are separate from the code review decision and are not UX approval fields.
 

@@ -15,6 +15,10 @@ WORKFLOWS = {'feature', 'ui-small', 'small-change',
 DIMENSIONS = ('users_tasks', 'existing_interface', 'proposal', 'components', 'actions',
               'disclosure', 'orientation', 'scrolling_navigation', 'states_recovery',
               'accessibility', 'evidence_limits')
+# Every plan decides these. The rest may be omitted when the change does not touch them,
+# so small plans do not pad records with filler decisions.
+REQUIRED_DIMENSIONS = ('users_tasks', 'existing_interface', 'proposal', 'states_recovery',
+                       'accessibility', 'evidence_limits')
 KINDS = {'applicability', 'plan', 'architecture_mapping', 'implementation_mapping',
          'consultation', 'review_mapping'}
 BLOCK = re.compile(r'^```ux_record[ \t]*\n(.*?)\n```[ \t]*$', re.M | re.S)
@@ -123,6 +127,8 @@ def validate_ux_plan(record):
     covered = set()
     for key in DIMENSIONS:
         item = dimensions.get(key)
+        if item is None and key not in REQUIRED_DIMENSIONS:
+            continue
         if not isinstance(item, dict):
             raise ValueError('Missing planning dimension: ' + key)
         if 'not_applicable' in item and type(item['not_applicable']) is not bool:
@@ -296,13 +302,11 @@ def protocol(kind):
             'covering every old ID with id, disposition (retained, refined, replaced, removed), rationale, and replacement_id '
             'for replacements. Retained statements and applicability must be unchanged. Replacements use new IDs. '
             'Refinement/removal/replacement needs renewed feature developer approval or ui-small scope recovery. '
-            'dimensions is an object with keys '
-            + ', '.join(DIMENSIONS) + '. Each dimension has decision (concrete choices, placement and reasons), '
-            'criterion_ids (array), or not_applicable:true and a specific reason. Include primary users/tasks, '
-            'existing source assessment, ordered layout/interaction proposal, component rationale, primary/secondary/'
-            'destructive actions and availability, essential visible status/blockers/actions versus disclosures, '
-            'current step/next transition/history, long/narrow scrolling/navigation, states/recovery, '
-            'keyboard/semantics/labels/focus and evidence limits. Headings or component lists alone are insufficient. '
+            'dimensions is an object. Required keys: ' + ', '.join(REQUIRED_DIMENSIONS) + '. Optional keys, '
+            'included only when the change affects them: '
+            + ', '.join(k for k in DIMENSIONS if k not in REQUIRED_DIMENSIONS) + '. Each included dimension has '
+            'decision (concrete choices, placement and reasons) and criterion_ids (array), or not_applicable:true '
+            'and a short specific reason. Headings or component lists alone are insufficient. '
             'Keep ui-small proportionate; no mockups required.')
     if kind == 'applicability':
         from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
@@ -594,7 +598,7 @@ class UXCompatibilityStep(Step):
         allowed = {'implement', 'fix', 'review', 'verify', 'revise', 'plan-approval', 'plan',
                    'ux-assess', 'ux-applicability', 'investigate', 'feedback-plan', 'feedback-handoff',
                    'validate', 'done', '__end__', 'repair', 'publish', 'monitor', 'revision-gate',
-                   'final-ux-gate', 'ux-report', 'create-mr', 'verify-mr', 'checkpoint',
+                   'final-ux-gate', 'ux-capture', 'ux-report', 'create-mr', 'verify-mr', 'checkpoint',
                    'prepare-mr', 'prepare-worktree', 'prepare', 'feedback-isolation'}
         if target not in allowed:
             return gate_failure(ctx, self.step_id, 'Unsupported legacy resume boundary')
