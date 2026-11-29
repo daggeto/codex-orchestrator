@@ -3,6 +3,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { backendControl } from './backendControl';
 
 const proxy = {
+  '/api/terminal/ws': { target: 'ws://127.0.0.1:8420', ws: true },
   '/api': { target: 'http://127.0.0.1:8420', changeOrigin: true },
   '/health': { target: 'http://127.0.0.1:8420', changeOrigin: true },
 };

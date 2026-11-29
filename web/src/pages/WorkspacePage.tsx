@@ -13,6 +13,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import type { MergeOperation, TaskRecord, WorkspaceRecord } from '../types';
 import { RecoveryHistory } from '../components/RecoveryHistory';
+import { OpenTerminalButton } from '../terminal/TerminalPanel';
 
 export function WorkspacePage() {
   const { workspaceId } = useParams();
@@ -31,7 +32,8 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   useEffect(() => { setBefore(''); }, [workspaceId]);
   const history = useResource<{ tasks: TaskRecord[]; next_cursor: string | null }>(`/api/workspaces/${workspaceId}/tasks${before ? `?before=${encodeURIComponent(before)}` : ''}`);
   if (!workspace) return <ResourceState error={!!error}>{error || (data ? 'Workspace not found' : 'Loading workspace…')}</ResourceState>;
-  return <><PageHeader eyebrow={<Link to={`/repositories/${workspace.repository_id}`}>Repository</Link>} title={workspaceLabel(workspace)} description={<code>{workspace.path}</code>} actions={<Badge>{workspace.status}</Badge>} />
+  return <><PageHeader eyebrow={<Link to={`/repositories/${workspace.repository_id}`}>Repository</Link>} title={workspaceLabel(workspace)} description={<code>{workspace.path}</code>} actions={<><OpenTerminalButton workspaceId={workspace.workspace_id} title={workspaceLabel(workspace)}
+      disabled={workspace.available === false || ['archiving', 'archived'].includes(workspace.status)} /><Badge>{workspace.status}</Badge></>} />
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
     {workspace.status === 'active' && <TaskComposer key={workspace.workspace_id} workspace={workspace} stale={!!error} />}
     <Card><h2>Workspace details</h2><p>Branch: <code>{workspace.branch || 'Detached HEAD'}</code></p><p className="muted">Checkout: {workspace.kind === 'main' ? 'Main' : 'Worktree'}</p>

@@ -7,6 +7,8 @@ import { UsageWidget } from './UsageWidget';
 import { ShellMenu } from './ShellMenu';
 import { RepositorySidebar } from './RepositorySidebar';
 import { Button } from './ui/Button';
+import { TerminalPanel, TerminalToggle } from '../terminal/TerminalPanel';
+import { useTerminalTabs } from '../terminal/terminalTabs';
 import { Sidebar, SidebarProvider } from './ui/primitives/sidebar';
 import { Sheet, SheetClose, SheetContent, SheetTitle, SheetTrigger } from './ui/primitives/sheet';
 
@@ -17,8 +19,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const destination = useRef(false);
+  const terminals = useTerminalTabs();
   useEffect(() => { setOpen(false); }, [location.pathname, location.search, mobile]);
-  return <SidebarProvider className="app-shell" open>
+  return <SidebarProvider className={`app-shell${terminals.open && terminals.tabs.length ? ' terminal-open' : ''}`} open>
     <a href="#page-content" className="skip-link" onClick={event => { event.preventDefault(); document.getElementById('page-content')?.focus(); }}>Skip to content</a>
     <Sidebar collapsible="none" className="desktop-sidebar"><RepositorySidebar /></Sidebar>
     <Sheet open={open} onOpenChange={setOpen}>
@@ -32,9 +35,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="shell-toolbar"><SheetTrigger ref={trigger} render={<Button className="mobile-menu" />} onClick={() => { destination.current = false; }}>Open navigation</SheetTrigger>
           <span className="shell-context">Workspace / <strong>{location.pathname === '/monitor' ? 'Service monitor' : 'Orchestrator'}</strong></span>
           <ShellMenu />
+          <TerminalToggle />
         </div>
         <main id="page-content" className="repository-content" tabIndex={-1}>{children}</main>
       </div>
+      <TerminalPanel />
     </Sheet>
     <UsageWidget />
     <FeedbackWidget />

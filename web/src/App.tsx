@@ -3,6 +3,7 @@ import { FeedbackListPage, FeedbackPage } from './pages/FeedbackPage';
 import { Monitor } from './Monitor';
 import { NavigationProvider } from './navigation';
 import { AppShell } from './components/AppShell';
+import { TerminalProvider } from './terminal/terminalTabs';
 import { RepositoriesPage } from './pages/RepositoriesPage';
 import { RepositoryPage } from './pages/RepositoryPage';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -13,7 +14,7 @@ import { AgentProfilesPage } from './pages/AgentProfilesPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
 
 export function App() {
-  return <HashRouter><NavigationProvider><AppShell><Routes>
+  return <HashRouter><NavigationProvider><TerminalProvider><AppShell><Routes>
     <Route path="/" element={<RepositoriesPage />} /><Route path="/home" element={<Navigate to="/" replace />} />
     <Route path="/repositories/:repositoryId" element={<RepositoryPage />} />
     <Route path="/workspaces/:workspaceId" element={<WorkspacePage />} />
@@ -28,5 +29,5 @@ export function App() {
     <Route path="/feedback/:feedbackId" element={<FeedbackPage />} />
     <Route path="/monitor" element={<Monitor />} />
     <Route path="*" element={<p>Page not found. <Link to="/">Repositories</Link></p>} />
-  </Routes></AppShell></NavigationProvider></HashRouter>;
+  </Routes></AppShell></TerminalProvider></NavigationProvider></HashRouter>;
 }

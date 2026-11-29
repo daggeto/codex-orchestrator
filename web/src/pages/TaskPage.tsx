@@ -20,6 +20,7 @@ import { ScopeSuggestions } from '../components/ScopeSuggestions';
 import { RecoveryHistory } from '../components/RecoveryHistory';
 import { MergeAndArchive } from '../components/MergeAndArchive';
 import { WorktreeInstance } from '../components/WorktreeInstance';
+import { OpenTerminalButton } from '../terminal/TerminalPanel';
 import { requiredAction, reviewHint, stagePhrase, taskActivity } from '../taskSummary';
 export function TaskPage() {
   const { taskId } = useParams();
@@ -102,6 +103,8 @@ function TaskContent({ taskId }: { taskId: string }) {
       {obligation.primary && !(obligation.primary.targetId === 'continue-run' && !showScope && canContinue) && <Button variant="primary" disabled={!!error || !!pending} onClick={() => obligation.primary!.action === 'restore' ? void action('archive', { archived: false }) : focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
       {task.kind === 'agent' && (!closed || task.status === 'cancelled') && <Button disabled={!!error || busy || !!pending} onClick={() => void action('complete')}>{pending === 'complete' ? 'Completing…' : 'Mark complete'}</Button>}
       {closed && obligation.primary?.action !== 'restore' && <Button disabled={!!error || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>}
+      <OpenTerminalButton workspaceId={task.workspace_id} title={task.title.length > 40 ? `${task.title.slice(0, 39)}…` : task.title}
+        disabled={workspace?.available === false || ['archiving', 'archived'].includes(workspace?.status || '')} />
       {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} title="Stops execution. You can archive the task afterwards." onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
     </div>
     {failure && <p role="alert" className="error">{failure}</p>}

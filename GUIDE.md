@@ -155,6 +155,30 @@ curl -N http://127.0.0.1:8420/api/events?pattern=*
 
 Topics: `agent.*`, `workflow.*`, `supervision.*`, `hitl.*`, `work.*`
 
+### Embedded terminal
+
+Use **Open terminal** on a workspace page (main checkout or worktree) or a task
+page. It opens a shell tab in that checkout in the panel on the right. Tabs are
+saved in the browser. Closing a tab only detaches it, and the shell keeps
+running. Reopen it from the history button or with Ctrl+Shift+T. The skull button
+kills the tab's shell and every process running in it.
+
+Install tmux (`brew install tmux`) so shells also survive backend restarts.
+Without tmux, shells live as long as the backend. Set `ORCH_TERMINAL_TMUX=0` to
+skip tmux.
+
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | /api/terminal/ws?workspace={id}&session={id} | PTY WebSocket. Binary frames carry input and output. JSON `{"type":"resize","cols":..,"rows":..}` resizes the PTY |
+| GET | /api/terminal/sessions | Running sessions |
+| GET | /api/terminal/sessions/{id}/output?lines=200 | Recent plain-text output, for parsing results |
+| DELETE | /api/terminal/sessions/{id} | Kill the session and all its processes |
+
+The server resolves the workspace id to a checkout itself and checks it against
+`git worktree list`. The WebSocket also requires a local Host and a trusted
+browser Origin. In Python, `app['terminals'].add_listener(fn)` taps raw output
+from every session.
+
 ## Supervision Protocol
 
 The supervisor enforces productive agent behavior:
