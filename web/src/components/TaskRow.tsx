@@ -28,7 +28,7 @@ export function taskTone(task: Pick<TaskRecord, 'status' | 'phase' | 'last_turn'
   return 'idle';
 }
 const toneIcons = { danger: CircleAlert, waiting: CircleQuestionMark, done: CircleCheck, running: LoaderCircle, idle: CircleMinus };
-export function TaskRow({ task, workspace, selected = false, compact = false }: { task: TaskRecord; workspace?: string; selected?: boolean; compact?: boolean }) {
+export function TaskRow({ task, workspace, selected = false, compact = false, time }: { task: TaskRecord; workspace?: string; selected?: boolean; compact?: boolean; time?: { label: string; iso: string } }) {
   const label = taskStatus(task);
   const tone = taskTone(task);
   const Icon = task.status === 'active' && label === 'Ready' ? CircleCheck : toneIcons[tone];
@@ -37,6 +37,7 @@ export function TaskRow({ task, workspace, selected = false, compact = false }: 
     <span className={`status-symbol is-${tone} ${problemStatus(label) ? 'failed' : task.status} ${label === 'Working' ? 'working' : ''}`} aria-hidden="true"><Icon /></span>
     <span className="task-row-copy"><span className="task-row-title">{task.title}</span>{compact && task.status === 'waiting_input' && <small>{label}</small>}{!compact && <small>{workspace || task.kind}</small>}</span>
     {compact ? <span className="task-row-status">{status}</span> : <Badge className="task-row-status" variant={tone} icon={false}>{status}</Badge>}
+    {!compact && time && <time className="task-row-time" dateTime={time.iso}>{time.label}</time>}
   </>;
   const className = `task-row ${selected ? 'selected' : ''}`;
   const props = { className, 'aria-current': selected ? 'page' as const : undefined, title: `${task.title} · ${workspace || ''} · ${label}` };

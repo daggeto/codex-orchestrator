@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview mockup · Codex Orchestrator</title>
+<link rel="stylesheet" href="../css/tokens.css">
+<link rel="stylesheet" href="../css/components.css">
+<link rel="stylesheet" href="mockup.css">
+</head>
+<body>
+<div class="mk-app">
+  <nav class="ds-sidebar" aria-label="Main">
+    <div class="ds-brand">Codex Orchestrator</div>
+    <a class="ds-nav is-active" href="overview.html" aria-current="page"><i data-i="home"></i>Overview</a>
+    <a class="ds-nav" href="#"><i data-i="inbox"></i>Needs you<span class="ds-count is-waiting">2</span></a>
+    <a class="ds-nav" href="#"><i data-i="list"></i>All tasks<span class="ds-count">14</span></a>
+    <div class="ds-caption">Repositories</div>
+    <a class="ds-nav" href="#"><i data-i="folder"></i>codex-orchestrator<span class="ds-count">9</span></a>
+    <a class="ds-nav" href="#"><i data-i="folder"></i>web-client<span class="ds-count">3</span></a>
+    <a class="ds-nav" href="#"><i data-i="folder"></i>docs<span class="ds-count">2</span></a>
+    <div class="ds-caption">Configure</div>
+    <a class="ds-nav" href="#"><i data-i="bot"></i>Agents</a>
+    <a class="ds-nav" href="#"><i data-i="flow"></i>Workflows</a>
+    <a class="ds-nav" href="#"><i data-i="pulse"></i>Service monitor</a>
+  </nav>
+
+  <main class="mk-main">
+    <div class="mk-wrap">
+      <header class="ds-page-head">
+        <div>
+          <div class="ds-crumb">Overview</div>
+          <h1 class="ds-display">Good morning</h1>
+          <p class="ds-muted" style="margin:0">2 tasks need you. 5 are running across 3 repositories.</p>
+        </div>
+        <div class="mk-actions">
+          <button class="ds-btn ds-btn-secondary"><i data-i="search"></i>Jump to <span class="ds-kbd">⌘K</span></button>
+          <button class="ds-btn ds-btn-primary"><i data-i="plus"></i>New task</button>
+        </div>
+      </header>
+
+      <!-- 1. Attention strip: each tile links to the task list filtered to that state -->
+      <section class="ds-tiles" aria-label="Task summary">
+        <a class="ds-tile" href="#"><span class="ds-tile-label ds-st is-waiting"><i data-i="wait"></i><span class="ds-muted">Needs you</span></span><span class="ds-tile-value">2</span><span class="ds-tile-delta">oldest waiting 18 min</span></a>
+        <a class="ds-tile" href="#"><span class="ds-tile-label ds-st is-running"><i data-i="run"></i><span class="ds-muted">Running</span></span><span class="ds-tile-value">5</span><span class="ds-tile-delta">across 3 repositories</span></a>
+        <a class="ds-tile" href="#"><span class="ds-tile-label ds-st is-danger"><i data-i="alert"></i><span class="ds-muted">Failed, last 24h</span></span><span class="ds-tile-value">1</span><span class="ds-tile-delta">1 recovery available</span></a>
+        <a class="ds-tile" href="#"><span class="ds-tile-label ds-st is-done"><i data-i="check"></i><span class="ds-muted">Finished today</span></span><span class="ds-tile-value">11</span><span class="ds-tile-delta">4 more than yesterday</span></a>
+      </section>
+
+      <div class="mk-split">
+        <!-- 2. The queue, sorted by urgency -->
+        <section aria-labelledby="queue-title">
+          <div class="mk-section-head"><h2 id="queue-title">Your queue</h2><span class="ds-subtle" style="font-size:12px"><span class="ds-kbd">J</span> <span class="ds-kbd">K</span> to move, <span class="ds-kbd">↵</span> to open</span></div>
+          <div class="ds-filterbar" style="margin-bottom:var(--space-3)">
+            <div class="ds-segmented" role="group" aria-label="Status"><button aria-pressed="true">Active <span class="ds-subtle ds-num">8</span></button><button aria-pressed="false">Needs you <span class="ds-subtle ds-num">2</span></button><button aria-pressed="false">Running <span class="ds-subtle ds-num">5</span></button><button aria-pressed="false">Finished</button><button aria-pressed="false">Archive</button></div>
+            <label class="ds-search"><i data-i="search"></i><input class="ds-input" placeholder="Filter tasks" aria-label="Filter tasks"></label>
+            <select class="ds-input" style="width:auto;height:var(--control-height-sm);font-size:12px" aria-label="Repository"><option>All repositories</option><option>codex-orchestrator</option><option>web-client</option></select>
+          </div>
+          <div style="display:grid;gap:var(--space-2)">
+            <button class="mk-pill"><i data-i="up"></i>3 updates</button>
+            <ul class="ds-list">
+              <li class="ds-group">Needs you · 2</li>
+              <a class="ds-task is-waiting" href="task.html"><span class="ds-st"><i data-i="wait"></i></span><span class="ds-task-title">Add retry to the merge step</span><span class="ds-task-meta">codex-orchestrator · Main</span><span class="ds-badge is-waiting">Plan review</span><span class="ds-task-time">4m</span><span class="mk-row-actions"><button class="ds-btn ds-btn-ghost ds-btn-sm">Open review</button></span></a>
+              <a class="ds-task is-waiting" href="#"><span class="ds-st"><i data-i="wait"></i></span><span class="ds-task-title">Which date format should the export use?</span><span class="ds-task-meta">web-client · export-csv</span><span class="ds-badge is-waiting">Question</span><span class="ds-task-time">18m</span><span class="mk-row-actions"><button class="ds-btn ds-btn-ghost ds-btn-sm">Answer</button></span></a>
+              <li class="ds-group">Failed · 1</li>
+              <a class="ds-task is-danger" href="#"><span class="ds-st"><i data-i="alert"></i></span><span class="ds-task-title">Fix flaky terminal reconnect test</span><span class="ds-task-meta">codex-orchestrator · terminal-fix</span><span class="ds-badge is-danger">Failed</span><span class="ds-task-time">42m</span><span class="mk-row-actions"><button class="ds-btn ds-btn-ghost ds-btn-sm"><i data-i="retry"></i>Retry step</button></span></a>
+              <li class="ds-group">Running · 5</li>
+              <a class="ds-task is-running" href="#"><span class="ds-st"><i data-i="run" class="ds-spin"></i></span><span class="ds-task-title">Document the feature-lite workflow graph and its fallbacks</span><span class="ds-task-meta">docs · Main</span><span class="ds-badge is-running">Build · 3 of 5</span><span class="ds-task-time">1m</span></a>
+              <a class="ds-task is-running" href="#"><span class="ds-st"><i data-i="run" class="ds-spin"></i></span><span class="ds-task-title">Move workflow editor to the graph canvas</span><span class="ds-task-meta">codex-orchestrator · graph</span><span class="ds-badge is-running">Review · 4 of 5</span><span class="ds-task-time">3m</span></a>
+              <a class="ds-task is-running" href="#"><span class="ds-st"><i data-i="run" class="ds-spin"></i></span><span class="ds-task-title">Add usage widget to the sidebar footer</span><span class="ds-task-meta">web-client · usage</span><span class="ds-badge is-running">Plan · 1 of 4</span><span class="ds-task-time">6m</span></a>
+              <li class="ds-group">Recent · 3</li>
+              <a class="ds-task is-done" href="#"><span class="ds-st"><i data-i="check"></i></span><span class="ds-task-title">Embed tmux-backed worktree terminal</span><span class="ds-task-meta">codex-orchestrator · terminal</span><span class="ds-badge is-done">Merged</span><span class="ds-task-time">2h</span></a>
+              <a class="ds-task is-done" href="#"><span class="ds-st"><i data-i="check"></i></span><span class="ds-task-title">Per-profile fallbacks for agent backends</span><span class="ds-task-meta">codex-orchestrator · Main</span><span class="ds-badge is-done">Finished</span><span class="ds-task-time">5h</span></a>
+              <a class="ds-task is-idle" href="#"><span class="ds-st"><i data-i="idle"></i></span><span class="ds-task-title">Try Pencil design import</span><span class="ds-task-meta">web-client · pencil</span><span class="ds-badge is-idle">Cancelled</span><span class="ds-task-time">1d</span></a>
+            </ul>
+          </div>
+        </section>
+
+        <!-- 3. Activity last -->
+        <aside aria-labelledby="activity-title" style="display:grid;gap:var(--space-5)">
+          <section class="ds-card">
+            <div class="ds-card-head"><h2 class="ds-heading" id="activity-title">Activity</h2><a class="ds-btn ds-btn-ghost ds-btn-sm" href="#">View all</a></div>
+            <ol class="ds-timeline">
+              <li class="ds-event"><span class="ds-st is-waiting"><i data-i="wait"></i></span><span>Planner asked for plan approval</span><time>14:02</time><p>Add retry to the merge step</p></li>
+              <li class="ds-event"><span class="ds-st is-danger"><i data-i="alert"></i></span><span>Tests failed in step Build</span><time>13:48</time><p>Fix flaky terminal reconnect test · attempt 2 of 3</p></li>
+              <li class="ds-event"><span class="ds-st is-running"><i data-i="run"></i></span><span>Reviewer started</span><time>13:40</time><p>Move workflow editor to the graph canvas</p></li>
+              <li class="ds-event"><span class="ds-st is-done"><i data-i="check"></i></span><span>Merged into main</span><time>12:10</time><p class="ds-mono">terminal · d6a9892</p></li>
+            </ol>
+          </section>
+          <section class="ds-card">
+            <div class="ds-card-head"><h2 class="ds-heading">Repositories</h2><a class="ds-btn ds-btn-ghost ds-btn-sm" href="#"><i data-i="plus"></i>Add</a></div>
+            <dl class="mk-dl">
+              <dt><i data-i="folder"></i></dt><dd>codex-orchestrator <span class="ds-subtle">· 4 worktrees, 1 needs you</span></dd>
+              <dt><i data-i="folder"></i></dt><dd>web-client <span class="ds-subtle">· 2 worktrees, 1 needs you</span></dd>
+              <dt><i data-i="folder"></i></dt><dd>docs <span class="ds-subtle">· 1 worktree</span></dd>
+            </dl>
+          </section>
+        </aside>
+      </div>
+
+      <section class="mk-notes" aria-label="Mockup notes">
+        <h2>What this mockup proposes</h2>
+        <ol>
+          <li>"/" becomes this overview. The current repository cards move into the side card and each repository's own page.</li>
+          <li>The tiles link to the task list with the matching filter in the URL, so "Needs you" is one click from anywhere.</li>
+          <li>One queue replaces the separate Tasks page tabs: segmented status filter, search and repository select, with Archive as the last segment.</li>
+          <li>Rows show workspace and step progress ("Build · 3 of 5"). Row actions appear on hover or focus and take the place of the time.</li>
+          <li>Live changes never reorder the list under the pointer. The "3 updates" pill applies them.</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+</div>
+<button class="ds-btn ds-btn-secondary ds-btn-sm mk-theme"><i data-i="sun"></i>Theme</button>
+<script src="mockup.js"></script>
+</body>
+</html>

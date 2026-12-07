@@ -14,7 +14,7 @@ export function RepositoryPage() {
   const repository = data?.repositories.find(item => item.repository_id === repositoryId);
   const main = data?.workspaces.find(item => item.repository_id === repositoryId && item.kind === 'main');
   if (!repository) return <ResourceState error={!!error}>{error || (data ? 'Repository not found' : 'Loading repository…')}</ResourceState>;
-  return <><PageHeader eyebrow={<Link to="/">Repositories</Link>} title={repository.name} description={<code>{repository.main_path}</code>} />
+  return <><PageHeader eyebrow={<Link to="/repositories">Repositories</Link>} title={repository.name} description={<code>{repository.main_path}</code>} />
     {error && <ResourceState error>{error} · Navigation may be stale.</ResourceState>}
     {main && <TaskComposer key={main.workspace_id} workspace={main} stale={!!error} />}
     <PullRequestList repositoryId={repository.repository_id} main={main} />

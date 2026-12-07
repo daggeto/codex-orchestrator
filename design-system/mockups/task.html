@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task mockup · Codex Orchestrator</title>
+<link rel="stylesheet" href="../css/tokens.css">
+<link rel="stylesheet" href="../css/components.css">
+<link rel="stylesheet" href="mockup.css">
+</head>
+<body>
+<div class="mk-app">
+  <nav class="ds-sidebar" aria-label="Main">
+    <div class="ds-brand">Codex Orchestrator</div>
+    <a class="ds-nav" href="overview.html"><i data-i="home"></i>Overview</a>
+    <a class="ds-nav" href="#"><i data-i="inbox"></i>Needs you<span class="ds-count is-waiting">2</span></a>
+    <a class="ds-nav" href="#"><i data-i="list"></i>All tasks<span class="ds-count">14</span></a>
+    <div class="ds-caption">Needs you</div>
+    <a class="ds-nav is-active" href="task.html" aria-current="page"><span class="ds-st is-waiting"><i data-i="wait"></i></span>Add retry to the merge step</a>
+    <a class="ds-nav" href="#"><span class="ds-st is-waiting"><i data-i="wait"></i></span>Which date format…</a>
+    <div class="ds-caption">Running</div>
+    <a class="ds-nav" href="#"><span class="ds-st is-running"><i data-i="run" class="ds-spin"></i></span>Document feature-lite</a>
+    <a class="ds-nav" href="#"><span class="ds-st is-running"><i data-i="run" class="ds-spin"></i></span>Workflow editor canvas</a>
+    <div class="ds-caption">Configure</div>
+    <a class="ds-nav" href="#"><i data-i="bot"></i>Agents</a>
+    <a class="ds-nav" href="#"><i data-i="flow"></i>Workflows</a>
+  </nav>
+
+  <main class="mk-main">
+    <div class="mk-wrap">
+      <!-- Header: breadcrumb, title, status, up to three actions; primary is what the state asks for -->
+      <header class="ds-page-head">
+        <div style="min-width:0">
+          <nav class="ds-crumb" aria-label="Breadcrumb"><a href="#">codex-orchestrator</a><span>/</span><a href="#">Main</a><span>/</span><span>Task</span></nav>
+          <h1 class="ds-title">Add retry to the merge step</h1>
+          <div class="ds-row"><span class="ds-badge is-waiting"><i data-i="wait"></i>Waiting for your approval</span><span class="ds-subtle" style="font-size:12px">Feature workflow · started 14 min ago · 3 agents</span></div>
+        </div>
+        <div class="mk-actions">
+          <button class="ds-btn ds-btn-ghost"><i data-i="terminal"></i>Terminal</button>
+          <button class="ds-btn ds-btn-secondary">Cancel execution</button>
+          <a class="ds-btn ds-btn-primary" href="#approval">Review plan</a>
+        </div>
+      </header>
+
+      <!-- Stepper directly under the header -->
+      <section aria-label="Workflow progress">
+        <ol class="ds-steps">
+          <li class="ds-step is-done mk-folded"><button class="ds-btn ds-btn-ghost ds-btn-sm" aria-expanded="false" data-toggle="done-steps"><i data-i="check" class="ds-st is-done"></i>2 done</button></li>
+          <li class="ds-step is-waiting" aria-current="step"><span class="ds-step-n">3</span><span><b>Plan</b>Planner · Waiting for your approval</span></li>
+          <li class="ds-step"><span class="ds-step-n">4</span><span><b>Build</b>Implementer · Not reached</span></li>
+          <li class="ds-step"><span class="ds-step-n">5</span><span><b>Review</b>Reviewer · Not reached</span></li>
+          <li class="ds-step"><span class="ds-step-n">6</span><span><b>Merge</b>Integrator · Not reached</span></li>
+        </ol>
+        <ol class="ds-steps" id="done-steps" hidden style="margin-top:var(--space-1)">
+          <li class="ds-step is-done"><span class="ds-step-n">1</span><span><b>Intake</b>Router · Complete</span></li>
+          <li class="ds-step is-done"><span class="ds-step-n">2</span><span><b>Research</b>Researcher · Complete</span></li>
+        </ol>
+        <div class="ds-progress" role="progressbar" aria-label="Completed steps" aria-valuemin="0" aria-valuemax="6" aria-valuenow="2"><span style="width:33%"></span></div>
+      </section>
+
+      <div class="mk-split">
+        <div style="display:grid;gap:var(--space-4);min-width:0">
+          <!-- One pinned approval panel; further questions queue behind it -->
+          <section class="ds-approval" id="approval" aria-labelledby="approval-title" style="max-width:var(--reading-max)">
+            <div class="ds-approval-head"><i data-i="wait"></i><span id="approval-title">Planner is asking you to review the plan</span><span class="ds-badge ds-badge-outline" style="margin-left:auto">1 of 2 · next: a question from Builder</span></div>
+            <div class="ds-approval-body">
+              <strong>Summary</strong>
+              <p style="margin:var(--space-1) 0 0">When a merge fails because main moved, the integrator rebases once and retries. If the retry also fails, the task stops with a recovery option instead of a raw git error.</p>
+              <ol>
+                <li>Add a bounded retry around <code class="ds-mono">merge_worktree()</code>, at most one rebase.</li>
+                <li>Record each attempt in the task history.</li>
+                <li>Show a "Retry merge" recovery when both attempts fail.</li>
+              </ol>
+              <p style="margin:var(--space-3) 0 0"><a href="#" style="color:var(--interactive-fg)">Read the full technical plan</a> <span class="ds-subtle">· revision 2 · 3 files</span></p>
+            </div>
+            <label class="ds-field">Changes you want (optional)<textarea class="ds-input" rows="2" placeholder="Describe what to change, or leave empty to approve as is"></textarea></label>
+            <div class="mk-approval-actions">
+              <span class="ds-help">Approving starts Build with the complete saved plan.</span>
+              <button class="ds-btn ds-btn-ghost">Edit plan</button>
+              <button class="ds-btn ds-btn-secondary">Request changes</button>
+              <button class="ds-btn ds-btn-primary"><i data-i="check"></i>Approve plan</button>
+            </div>
+          </section>
+
+          <!-- Conversation stays within reading-max -->
+          <section class="mk-reading" aria-label="Conversation">
+            <div class="ds-filterbar">
+              <div class="ds-segmented" role="group" aria-label="Show conversation for"><button aria-pressed="true">All agents</button><button aria-pressed="false">Router</button><button aria-pressed="false">Researcher</button><button aria-pressed="false">Planner</button></div>
+            </div>
+            <article class="mk-msg is-user"><div class="mk-msg-head"><b>You</b><span>14:00</span></div><p>Merges fail when main moves during a long task. Add a retry so I don't have to rebase by hand.</p></article>
+            <article class="mk-msg"><div class="mk-msg-head"><span class="ds-st is-done"><i data-i="check"></i></span><b>Researcher</b><span>14:01</span></div><p>The failure comes from <code class="ds-mono">git merge --ff-only</code> in the integrator. Two of the last five failed merges were fast-forward conflicts after main advanced.</p>
+<pre class="ds-code"><span class="dim">src/orchestrator/integrate.py</span>
+<span class="del">-    run(["git", "merge", "--ff-only", branch])</span>
+<span class="add">+    if not try_fast_forward(branch):</span>
+<span class="add">+        rebase_once(branch)</span></pre></article>
+            <article class="mk-msg"><div class="mk-msg-head"><span class="ds-st is-waiting"><i data-i="wait"></i></span><b>Planner</b><span>14:02</span></div><p>I wrote a plan with three changes and one new recovery. It's waiting for your review above.</p></article>
+
+            <!-- Composer is disabled until the approval panel is answered -->
+            <div class="mk-composer" aria-disabled="true">
+              <textarea class="ds-input" rows="2" disabled placeholder="Reply to the task"></textarea>
+              <div class="mk-composer-foot"><span>Answer the plan review above to reply here.</span><button class="ds-btn ds-btn-primary ds-btn-sm" disabled><i data-i="send"></i>Send</button></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Side column: facts and history, out of the main reading path -->
+        <aside style="display:grid;gap:var(--space-4)">
+          <section class="ds-card">
+            <div class="ds-card-head"><h2 class="ds-heading">Details</h2></div>
+            <dl class="mk-dl">
+              <dt>Workspace</dt><dd>Main</dd>
+              <dt>Branch</dt><dd class="ds-mono">main</dd>
+              <dt>Workflow</dt><dd>Feature</dd>
+              <dt>Agents</dt><dd>Router, Researcher, Planner</dd>
+              <dt>Task ID</dt><dd class="ds-mono">t_8f3a2c</dd>
+            </dl>
+          </section>
+          <section class="ds-card">
+            <div class="ds-card-head"><h2 class="ds-heading">Activity</h2></div>
+            <ol class="ds-timeline">
+              <li class="ds-event"><span class="ds-st is-waiting"><i data-i="wait"></i></span><span>Plan ready for review</span><time>14:02</time></li>
+              <li class="ds-event"><span class="ds-st is-done"><i data-i="check"></i></span><span>Research complete</span><time>14:01</time></li>
+              <li class="ds-event"><span class="ds-st is-done"><i data-i="check"></i></span><span>Routed to Feature</span><time>14:00</time></li>
+            </ol>
+          </section>
+          <section class="ds-card">
+            <div class="ds-card-head"><h2 class="ds-heading">History</h2></div>
+            <div class="ds-stack" style="font-size:13px">
+              <a href="#" class="ds-row" style="color:var(--fg-muted);text-decoration:none"><i data-i="chev"></i>Original request</a>
+              <a href="#" class="ds-row" style="color:var(--fg-muted);text-decoration:none"><i data-i="chev"></i>Previous attempts (0)</a>
+              <a href="#" class="ds-row" style="color:var(--fg-muted);text-decoration:none"><i data-i="chev"></i>Task files (2)</a>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <section class="mk-notes" aria-label="Mockup notes">
+        <h2>What this mockup proposes</h2>
+        <ol>
+          <li>The header's primary action follows the state: "Review plan" here, "Retry step" when failed, "Merge" when finished in a worktree.</li>
+          <li>One approval panel at a time. The badge says what is queued next, and the next one appears when this one is answered.</li>
+          <li>The composer is disabled with a reason while the panel is open, so there is a single place to answer.</li>
+          <li>The conversation moves out of the collapsed History block into the main column, filtered by agent instead of a separate agent page.</li>
+          <li>Details, activity and history move to a side column. "Needs your attention" and the left accent border go away; the panel replaces them.</li>
+        </ol>
+      </section>
+    </div>
+  </main>
+</div>
+<button class="ds-btn ds-btn-secondary ds-btn-sm mk-theme"><i data-i="sun"></i>Theme</button>
+<script src="mockup.js"></script>
+</body>
+</html>

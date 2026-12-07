@@ -5,6 +5,7 @@ import { NavigationProvider } from './navigation';
 import { AppShell } from './components/AppShell';
 import { TerminalProvider } from './terminal/terminalTabs';
 import { RepositoriesPage } from './pages/RepositoriesPage';
+import { OverviewPage } from './pages/OverviewPage';
 import { RepositoryPage } from './pages/RepositoryPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { TasksPage } from './pages/TasksPage';
@@ -15,7 +16,7 @@ import { WorkflowsPage } from './pages/WorkflowsPage';
 
 export function App() {
   return <HashRouter><NavigationProvider><TerminalProvider><AppShell><Routes>
-    <Route path="/" element={<RepositoriesPage />} /><Route path="/home" element={<Navigate to="/" replace />} />
+    <Route path="/" element={<OverviewPage />} /><Route path="/repositories" element={<RepositoriesPage />} /><Route path="/home" element={<Navigate to="/" replace />} />
     <Route path="/repositories/:repositoryId" element={<RepositoryPage />} />
     <Route path="/workspaces/:workspaceId" element={<WorkspacePage />} />
     <Route path="/tasks" element={<TasksPage />} />
@@ -28,6 +29,6 @@ export function App() {
     <Route path="/feedback" element={<FeedbackListPage />} />
     <Route path="/feedback/:feedbackId" element={<FeedbackPage />} />
     <Route path="/monitor" element={<Monitor />} />
-    <Route path="*" element={<p>Page not found. <Link to="/">Repositories</Link></p>} />
+    <Route path="*" element={<p>Page not found. <Link to="/">Overview</Link></p>} />
   </Routes></AppShell></TerminalProvider></NavigationProvider></HashRouter>;
 }

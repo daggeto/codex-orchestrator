@@ -5,7 +5,7 @@ import type { AttachmentSubmission, TaskMessage } from '../types';
 import type { OperationAttempt } from '../operationState';
 import { Chat } from './Chat';
 import { Button } from './ui/Button';
-export function TaskReply({ taskId, workspaceId, disabled, unavailable, messages, refresh }: { taskId: string; workspaceId: string; disabled: boolean; unavailable: boolean; messages: TaskMessage[]; refresh: () => void }) {
+export function TaskReply({ taskId, workspaceId, disabled, unavailable, reason, messages, refresh }: { taskId: string; workspaceId: string; disabled: boolean; unavailable: boolean; reason?: string; messages: TaskMessage[]; refresh: () => void }) {
   const operation = useOperation<AttachmentSubmission & { message: string }>(`task:${taskId}:message`, 'message');
   useEffect(() => {
     if (operation.current) return;
@@ -27,7 +27,7 @@ export function TaskReply({ taskId, workspaceId, disabled, unavailable, messages
   }
   return <>
     <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Continue conversation" rows={3} draftKey={`task:${taskId}`} messages={[]} attachmentContext={{ workspaceId, taskId }} disabled={disabled || busy} submitDisabled={operation.unresolved || unavailable}
-      submitReason={operation.unresolved ? 'Check the saved message before sending another. New draft text stays editable.' : disabled || unavailable ? 'Wait for fresh task state and an available agent before sending.' : undefined}
+      submitReason={operation.unresolved ? 'Check the saved message before sending another. New draft text stays editable.' : reason ?? (disabled || unavailable ? 'Wait for fresh task state and an available agent before sending.' : undefined)}
       onSubmit={async (message, attachments) => {
         const payload = { message, ...attachments };
         await send(operation.prepare(payload, 0, submissionIdentity(`task:${taskId}:submission`, payload)));

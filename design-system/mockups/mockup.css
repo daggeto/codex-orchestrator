@@ -1,0 +1,36 @@
+/* Page layout for the mockups. Components come from ../css/components.css. */
+html, body { height: 100%; }
+.mk-app { display: grid; grid-template-columns: var(--sidebar-width) 1fr; min-height: 100vh; }
+.mk-app > .ds-sidebar { position: sticky; top: 0; height: 100vh; width: auto; }
+.mk-main { min-width: 0; padding: var(--space-5) var(--space-6) var(--space-8); }
+.mk-wrap { max-width: var(--content-max); margin: 0 auto; display: grid; gap: var(--space-5); }
+.mk-split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; }
+.mk-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-2); }
+.mk-section-head h2 { font: 600 15px/22px var(--font-sans); margin: 0; }
+.mk-pill { justify-self: center; display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-3); border-radius: var(--radius-full); background: var(--interactive); color: var(--on-interactive); font: 500 12px/16px var(--font-sans); border: 0; cursor: pointer; }
+.mk-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ds-task .mk-row-actions { display: none; gap: var(--space-1); }
+.ds-task:hover .mk-row-actions, .ds-task:focus-within .mk-row-actions { display: inline-flex; }
+.ds-task:hover .ds-task-time { display: none; }
+.mk-dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2) var(--space-3); margin: 0; font-size: 13px; line-height: 18px; }
+.mk-dl dt { color: var(--fg-muted); }
+.mk-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.mk-reading { max-width: var(--reading-max); display: grid; gap: var(--space-4); }
+.mk-msg { display: grid; gap: var(--space-2); font-size: 14px; line-height: 21px; }
+.mk-msg-head { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; line-height: 16px; color: var(--fg-muted); }
+.mk-msg-head b { color: var(--fg); font-weight: 600; }
+.mk-msg.is-user { padding: var(--space-3) var(--space-4); background: var(--surface-raised); border-radius: var(--radius-lg); }
+.mk-msg p { margin: 0; }
+.mk-composer { display: grid; gap: var(--space-2); padding: var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.mk-composer[aria-disabled=true] { opacity: .6; }
+.mk-composer-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 12px; color: var(--fg-subtle); }
+.mk-approval-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); }
+.mk-approval-actions .ds-help { margin-right: auto; font-size: 12px; }
+.mk-folded { flex: 0 0 auto; align-items: center; }
+.mk-theme { position: fixed; right: var(--space-4); bottom: var(--space-4); z-index: 2; }
+.mk-notes { padding: var(--space-4); border: 1px dashed var(--border-strong); border-radius: var(--radius-lg); font-size: 13px; line-height: 20px; color: var(--fg-muted); }
+.mk-notes h2 { margin: 0 0 var(--space-2); font: 600 13px/18px var(--font-sans); color: var(--fg); }
+.mk-notes ol { margin: 0; padding-left: 1.2em; display: grid; gap: var(--space-1); }
+@media (max-width: 1100px) { .mk-split { grid-template-columns: 1fr; } }
+@media (max-width: 800px) { .mk-app { grid-template-columns: 1fr; } .mk-app > .ds-sidebar { display: none; } .mk-main { padding: var(--space-4); } .ds-steps { flex-direction: column; } .ds-task-meta { display: none; } }
+[hidden] { display: none !important; }

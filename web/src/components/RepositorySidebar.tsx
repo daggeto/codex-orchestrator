@@ -1,4 +1,4 @@
-import { Activity, Archive, Bot, ChevronRight, FolderGit2, GitBranch, ListTodo, MessageSquareText, Workflow } from 'lucide-react';
+import { Activity, Archive, LayoutDashboard, Bot, ChevronRight, FolderGit2, GitBranch, ListTodo, MessageSquareText, Workflow } from 'lucide-react';
 import { taskListUrl } from '../taskUrls';
 import { Link, useLocation } from 'react-router';
 import { useNavigation } from '../navigation';
@@ -40,7 +40,7 @@ export function RepositorySidebar() {
       <section className="sidebar-section" aria-labelledby="sidebar-repositories">
         <h2 id="sidebar-repositories" className="sidebar-label">Repositories</h2>
         {!data && !error && <p role="status" className="sidebar-note">Loading repositories…</p>}
-        {data?.repositories.length === 0 && <p className="sidebar-note">No repositories yet. <Link to="/">Add one</Link></p>}
+        {data?.repositories.length === 0 && <p className="sidebar-note">No repositories yet. <Link to="/repositories">Add one</Link></p>}
         {data?.repositories.map(repository => {
           const workspaces = data.workspaces.filter(w => w.repository_id === repository.repository_id);
           const repoTasks = tasks.filter(t => workspaces.some(w => w.workspace_id === t.workspace_id));
@@ -93,7 +93,8 @@ export function RepositorySidebar() {
       {selected.error && <p role="alert" className="error sidebar-note">Selected task: {selected.error} · Retrying automatically.</p>}
     </nav>
     <nav aria-label="Application" className="secondary-navigation">
-      <Link to="/" aria-current={current('/')}><FolderGit2 aria-hidden="true" />Repositories</Link>
+      <Link to="/" aria-current={current('/')}><LayoutDashboard aria-hidden="true" />Overview</Link>
+      <Link to="/repositories" aria-current={current('/repositories')}><FolderGit2 aria-hidden="true" />Repositories</Link>
       <Link to="/profiles" aria-current={current('/profiles')}><Bot aria-hidden="true" />Agents</Link>
       <Link to="/workflows" aria-current={current('/workflows')}><Workflow aria-hidden="true" />Workflows</Link>
       <Link to="/feedback" aria-current={current('/feedback')}><MessageSquareText aria-hidden="true" />Feedback loop</Link>
