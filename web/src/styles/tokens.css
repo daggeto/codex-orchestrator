@@ -1,38 +1,87 @@
+/*
+ * Design tokens. Values come from design-system/project/tokens.json; change them there first.
+ * Section 1 holds the design-system tokens. Section 2 keeps every shadcn and legacy
+ * variable name as an alias, so existing components keep working while they migrate.
+ */
+
+/* 1. Design-system tokens */
 :root {
   font-family: 'Segoe UI', system-ui, sans-serif;
   font-size: 14px;
-  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  color-scheme: dark;
+
+  --space-0-5: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-8: 48px;
   --radius: .5rem;
-  --radius-sm: .25rem; --radius-md: .375rem; --radius-lg: .5rem; --radius-xl: .75rem;
+  --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px; --radius-full: 999px;
+  --content-max: 1600px; --reading-max: 960px;
+  --row-height: 36px; --control-height: 32px; --control-height-sm: 28px; --icon-size: 16px;
   --font-heading: 'Segoe UI', system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
-  --task-row-height: 40px; --task-icon-size: 16px; --task-gap: 8px; --conversation-width: 960px;
-  color-scheme: dark;
-  --background: oklch(.145 0 0); --foreground: oklch(.985 0 0);
-  --card: oklch(.205 0 0); --card-foreground: var(--foreground);
-  --popover: var(--card); --popover-foreground: var(--foreground);
-  --primary: oklch(.922 0 0); --primary-foreground: oklch(.205 0 0);
-  --secondary: oklch(.269 0 0); --secondary-foreground: var(--foreground);
-  --muted: oklch(.269 0 0); --muted-foreground: oklch(.708 0 0);
-  --accent: oklch(.269 0 0); --accent-foreground: var(--foreground);
-  --destructive: oklch(.704 .191 22.216); --border: oklch(1 0 0 / 15%); --input: oklch(1 0 0 / 15%); --ring: oklch(.556 0 0);
-  --control-background: oklch(.18 0 0);
-  --danger: var(--destructive); --danger-soft: oklch(.25 .04 25);
-  --success: oklch(.8 .12 160); --warning: oklch(.85 .13 85); --warning-soft: oklch(.28 .03 85);
-  --code-surface: oklch(.16 0 0); --code-text: oklch(.95 0 0);
-  --shadow: 0 1px 3px oklch(0 0 0 / 10%);
-  --sidebar: var(--card); --sidebar-foreground: var(--foreground); --sidebar-primary: var(--primary); --sidebar-primary-foreground: var(--primary-foreground); --sidebar-accent: var(--accent); --sidebar-accent-foreground: var(--foreground); --sidebar-border: var(--border); --sidebar-ring: var(--ring);
+
+  /* Dark theme (default) */
+  --bg: #0f1012; --surface: #16171a; --surface-raised: #1e2024; --surface-overlay: #24262b;
+  --border: #2b2e34; --border-strong: #62666f;
+  --fg: #ededef; --fg-muted: #a3a6ad; --fg-subtle: #8e9199;
+  --primary: #ededef; --on-primary: #111214;
+  --interactive: #5b9bff; --interactive-fg: #86b4ff; --on-interactive: #0b1222; --interactive-soft: #172540;
+  --status-running: #78aeff; --status-running-soft: #14233c;
+  --status-waiting: #f0b54a; --status-waiting-soft: #2c220e;
+  --status-danger: #ff8169; --status-danger-soft: #371a15;
+  --status-done: #3fcfae; --status-done-soft: #10302a;
+  --status-idle: #a3a6ad; --status-idle-soft: #202226;
+  --chart-1: #5b9bff; --chart-2: #f0b54a; --chart-3: #3fcfae; --chart-4: #d58cf0;
+  --code-bg: #0b0c0e; --code-fg: #e4e5e8;
+  --shadow-raised: 0 1px 0 rgba(255,255,255,0.04) inset, 0 1px 2px rgba(0,0,0,0.4);
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06);
 }
 :root[data-theme=light] {
   color-scheme: light;
-  --background: oklch(.985 0 0); --foreground: oklch(.145 0 0);
-  --card: oklch(1 0 0); --primary: oklch(.205 0 0); --primary-foreground: oklch(.985 0 0);
-  --secondary: oklch(.97 0 0); --muted: oklch(.97 0 0); --muted-foreground: oklch(.45 0 0); --accent: oklch(.95 0 0);
-  --destructive: oklch(.577 .245 27.325); --border: oklch(.87 0 0); --input: oklch(.87 0 0); --ring: oklch(.55 0 0);
-  --control-background: oklch(1 0 0); --danger-soft: oklch(.97 .015 25);
-  --success: oklch(.4 .09 160); --warning: oklch(.44 .09 85); --warning-soft: oklch(.97 .03 85);
-  --code-surface: oklch(.96 0 0); --code-text: oklch(.2 0 0);
+  --bg: #f7f7f8; --surface: #ffffff; --surface-raised: #f0f1f3; --surface-overlay: #ffffff;
+  --border: #e2e3e7; --border-strong: #898d95;
+  --fg: #17181b; --fg-muted: #565a62; --fg-subtle: #676b73;
+  --primary: #17181b; --on-primary: #ffffff;
+  --interactive: #1f5fd6; --interactive-fg: #1a54c0; --on-interactive: #ffffff; --interactive-soft: #e7effc;
+  --status-running: #1a54c0; --status-running-soft: #e7effc;
+  --status-waiting: #875400; --status-waiting-soft: #fbf0d9;
+  --status-danger: #bf3018; --status-danger-soft: #fcebe7;
+  --status-done: #0b7560; --status-done-soft: #e0f3ee;
+  --status-idle: #565a62; --status-idle-soft: #eceef1;
+  --chart-1: #1f5fd6; --chart-2: #b07000; --chart-3: #0b7560; --chart-4: #8a3fae;
+  --code-bg: #f0f1f3; --code-fg: #1f2024;
+  --shadow-raised: 0 1px 2px rgba(16,17,20,0.06);
+  --shadow-overlay: 0 12px 32px rgba(16,17,20,0.14), 0 0 0 1px rgba(16,17,20,0.06);
 }
+
+/* 2. Aliases. Both theme blocks set the tokens on the same element, so these resolve per theme. */
+:root {
+  /* shadcn */
+  --background: var(--bg); --foreground: var(--fg);
+  --card: var(--surface); --card-foreground: var(--fg);
+  --popover: var(--surface-overlay); --popover-foreground: var(--fg);
+  --primary-foreground: var(--on-primary);
+  --secondary: var(--surface-raised); --secondary-foreground: var(--fg);
+  --muted: var(--surface-raised); --muted-foreground: var(--fg-muted);
+  --accent: var(--surface-raised); --accent-foreground: var(--fg);
+  --destructive: var(--status-danger);
+  --input: var(--border-strong);
+  --ring: var(--interactive);
+  --sidebar: var(--surface); --sidebar-foreground: var(--fg);
+  --sidebar-primary: var(--primary); --sidebar-primary-foreground: var(--on-primary);
+  --sidebar-accent: var(--surface-raised); --sidebar-accent-foreground: var(--fg);
+  --sidebar-border: var(--border); --sidebar-ring: var(--ring);
+
+  /* Legacy app names */
+  --control-background: var(--surface-raised);
+  --danger: var(--status-danger); --danger-soft: var(--status-danger-soft);
+  --success: var(--status-done);
+  --warning: var(--status-waiting); --warning-soft: var(--status-waiting-soft);
+  --code-surface: var(--code-bg); --code-text: var(--code-fg);
+  --shadow: var(--shadow-raised);
+  --conversation-width: var(--reading-max);
+  --task-icon-size: var(--icon-size);
+  --task-row-height: 40px; --task-gap: 8px; /* Moves to --row-height when TaskRow is rebuilt. */
+}
+
 @theme inline {
   --color-background: var(--background); --color-foreground: var(--foreground);
   --color-card: var(--card); --color-card-foreground: var(--card-foreground);
@@ -43,6 +92,20 @@
   --color-accent: var(--accent); --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive); --color-border: var(--border); --color-input: var(--input); --color-ring: var(--ring);
   --color-sidebar: var(--sidebar); --color-sidebar-foreground: var(--sidebar-foreground); --color-sidebar-primary: var(--sidebar-primary); --color-sidebar-primary-foreground: var(--sidebar-primary-foreground); --color-sidebar-accent: var(--sidebar-accent); --color-sidebar-accent-foreground: var(--sidebar-accent-foreground); --color-sidebar-border: var(--sidebar-border); --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Design-system utilities, such as bg-surface-raised, text-fg-muted, text-status-waiting */
+  --color-bg: var(--bg); --color-surface: var(--surface); --color-surface-raised: var(--surface-raised); --color-surface-overlay: var(--surface-overlay);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg); --color-fg-muted: var(--fg-muted); --color-fg-subtle: var(--fg-subtle);
+  --color-on-primary: var(--on-primary);
+  --color-interactive: var(--interactive); --color-interactive-fg: var(--interactive-fg); --color-on-interactive: var(--on-interactive); --color-interactive-soft: var(--interactive-soft);
+  --color-status-running: var(--status-running); --color-status-running-soft: var(--status-running-soft);
+  --color-status-waiting: var(--status-waiting); --color-status-waiting-soft: var(--status-waiting-soft);
+  --color-status-danger: var(--status-danger); --color-status-danger-soft: var(--status-danger-soft);
+  --color-status-done: var(--status-done); --color-status-done-soft: var(--status-done-soft);
+  --color-status-idle: var(--status-idle); --color-status-idle-soft: var(--status-idle-soft);
+  --color-chart-1: var(--chart-1); --color-chart-2: var(--chart-2); --color-chart-3: var(--chart-3); --color-chart-4: var(--chart-4);
+
   --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px);
   --font-heading: 'Segoe UI', system-ui, sans-serif;
 }

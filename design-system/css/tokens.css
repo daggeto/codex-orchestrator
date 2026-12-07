@@ -1,0 +1,107 @@
+/* Codex Orchestrator tokens, generated from design-system/project/tokens.json. Do not edit by hand. */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1012;
+  --surface: #16171a;
+  --surface-raised: #1e2024;
+  --surface-overlay: #24262b;
+  --border: #2b2e34;
+  --border-strong: #62666f;
+  --fg: #ededef;
+  --fg-muted: #a3a6ad;
+  --fg-subtle: #8e9199;
+  --primary: #ededef;
+  --on-primary: #111214;
+  --interactive: #5b9bff;
+  --interactive-fg: #86b4ff;
+  --on-interactive: #0b1222;
+  --interactive-soft: #172540;
+  --status-running: #78aeff;
+  --status-running-soft: #14233c;
+  --status-waiting: #f0b54a;
+  --status-waiting-soft: #2c220e;
+  --status-danger: #ff8169;
+  --status-danger-soft: #371a15;
+  --status-done: #3fcfae;
+  --status-done-soft: #10302a;
+  --status-idle: #a3a6ad;
+  --status-idle-soft: #202226;
+  --chart-1: #5b9bff;
+  --chart-2: #f0b54a;
+  --chart-3: #3fcfae;
+  --chart-4: #d58cf0;
+  --code-bg: #0b0c0e;
+  --code-fg: #e4e5e8;
+  --shadow-raised: 0 1px 0 rgba(255,255,255,0.04) inset, 0 1px 2px rgba(0,0,0,0.4);
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.06);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f7f8;
+  --surface: #ffffff;
+  --surface-raised: #f0f1f3;
+  --surface-overlay: #ffffff;
+  --border: #e2e3e7;
+  --border-strong: #898d95;
+  --fg: #17181b;
+  --fg-muted: #565a62;
+  --fg-subtle: #676b73;
+  --primary: #17181b;
+  --on-primary: #ffffff;
+  --interactive: #1f5fd6;
+  --interactive-fg: #1a54c0;
+  --on-interactive: #ffffff;
+  --interactive-soft: #e7effc;
+  --status-running: #1a54c0;
+  --status-running-soft: #e7effc;
+  --status-waiting: #875400;
+  --status-waiting-soft: #fbf0d9;
+  --status-danger: #bf3018;
+  --status-danger-soft: #fcebe7;
+  --status-done: #0b7560;
+  --status-done-soft: #e0f3ee;
+  --status-idle: #565a62;
+  --status-idle-soft: #eceef1;
+  --chart-1: #1f5fd6;
+  --chart-2: #b07000;
+  --chart-3: #0b7560;
+  --chart-4: #8a3fae;
+  --code-bg: #f0f1f3;
+  --code-fg: #1f2024;
+  --shadow-raised: 0 1px 2px rgba(16,17,20,0.06);
+  --shadow-overlay: 0 12px 32px rgba(16,17,20,0.14), 0 0 0 1px rgba(16,17,20,0.06);
+}
+:root {
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-8: 48px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-full: 999px;
+  --sidebar-width: 248px;
+  --content-max: 1600px;
+  --reading-max: 960px;
+  --row-height: 36px;
+  --control-height: 32px;
+  --control-height-sm: 28px;
+  --icon-size: 16px;
+  --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.display { font: 600 28px/34px var(--font-sans); letter-spacing: -0.02em; }
+.title { font: 600 20px/28px var(--font-sans); letter-spacing: -0.01em; }
+.heading { font: 600 15px/22px var(--font-sans); }
+.body { font: 400 14px/21px var(--font-sans); }
+.body-sm { font: 400 13px/18px var(--font-sans); }
+.caption { font: 400 12px/16px var(--font-sans); }
+.overline { font: 600 11px/16px var(--font-sans); letter-spacing: 0.08em; }
+.metric { font: 500 28px/32px var(--font-sans); letter-spacing: -0.02em; }
+.mono { font: 400 12px/19px var(--font-mono); }
+.mono-sm { font: 500 11px/16px var(--font-mono); }

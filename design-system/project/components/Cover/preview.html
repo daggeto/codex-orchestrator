@@ -1,0 +1,42 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html><head><style>
+  html, body { margin: 0; background: var(--bg); }
+  .cover { position: relative; width: 960px; height: 288px; overflow: hidden; background: var(--bg); }
+  .cover svg { position: absolute; inset: 0; }
+  .t { rx: var(--radius-lg); }
+  .interactive { fill: var(--interactive); }
+  .ink { fill: var(--primary); }
+  .wait { fill: var(--status-waiting); }
+  .done { fill: var(--status-done); }
+  .relief { fill: var(--border-strong); }
+  .name { position: absolute; left: 40px; top: 164px; margin: 0; font: 600 64px/0.95 var(--font-sans); letter-spacing: -0.03em; color: var(--fg); white-space: nowrap; }
+  .tag { position: absolute; left: 40px; top: 238px; margin: 0; max-width: 440px; font: 400 14px/20px var(--font-sans); color: var(--fg-muted); }
+</style></head>
+<body>
+<div class="cover">
+  <svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+    <!--
+      blocks: interactive 328x52 + 160x52, primary 104x52 + 272x52, status-waiting 216x52 + 48x52, status-done 104x52 + 48x52, border-strong relief tiles 48-208 wide
+      arrangement: top band, two rows of task-row tiles across x 40..920, y 24..136, read as two workflow runs side by side
+      pattern: geometric, modular, dense UI, so tiles cut by radius-lg with some merged several units wide, like task rows and stepper cells
+      scales: unit 48px (space-8) with space-2 (8px) gaps, row height 52px, corners radius-lg (8px)
+    -->
+    <rect class="t interactive" x="40"  y="24" width="328" height="52"/>
+    <rect class="t ink"    x="376" y="24" width="104" height="52"/>
+    <rect class="t relief" x="488" y="24" width="48"  height="52"/>
+    <rect class="t wait"   x="544" y="24" width="216" height="52"/>
+    <rect class="t done"   x="768" y="24" width="48"  height="52"/>
+    <rect class="t relief" x="824" y="24" width="96"  height="52"/>
+
+    <rect class="t done"   x="40"  y="84" width="104" height="52"/>
+    <rect class="t relief" x="152" y="84" width="48"  height="52"/>
+    <rect class="t ink"    x="208" y="84" width="272" height="52"/>
+    <rect class="t interactive" x="488" y="84" width="160" height="52"/>
+    <rect class="t wait"   x="656" y="84" width="48"  height="52"/>
+    <rect class="t relief" x="712" y="84" width="208" height="52"/>
+  </svg>
+  <h1 class="name">Codex Orchestrator</h1>
+  <p class="tag">A quiet control room for coding agents. Color means state.</p>
+</div>
+</body></html>

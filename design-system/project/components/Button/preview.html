@@ -1,0 +1,20 @@
+<!-- @dsCard group="Actions" height=120 -->
+<!doctype html><html><body>
+<div class="ds-pad ds-stack">
+  <div class="ds-row">
+    <button class="ds-btn ds-btn-primary"><i data-i="check"></i>Approve plan</button>
+    <button class="ds-btn ds-btn-secondary">Request changes</button>
+    <button class="ds-btn ds-btn-ghost">Cancel</button>
+    <button class="ds-btn ds-btn-danger"><i data-i="trash"></i>Remove workspace</button>
+  </div>
+  <div class="ds-row">
+    <button class="ds-btn ds-btn-secondary ds-btn-sm"><i data-i="plus"></i>New task</button>
+    <button class="ds-btn ds-btn-ghost ds-btn-sm"><i data-i="terminal"></i>Terminal</button>
+    <button class="ds-btn ds-btn-primary" disabled>Send reply</button>
+  </div>
+</div>
+<script>
+const P={check:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',alert:'<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>',run:'<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',wait:'<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',idle:'<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/>',plus:'<path d="M5 12h14M12 5v14"/>',search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',home:'<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',git:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',terminal:'<path d="m4 17 6-6-6-6M12 19h8"/>',trash:'<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',archive:'<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>'};
+document.querySelectorAll('i[data-i]').forEach(e=>{const k=e.dataset.i;e.outerHTML='<svg class="ds-icon '+(e.className||'')+'" viewBox="0 0 24 24" aria-hidden="true">'+P[k]+'</svg>';});
+</script>
+</body></html>
