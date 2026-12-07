@@ -1,6 +1,10 @@
 # Developer plan approval
 
-New `feature` tasks stop after UX and architecture planning. Open the task page
+No built-in workflow uses this approval step now: `feature` is an editable graph
+whose plan approval is a human node. The rest of this page describes the step for
+workflows that still configure it.
+
+Tasks using this step stop after UX and architecture planning. Open the task page
 and review the saved Markdown plan alongside the original request. Edit and save
 it, discuss it with the architect, or send feedback to UX or Architect. Sending
 to UX reruns UX and architecture; sending to Architect reruns architecture. Both

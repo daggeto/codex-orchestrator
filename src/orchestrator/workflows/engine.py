@@ -212,6 +212,12 @@ class Workflow:
     review_policy: str | None = None
     ux_policy_version: int = 0
     role_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Profiles of nodes that read the task's Pencil design file ({{design_file}}).
+    design_roles: list[str] = field(default_factory=list)
+
+    @property
+    def design_input(self) -> bool:
+        return bool(self.design_roles)
 
     @property
     def required_roles(self) -> list[str]:
@@ -333,7 +339,7 @@ def continuation_checkpoint(workflow, record):
     failure = checkpoint['variables'].get('ux_gate_failure') or {}
     if workflow.ux_policy_version and failure.get('requires_planning'):
         variables = dict(checkpoint['variables'])
-        if workflow.name in {'feature', 'ui-small'}:
+        if workflow.name == 'ui-small':
             variables['_ux_resume_review'] = 'review'
             state = dict(variables.get('ux_contract') or {})
             state['resume_target'] = 'review'
@@ -428,7 +434,7 @@ class WorkflowEngine:
         ctx._persist_revision = record.updated_at
         ctx._persist_generation = record.state.get('_operation_generation')
         record.state['_operation_generation'] = uuid.uuid4().hex
-        if workflow.name == "feature" or workflow.initial_variables.get("_requires_plan_approval"):
+        if workflow.initial_variables.get("_requires_plan_approval"):
             record.config["plan_approval_policy"] = 1
             ctx.variables["_requires_plan_approval"] = True
         ctx.variables['_ux_policy_version'] = workflow.ux_policy_version

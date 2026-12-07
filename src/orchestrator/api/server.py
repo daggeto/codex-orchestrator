@@ -392,6 +392,7 @@ async def list_workflows(request: web.Request) -> web.Response:
             "steps": [s.step_id for s in wf.steps],
             "required_roles": wf.required_roles,
             "publication_policy": wf.publication_policy,
+            "design_input": wf.design_input,
         })
     return _json({"workflows": wfs})
 

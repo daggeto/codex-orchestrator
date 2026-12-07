@@ -748,6 +748,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .terminal-tab { display: flex; align-items: center; max-width: 220px; min-width: 0; border-right: 1px solid var(--border); color: var(--muted-foreground); }
 .terminal-tab.active { background: var(--background); color: var(--foreground); box-shadow: inset 0 -2px var(--primary); }
 .terminal-tab-label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 4px 0 10px; height: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.terminal-tab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .terminal-tab-close, .terminal-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; background: none; color: var(--muted-foreground); cursor: pointer; border-radius: 4px; font: inherit; font-size: 12px; }
 .terminal-tab-close { width: 22px; height: 22px; margin-right: 4px; }
 .terminal-tab-close svg { width: 13px; height: 13px; }

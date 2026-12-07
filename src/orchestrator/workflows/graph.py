@@ -637,12 +637,19 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
         from orchestrator.workflows.merge_request import PrepareWorktreeStep
         steps.append(PrepareWorktreeStep(step_id="prepare-worktree", name="Prepare Task Worktree"))
     steps += [build(graph.node(nid)) for nid in order]
+    from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, references_design_file
+    design_roles = sorted({n.profile for n in graph.nodes if n.profile and references_design_file([n.instructions])})
+    initial_variables = {"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_limited_backends": [], "_fallbacks": []}
+    if design_roles:
+        # Runs started without a design file render "none" instead of the raw placeholder.
+        initial_variables[DESIGN_FILE_VARIABLE] = NO_DESIGN_FILE
     return Workflow(
         name=graph.name,
         description=graph.description or "Custom agent workflow",
         steps=steps,
-        initial_variables={"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_limited_backends": [], "_fallbacks": []},
+        initial_variables=initial_variables,
         max_iterations=graph.max_iterations,
+        design_roles=design_roles,
     )
 
 

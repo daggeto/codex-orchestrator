@@ -54,6 +54,17 @@ async def detail(request):
     return web.json_response({'workspace': record})
 
 
+async def design_files(request):
+    """Pencil design files in the workspace checkout, for the task composer selector."""
+    from orchestrator.design_files import discover_design_files
+    record = await request.app['orch'].store.workspace_record(request.match_info['workspace_id'])
+    if not record:
+        raise LookupError('Workspace not found')
+    root = Path(record['path'])
+    files = await discover_design_files(root) if root.is_dir() else []
+    return web.json_response({'files': files})
+
+
 ITERM_SCRIPT = '''on run argv
     set target to item 1 of argv
     tell application "iTerm2"
@@ -221,6 +232,7 @@ def register(app):
     app.router.add_get('/api/navigation', navigation)
     app.router.add_get('/api/workspaces/archived', archived_workspaces)
     app.router.add_get('/api/workspaces/{workspace_id}', detail)
+    app.router.add_get('/api/workspaces/{workspace_id}/design-files', design_files)
     app.router.add_post('/api/workspaces/{workspace_id}/terminal', open_terminal)
     app.router.add_get('/api/workspaces/{workspace_id}/archive', archive_status)
     app.router.add_get('/api/repositories', repositories)

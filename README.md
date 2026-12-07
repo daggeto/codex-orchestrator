@@ -89,8 +89,9 @@ make task ARGS='"Investigate slow imports" --workflow research'
 
 `make task` connects to the running service, uses its target project, and starts
 task-owned workflow agents. It defaults to the small-change
-workflow with local edits and commits. Select `--workflow feature` and add `-v create_mr=true -v mr_base=main`
-to publish a draft PR/MR and verify CI. Other inputs use `-v KEY=VALUE`;
+workflow with local edits and commits. Select `--workflow feature` for planned work,
+or `--workflow backend-feature` with `-v create_mr=true -v mr_base=main` to publish a
+draft PR/MR and verify CI. Other inputs use `-v KEY=VALUE`;
 `--cwd` overrides the target project for that task.
 
 The command prints a run ID and waits for the result. Ctrl+C closes the task
@@ -206,7 +207,7 @@ continues. The web conversation view shows the block as a result card.
 Built-in pipelines:
 
 - **small-change** (task and web default): prepare checkout → implement → combined review → up to 10 revision rounds with verification → recorded summary. No publication.
-- **feature**: prepare task branch → UX plan → technical plan → implementation ⇄ code review → optional final advisory UX report → completion report → optional draft PR/MR and CI/deployment verification
+- **feature** (editable graph, seeded on first start): Claude UX brief → Codex technical plan → developer plan approval → Codex implementation ⇄ Claude code review (with an optional architect escalation) → automated checks (failures return to implementation) → advisory Claude UX review → developer acceptance. Local only; run `pr-completion` afterwards to publish. Each author's work is checked by the other model family.
 - **bugfix**: architect investigates, implementer fixes, qa verifies
 - **review**: send code to reviewer
 - **research**: parallel investigation by multiple agents, then synthesis
@@ -259,7 +260,7 @@ migration and confirm escalation stops before editing; confirm a rejected
 revision returns to implementation until approval or the tenth revision. After
 the tenth rejected revision, confirm no eleventh repair runs and the saved report
 identifies the blocking reviewer and includes its explanation. Check that `feature` remains
-selectable for larger work and publication.
+selectable for larger work.
 
 Use `pr-completion` for finishing committed work or repairing an existing PR's
 CI. It automatically starts task-owned implementer and reviewer agents, polls through
@@ -331,7 +332,7 @@ for recovery limits, retry contracts, and manual acceptance steps.
 The existing step budget and pause behavior remain in place. Runs predating reviewer-only approval can continue with their workspace, implementation, plans, and implementation conversations preserved. Old review gates and later stages resume at a fresh reviewer approval; unfinished preparation or implementation continues from its saved step. Saved approvals are invalidated, and Continue authorizes fresh final checks and a bounded repair cycle.
 Other definition changes can continue when the saved step still exists.
 
-The feature workflow creates a draft GitHub PR (`gh`) or GitLab MR (`glab`) after
+The backend-feature workflow creates a draft GitHub PR (`gh`) or GitLab MR (`glab`) after
 code approval for the current commit when Git confirms committed changes.
 Final UX findings remain in the report and do not block this authorized publication.
 Install and authenticate the matching
@@ -341,7 +342,7 @@ source and target branches. Otherwise it discovers the provider's default branch
 through `gh`/`glab` repository metadata, or accepts an explicit target:
 
 ```bash
-orch workflow run feature -v task_description="Improve transaction linking" --cwd /path/to/repo -v mr_base=main
+orch workflow run backend-feature -v task_description="Improve transaction linking" --cwd /path/to/repo -v mr_base=main
 ```
 
 Existing local edits are allowed and preserved. Existing PR/MR branches and feature branches with
@@ -689,18 +690,14 @@ external symlink. Simulate capture failure and confirm the checkout remains.
 Verify that completed and archived history stays readable and that Main deletion
 and mutations from an untrusted browser Origin are rejected.
 
-Manual acceptance for the feature workflow: run a UI feature and confirm both
-plans reach implementation and code review. Request a code revision and confirm
-it returns directly to code review. Exercise a material UX or architecture
-consultation and confirm advice returns to the reviewer, without another planning
-cycle. For a substantial UI task, have the final UX report record a violation:
-completion must retain it as unresolved follow-up work without starting revision.
-For a backend-only task, confirm the final UX report can be skipped. Check that
-publication still requires current code approval and preserves local edits. Interrupt
-an implementation manually and confirm review never starts on partial
-work. Let planning run beyond five minutes and confirm it continues until completion.
-Change the checkout during review and confirm the review fails safely.
-Verify readable stage names and the saved completion report on the task page.
+Manual acceptance for the feature graph: run a UI feature and confirm the Claude
+UX brief and Codex plan reach developer plan approval, and that requested plan
+changes return to the architect. After approval, request a code revision and confirm
+it returns to the implementer and then to code review. Have the reviewer escalate a
+material architecture question and confirm the advice returns to the reviewer. Make
+a check fail and confirm the fix goes through review again before checks rerun.
+Confirm the UX review is advisory, and that acceptance feedback returns to the
+implementer. For a backend-only task, confirm the UX steps stay brief.
 
 
 ### Merge a worktree into local main

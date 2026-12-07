@@ -188,9 +188,9 @@ Manual acceptance, after the updated service is started by the operator:
    targets agents/workflows, displays its assessed route, and selects focused
    consultation rather than a page redesign. Correct the brief and confirm that
    the next revision retains the correction.
-2. Submit an interface feature and an unrelated backend feature. Confirm Feature
-   chooses full UX planning and an explained exemption respectively, with technical
-   planning and developer approval before implementation.
+2. Submit an interface feature and an unrelated backend feature. Confirm the
+   feature graph's UX brief covers the interface and stays brief for the backend
+   change, with technical planning and developer approval before implementation.
 3. Open the historical escalated feedback. Confirm its implementation link and
    progress follow the accepted full-request task. Partial split tasks must not
    replace that link or complete the feedback.

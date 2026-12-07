@@ -197,7 +197,7 @@ class UXRoutingContractTests(unittest.TestCase):
                 self.assertLess(ids.index('ux-applicability'), ids.index(writable))
                 self.assertEqual(workflow.get_step('ux-applicability').role, 'reviewer')
                 self.assertEqual(workflow.ux_policy_version, 1)
-        for name in ('feature', 'ui-small'):
-            self.assertIsNone(BUILTIN_WORKFLOWS[name].get_step('ux-applicability'))
+        self.assertIsNone(BUILTIN_WORKFLOWS['ui-small'].get_step('ux-applicability'))
+        self.assertNotIn('feature', BUILTIN_WORKFLOWS)
         for name in ('review', 'research'):
             self.assertEqual(BUILTIN_WORKFLOWS[name].ux_policy_version, 0)

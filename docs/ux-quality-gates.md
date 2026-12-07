@@ -5,8 +5,10 @@ source edits. These gates improve repository-owned agents and workflows. They do
 not redesign Orch pages or authorize browser checks, publication, installations,
 service operations or changes to global configuration.
 
-`feature` keeps UX planning, architecture, developer approval, implementation and
-review. `ui-small` keeps its compact UX brief and reviewer cycle, without adding
+`feature` is an editable graph outside these versioned gates: its UX brief, plan
+approval, review and advisory UX review are graph nodes. When the task names a
+Pencil design file, the UX nodes follow that design instead of inventing one (see
+[Design files](design-files.md)). `ui-small` keeps its compact UX brief and reviewer cycle, without adding
 architecture or developer approval. `small-change` adds a read-only reviewer
 applicability assessment after checkout preparation. Feedback implementation places
 that assessment after its planner handoff; planner directions cannot expand the

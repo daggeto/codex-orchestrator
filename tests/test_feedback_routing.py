@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock, patch
 
 from orchestrator.workflows.feedback import FEEDBACK_GRAPH, FEEDBACK_WORKFLOW, feedback_preamble, validate_routing
 from orchestrator.workflows.graph import compile_graph, parse_graph
-from orchestrator.workflows.feature import FeatureApplicabilityStep, UXPlanStep
-from orchestrator.workflows.steps import AssignStep, StepResult
-from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS, feature_workflow
+from orchestrator.workflows.feature_graph import FEATURE_GRAPH, FEATURE_WORKFLOW
+from orchestrator.workflows.graph import routes
+from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
 
 
 def routing(mode='consultation', workflow='feature'):
@@ -46,27 +46,20 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def test_old_feedback_builtins_removed(self):
         self.assertFalse([name for name in BUILTIN_WORKFLOWS if name.startswith('feedback-') and name != 'feedback-analysis'])
 
-    async def test_approved_exemption_skips_ux_without_agent_call(self):
-        step = feature_workflow().get_step('applicability')
-        ctx = SimpleNamespace(variables={'routing': routing('none')})
-        with patch.object(AssignStep, 'execute', new_callable=AsyncMock) as assign:
-            result = await step.execute(ctx)
-        assign.assert_not_called()
-        self.assertEqual(result.next_step, 'plan')
-        self.assertIn('UX exemption', result.output['ux_assessment'])
-
-    async def test_consultation_does_not_request_interface_design(self):
-        step = feature_workflow().get_step('ux-assess')
-        ctx = SimpleNamespace(variables={'ux_mode': 'consultation'})
-        messages = []
-        async def execute(assignment, context):
-            messages.append(assignment.message_template)
-            return StepResult(True, {'ux_assessment': 'Focused prompt advice'})
-        with patch.object(AssignStep, 'execute', execute):
-            result = await step.execute(ctx)
-        self.assertTrue(result.success)
-        self.assertIn('Do not design application pages', messages[0])
-        self.assertFalse(result.output['ux_final_required'])
+    def test_feature_is_a_cross_family_graph(self):
+        self.assertNotIn(FEATURE_WORKFLOW, BUILTIN_WORKFLOWS)
+        graph, errors = parse_graph(FEATURE_GRAPH)
+        self.assertEqual(errors, [])
+        workflow = compile_graph(graph, {node.profile: object() for node in graph.nodes if node.profile})
+        self.assertEqual(workflow.steps[0].step_id, 'prepare-worktree')
+        self.assertEqual(workflow.publication_policy, 'none')
+        review, checks = graph.node('review'), graph.node('checks')
+        self.assertEqual(routes(graph, review), {'escalate': 'architect-consult', 'approved': 'checks',
+                                                 'changes_requested': 'implement'})
+        self.assertEqual(routes(graph, checks)['changes_requested'], 'implement')
+        # Claude reviews what Codex plans and builds.
+        self.assertEqual((graph.node('plan').profile, graph.node('implement').profile, review.profile),
+                         ('architect', 'implementer', 'feature-reviewer'))
 
     async def test_feedback_follows_historical_full_successor(self):
         import hashlib

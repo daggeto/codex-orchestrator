@@ -85,12 +85,14 @@ export function TerminalPanel() {
         {terminals.tabs.map((tab: TerminalTab) => {
           const state = states[tab.id];
           const selected = tab.id === terminals.activeId;
-          return <div key={tab.id} className={`terminal-tab${selected ? ' active' : ''}`} title={`${tab.title}${state?.info?.path ? `\n${state.info.path}` : ''}`}>
+          // Prefer the title the running program sets (Claude Code sets its session summary).
+          const label = state?.shellTitle?.trim() || tab.title;
+          return <div key={tab.id} className={`terminal-tab${selected ? ' active' : ''}`} title={`${label}${label !== tab.title ? `\n${tab.title}` : ''}${state?.info?.path ? `\n${state.info.path}` : ''}`}>
             <button type="button" role="tab" aria-selected={selected} className="terminal-tab-label" onClick={() => terminals.activate(tab.id)}
               onAuxClick={event => { if (event.button === 1) terminals.close(tab.id); }}>
-              <span className={`terminal-dot ${state?.status || 'connecting'}`} aria-hidden="true" />{tab.title}
+              <span className={`terminal-dot ${state?.status || 'connecting'}`} aria-hidden="true" /><span className="terminal-tab-text">{label}</span>
             </button>
-            <button type="button" className="terminal-tab-close" aria-label={`Close ${tab.title}. The shell keeps running.`} title="Close tab (shell keeps running)" onClick={() => terminals.close(tab.id)}><X aria-hidden="true" /></button>
+            <button type="button" className="terminal-tab-close" aria-label={`Close ${label}. The shell keeps running.`} title="Close tab (shell keeps running)" onClick={() => terminals.close(tab.id)}><X aria-hidden="true" /></button>
           </div>;
         })}
       </div>

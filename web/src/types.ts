@@ -52,11 +52,14 @@ export interface ProfileRevision { version: number; source: string; created_at: 
 export interface WorkflowDefinition {
   name: string; description: string; steps: string[]; required_roles: string[];
   publication_policy: 'none' | 'optional' | 'required';
+  /** True when the workflow's UX agent can read a Pencil (.pen) design file. */
+  design_input?: boolean;
 }
+export interface DesignFile { path: string; label: string }
 export interface ChatMessage { id: string; role: 'user' | 'assistant' | 'system'; content: string }
 export interface TaskSubmission {
   run_id: string; workflow: string;
-  variables: { task_description: string; cwd: string; create_mr?: boolean };
+  variables: { task_description: string; cwd: string; create_mr?: boolean; design_file?: string };
 }
 
 export interface RepositoryRecord {

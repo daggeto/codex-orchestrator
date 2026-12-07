@@ -36,17 +36,23 @@ FEATURE_LITE_GRAPH = {
     'prepare_worktree': True,
     'nodes': [
         {'id': 'ux', 'label': 'MVP UX Brief', 'kind': 'agent', 'profile': 'senior-ux-designer',
-         'instructions': MVP_BRIEF + 'Own the user flow and experience criteria. '
-            'For backend work describe relevant user impact without inventing UI work.' + MANUAL_ONLY,
+         'instructions': MVP_BRIEF + 'Design file: {{design_file}}\n\n'
+            'Own the user flow and experience criteria. '
+            'For backend work describe relevant user impact without inventing UI work. '
+            'If a design file is named, work in design file mode: read it through the pencil tools, '
+            'treat it as the source of truth and put the frames, layout, components, tokens, copy '
+            'and their codebase mapping in design_spec. Otherwise set design_spec to '
+            '"No design file provided."' + MANUAL_ONLY,
          'allowed_statuses': ['done', 'blocked'],
-         'outputs': ['user_flow', 'experience_criteria'],
+         'outputs': ['user_flow', 'experience_criteria', 'design_spec'],
          # The brief shapes every later step, so it gets the deeper reasoning pass.
          'effort': 'high',
          'position': {'x': 40.0, 'y': 40.0}},
         {'id': 'plan', 'label': 'MVP Technical Plan', 'kind': 'agent', 'profile': 'architect',
          'instructions': MVP_BRIEF +
             'UX brief: {{ux.summary}}\nUser flow: {{ux.outputs.user_flow}}\n'
-            'Experience criteria: {{ux.outputs.experience_criteria}}\n\n'
+            'Experience criteria: {{ux.outputs.experience_criteria}}\n'
+            'Design spec: {{ux.outputs.design_spec}}\n\n'
             'Consolidate UX decisions into a feasible technical plan with contracts, '
             'data changes, essential safety constraints and manual acceptance steps. '
             'Respect the original request and identify any deviations.\n\n'
@@ -64,7 +70,8 @@ FEATURE_LITE_GRAPH = {
          'outputs': [], 'position': {'x': 640.0, 'y': 40.0}},
         {'id': 'implement', 'label': 'MVP Implementation', 'kind': 'agent', 'profile': 'implementer',
          'instructions': 'Implement the approved MVP slice in {{cwd}} using existing patterns.\n\n'
-            'Request: {{task}}\n\nUX brief: {{ux.summary}}\nPlan:\n{{plan.outputs.directions}}\n\n'
+            'Request: {{task}}\n\nUX brief: {{ux.summary}}\nDesign spec:\n{{ux.outputs.design_spec}}\n\n'
+            'Plan:\n{{plan.outputs.directions}}\n\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
             'If this is a revision, address the developer\'s acceptance feedback first: {{acceptance.summary}}\n\n'
             'Preserve unrelated edits and commit all task changes. Do not silently expand scope. '

@@ -77,6 +77,7 @@ COMMANDS = (
             "Uses the service's project directory unless --cwd is supplied. --workflow selects a workflow "
             "(small-change by default); --api-url selects another service port. Repeat --var/-v KEY=VALUE for inputs. "
             "feature-lite is an editable saved graph: UX and architecture MVP planning, developer plan approval (requested changes return to the architect), one implementation, one advisory source review, then a manual acceptance step in the task page. Advisory findings never trigger automatic repairs; at acceptance, reply approved to finish or describe fixes for the implementer. No QA, automated checks, publication or CI stages run, and the advisory review does not imply source approval. "
+            "feature and feature-lite accept -v design_file=/absolute/path/app.pen: the UX agent reads that Pencil design through the Pen app (which must be running), treats it as the source of truth and hands the architect a design spec with the gaps it filled; without it the UX agent designs the experience itself. "
             "small-change uses implementer and reviewer at medium effort, read-only UX applicability before edits, combined source review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. "
             "Small tasks have one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small; file count alone does not stop work. "
@@ -102,14 +103,16 @@ COMMANDS = (
             "Waiting tasks remain visible in the sidebar. Revisions return directly to code review; "
             "material decisions can request specialist consultation, and substantial UI work can receive a final advisory UX report. "
             "Source inspection leaves visual/usability validation outstanding. "
-            "Feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
+            "feature is an editable graph that stays local. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
             "draft PR/MR publication after current code approval, plus CI verification. Final UX findings are advisory follow-up work. pr-completion includes publication. "
             "Ctrl+C closes the client while submitted work remains running. Failed tasks return a nonzero exit status. "
             "This command does not start or stop an orchestrator service.",
             ("""make task ARGS='"Add search to the transactions page"'""",
              """make task ARGS='"Investigate slow imports" --workflow research --api-url http://127.0.0.1:8421'""",
              """make task ARGS='"Prototype a saved filter" --workflow feature-lite'""",
-             """make task ARGS='"Add OAuth login" --workflow feature -v create_mr=true -v mr_base=main'""")),
+             """make task ARGS='"Add OAuth login" --workflow feature'""",
+             """make task ARGS='"Build the home dashboard" --workflow feature -v design_file=/Users/me/Designs/home.pen'""",
+             """make task ARGS='"Add a usage export API" --workflow backend-feature -v create_mr=true -v mr_base=main'""")),
     Command("roles", "List available role definitions and models.", "orch", ("roles",),
             "Reads role definitions from the configured roles directory and project roles directory. "
             "It shows the files only; the running service uses database agent profiles seeded from them, including web edits.",
@@ -149,6 +152,7 @@ COMMANDS = (
             "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
             "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
             "feature-lite is a saved graph seeded on first start and changed in the workflow builder; deleting it is permanent. It keeps UX and architecture planning and developer approval, implements once, reports advisory findings from the advisory-reviewer role, and waits for manual acceptance, where requested fixes return to the implementer. It runs no QA or publication. "
+            "feature and feature-lite accept -v design_file=/absolute/path/app.pen: the UX agent reads that Pencil design through the Pen app (which must be running), treats it as the source of truth and hands the architect a design spec with the gaps it filled; without it the UX agent designs the experience itself. "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
@@ -166,13 +170,13 @@ COMMANDS = (
             "and shows a durable task link. Retries recover the same task. Old unstructured reports need manual submission. "
             "Continuing that checkpoint does not authorize additional implementation. "
             "pr-completion starts implementer and reviewer, publishes committed changes, "
-            "and monitors/repairs CI. feature assesses specialist relevance, runs full UX planning, focused consultation or a justified exemption, then technical planning and developer plan approval in the web task page, then implementation and code review. "
+            "and monitors/repairs CI. feature is an editable graph seeded on first start: a Claude UX brief, a Codex technical plan, developer plan approval, Codex implementation reviewed by Claude (which can escalate one material question to the architect), automated checks whose failures return to implementation and review, an advisory Claude UX review, then developer acceptance. It never publishes; run pr-completion afterwards. "
             "The plan is shown before checkout validation, including recovery of saved planning output from a failed first approval entry. "
             "Section TL;DRs keep review compact, with Read more controls and the full saved document preserved for implementation. "
             "Feedback can return to planning even when checkout validation fails. "
             "Existing uncommitted edits do not block planning; approval detects checkout content changes. Recovered plans without an initial snapshot "
             "capture the current checkout on explicit approval and verify it again before implementation. "
-            "In every implementation flow the reviewer owns source approval. UX applicability or planning is required before edits; versioned records preserve criterion mappings through planning, approval, implementation, consultation, review and repairs. Missing records stop with retained evidence; legacy runs receive explicit reassessment. Developer drafts may be incomplete, but feature approval requires complete current criterion coverage. "
+            "In every implementation flow the reviewer owns source approval. UX applicability or planning is required before edits; versioned records preserve criterion mappings through planning, approval, implementation, consultation, review and repairs. Missing records stop with retained evidence; legacy runs receive explicit reassessment. "
             "Revisions, including source revisions after QA repairs, return directly to the reviewer until approval, subject to revision and step limits. "
             "Before final QA, the implementer prepares checkout-local dependencies and correct Python imports, supplies tool paths, and preserves source and existing edits. Dependency/import-path-only QA blockers permit one setup repair and fresh check pass per cycle without a new source commit. In-scope source, manifest or lockfile blockers from setup or QA use the existing three-round repair budget, then fresh source approval, preparation and QA; external or persistent setup blockers stop with recovery guidance. Installation and testing restrictions still apply. "
             "Unclear decisions stop without requesting implementation; unchanged rejected commits stop with the implementer report. "
@@ -182,7 +186,7 @@ COMMANDS = (
             "plus an axe scan from a disposable copy of the task commit, then the UX designer reports each criterion as met, unmet or not verifiable. "
             "Violations remain unresolved follow-up work without another revision cycle, and the completion report lists them. "
             "When the app cannot start, the report proceeds from source and lists visual checks as outstanding. "
-            "Completion compiles saved reports without another architect assignment. Optional feature publication "
+            "Completion compiles saved reports without another architect assignment. Optional backend-feature publication "
             "requires code approval for the current commit, not UX approval. Incomplete agent turns cannot enter review. Implementation handoff and source review use the committed revision while preserving unrelated working edits; reviewers must inspect Git objects and reject requested changes missing from the commit. Final QA discloses local edits in its evidence; publication pushes approved commits while preserving those edits. small-change, feature, bugfix, and pr-completion "
             "reuse a selected worktree or create one from Main with task words and a unique suffix in its branch and folder name, shared by implementation, review, QA, and publication. "
             "Review uses the selected publication target even when the task branch differs. "
@@ -191,7 +195,7 @@ COMMANDS = (
             "failed captures retain the checkout. After checkout removal, managed attachments for all tasks owned by that worktree are permanently purged; purge failures remain retryable and history cannot restore files. Completing or archiving a task retains attachments; restarting independently copies available files. Codex backends require lsof and verify listener ownership before connecting. "
             "In the web monitor, Continue workflow retries the unfinished step using saved outputs and threads with the current workflow definition when the saved step exists or has a supported review migration; older review gates migrate to fresh reviewer approval while retaining completed implementation, and continuation authorizes fresh final validation; Restart run starts over. After checkout removal, Restart offers the repository's active Main workspace with normal task isolation and requires explicit omission of unavailable attachments. At its step budget the run pauses; Continue workflow can explicitly approve 20 more steps, including for older limit-failed runs with checkpoints. Continuation may publish when publication was enabled in the original inputs. "
             "See docs/pr-completion.md for its inputs.",
-            ("""make workflow-run ARGS='feature -v task_description="Add OAuth login" --cwd /path/to/repo -v mr_base=main'""",
+            ("""make workflow-run ARGS='feature -v task_description="Add OAuth login" --cwd /path/to/repo'""",
              """make workflow-run ARGS='pr-completion --cwd /path/to/repo --roles-dir ./roles -v required_checks=Vercel'""")),
     Command("workflow-show", "Show a saved workflow phase and complete CI report.", "orch", ("workflow", "show"),
             "Requires RUN_ID. Reads saved state, including PR/MR URL, CI SHA/status, repair counts, "

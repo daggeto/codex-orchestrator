@@ -10,7 +10,7 @@ from pathlib import Path
 from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot, review_marker
 
 VERSION = 1
-WORKFLOWS = {'feature', 'ui-small', 'small-change',
+WORKFLOWS = {'ui-small', 'small-change',
              'bugfix', 'backend-feature', 'pr-completion'}
 DIMENSIONS = ('users_tasks', 'existing_interface', 'proposal', 'components', 'actions',
               'disclosure', 'orientation', 'scrolling_navigation', 'states_recovery',
@@ -259,7 +259,7 @@ def require_ux_ready(ctx, purpose):
     state = state_for(ctx)
     if state.get('assessed_request') != ctx.variables.get('task_description'):
         raise ValueError('Request changed since UX assessment; reassess before affected edits')
-    if (workflow_kind(ctx) not in {'feature', 'ui-small'}
+    if (workflow_kind(ctx) != 'ui-small'
             and state.get('assessed_directions') != assessed_directions(ctx)):
         raise ValueError('Implementation directions changed since UX assessment; reassess before affected edits')
     assessment = state.get('applicability') or {}
@@ -358,8 +358,6 @@ def assignment_kind(ctx, step):
         return 'implementation_mapping'
     if step.step_id in {'ux-consult', 'architect-consult'}:
         return 'consultation'
-    if step.step_id == 'plan' and workflow_kind(ctx) == 'feature':
-        return 'architecture_mapping'
     return None
 
 
@@ -451,11 +449,7 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
                 # Include developer-approved refinements, not just the original UX prose.
                 validate_plan_lineage(record, {'record': {'criteria': baseline['criteria']}} if previous else None)
                 if previous and any(r['disposition'] != 'retained' for r in record['reconciliation']):
-                    if workflow_kind(ctx) != 'feature':
-                        raise ValueError('Changed UX requirements require scope recovery before implementation')
-                    result.output['approved_plan'] = ''
-                    if ctx.variables.get('plan_approval'):
-                        result.output['plan_approval'] = {**ctx.variables['plan_approval'], 'status': 'rerouting'}
+                    raise ValueError('Changed UX requirements require scope recovery before implementation')
                 state['plan_lineage'] = {'predecessor_plan_id': previous['id'] if previous else None,
                                          'reconciliation': record.get('reconciliation', [])}
                 state['active_plan_id'] = attempt_id
@@ -616,7 +610,7 @@ class UXCompatibilityStep(Step):
             'Legacy reassessment after existing edits; UX involvement before those edits is unverified.'
             if retained else 'Legacy planning evidence requires explicit reassessment.')
         # Useful output remains in history. Never turn historical prose into invented evidence.
-        if workflow_kind(ctx) in {'feature', 'ui-small'}:
+        if workflow_kind(ctx) == 'ui-small':
             if retained:
                 ctx.variables['_ux_resume_review'] = 'review'
                 ctx.variables['legacy_approved_plan'] = ctx.variables.get('approved_plan')
@@ -637,9 +631,9 @@ def validate_readonly_roles(workflow, roles):
     if not workflow.ux_policy_version:
         return
     needed = {'reviewer'}
-    if workflow.name in {'feature', 'ui-small'}:
+    if workflow.name == 'ui-small':
         needed.add('senior-ux-designer')
-    if workflow.name in {'feature', 'backend-feature', 'bugfix'}:
+    if workflow.name in {'backend-feature', 'bugfix'}:
         needed.add('architect')
     for name in needed:
         role = roles.get(name)

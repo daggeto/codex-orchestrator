@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 from orchestrator.workflows.engine import Workflow
-from orchestrator.workflows.plan_approval import PLAN_READING_FORMAT, PlanApprovalStep
-from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep, FeatureApplicabilityStep
+from orchestrator.workflows.feature import FeatureReviewStep, FeatureSummaryStep, UXPlanStep
 from orchestrator.workflows.merge_request import CreateMergeRequestStep, PrepareMergeRequestStep, PrepareWorktreeStep, VerifyMergeRequestStep
 from orchestrator.workflows.pr_completion import (
     CompletionReviewStep, MonitorCompletionStep, PrepareCompletionStep,
@@ -75,7 +74,9 @@ def _small_change_workflow() -> Workflow:
 
 
 def _feature_workflow() -> Workflow:
-    """Plan UX and technology once; revise through code review; report final UX findings."""
+    """Shared base for ui-small and backend-feature: plan, revise through code review,
+    report final UX findings. The feature workflow itself is the editable graph in
+    ``feature_graph``."""
     diff_scope = (
         "Publication status: {mr_status}\nSelected PR/MR: {mr_url}\n"
         "Publication source branch: {mr_branch}\nSelected target branch: {mr_base}\n"
@@ -395,7 +396,7 @@ def pr_completion_workflow() -> Workflow:
 def _final_checks(workflow):
     from orchestrator.workflows.ux_contract import UXApplicabilityStep, UXCompatibilityStep, UXMappingRecoveryStep
     workflow.ux_policy_version = 1
-    if workflow.name not in {'feature', 'ui-small'}:
+    if workflow.name != 'ui-small':
         boundary = 'fix' if workflow.name == 'bugfix' else 'implement'
         index = next(i for i, step in enumerate(workflow.steps) if step.step_id == boundary)
         workflow.steps.insert(index, UXApplicabilityStep())
@@ -436,27 +437,6 @@ def _final_checks(workflow):
 
 def small_change_workflow():
     return _final_checks(_small_change_workflow())
-
-
-def feature_workflow():
-    workflow = _feature_workflow()
-    workflow.initial_variables['_requires_plan_approval'] = True
-    for step in workflow.steps:
-        if isinstance(step, AssignStep) and step.output_key in {'ux_assessment', 'plan'}:
-            step.message_template += PLAN_READING_FORMAT
-    workflow.steps.insert(1, FeatureApplicabilityStep(
-        step_id='applicability', name='Assess specialist relevance', role='architect',
-        message_template='Read only the request and directly relevant source. Do not edit or run checks. '
-        'Return only JSON: change_target (interface, agents_workflows, backend, mixed), '
-        'workflow (feature), ux_mode (full, consultation, none), rationale (source-grounded). '
-        'Use full for interface design; consultation for UX-agent or UX-process improvements; '
-        'none for unrelated backend work. Examples do not authorize redesign. '
-        'Request: {task_description}\nCheckout: {cwd}', output_key='applicability_assessment'))
-    index = next(i for i, step in enumerate(workflow.steps) if step.step_id == 'implement')
-    workflow.steps.insert(index, PlanApprovalStep(step_id='plan-approval', name='Developer Plan Approval',
-        author_role='architect', sources=['ux_assessment', 'plan'],
-        targets={'ux-assess': 'UX planning', 'plan': 'Architect'}, next_step='implement'))
-    return _final_checks(workflow)
 
 
 def bugfix_workflow():
@@ -528,15 +508,14 @@ BUILTIN_WORKFLOWS: dict[str, Workflow] = {
     "small-change": small_change_workflow(),
     "ui-small": ui_small_workflow(),
     "backend-feature": backend_feature_workflow(),
-    "feature": feature_workflow(),
     "bugfix": bugfix_workflow(),
     "review": review_workflow(),
     "research": research_workflow(),
     "pr-completion": pr_completion_workflow(),
 }
 
-# Approved feedback runs the editable 'feedback' graph workflow and feature-lite is an
-# editable graph too; both are seeded by workflow_defs.
+# Approved feedback runs the editable 'feedback' graph workflow; feature and feature-lite
+# are editable graphs too. All three are seeded by workflow_defs.
 
 
 from orchestrator.workflows.steps import Step, StepResult

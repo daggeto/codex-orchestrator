@@ -1,5 +1,6 @@
 import { Checkbox } from './ui/primitives/checkbox';
 import { NativeSelect } from './ui/primitives/native-select';
+import { Input } from './ui/primitives/input';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { get, post, submissionIdentity, clearSubmissionIdentity } from '../api';
@@ -10,7 +11,9 @@ import { Button } from './ui/Button';
 import { useOperation } from '../useOperation';
 import type { OperationAttempt } from '../operationState';
 import { useResource } from '../useResource';
-import type { ProviderInfo, Role, WorkflowDefinition, WorkspaceRecord } from '../types';
+import type { DesignFile, ProviderInfo, Role, WorkflowDefinition, WorkspaceRecord } from '../types';
+
+const OTHER_DESIGN_FILE = '__other__';
 
 const CODEX_MODELS = [
   'gpt-6.1-sol',
@@ -33,6 +36,8 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
   const [recipe, setRecipe] = useState('');
   const [isolation, setIsolation] = useState('auto');
   const [publish, setPublish] = useState(false);
+  const [designChoice, setDesignChoice] = useState('');
+  const [designPath, setDesignPath] = useState('');
   const workflows = useResource<{ workflows: WorkflowDefinition[] }>('/api/workflows', 0);
   const roles = useResource<{ roles: Role[] }>('/api/roles', 0);
   const providers = useResource<{ providers: ProviderInfo[] }>('/api/providers', 0);
@@ -65,7 +70,11 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
     return () => controller.abort();
   }, [operation.current?.id, operation.unresolved, workspace.workspace_id]);
   const selectedWorkflow = workflows.data?.workflows.find(item => item.name === workflow);
-  const ready = kind === 'workflow' ? !!selectedWorkflow && !workflows.error :
+  const designInput = kind === 'workflow' && !!selectedWorkflow?.design_input;
+  const designFiles = useResource<{ files: DesignFile[] }>(designInput ? `/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/design-files` : null, 0);
+  const designFile = !designInput ? '' : designChoice === OTHER_DESIGN_FILE ? designPath.trim() : designChoice;
+  const designReady = !designInput || designChoice !== OTHER_DESIGN_FILE || designFile.endsWith('.pen');
+  const ready = kind === 'workflow' ? !!selectedWorkflow && !workflows.error && designReady :
     (!role || !!roles.data?.roles.some(item => item.name === role) && !roles.error) &&
     (!recipe || !!recipes.data?.skills.some(item => item.name === recipe) && !recipes.error);
   async function send(attempt: OperationAttempt<Record<string, unknown>>) {
@@ -82,7 +91,7 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
   }
   return <Card className="task-composer"><div className="composer-heading"><div><h2>Start a task</h2><p className="resource-path">{workspace.path}</p></div><Badge>{workspace.kind === 'main' ? 'Main' : workspace.branch || 'Worktree'}</Badge></div>
     <div className="execution-summary"><span>Checkout: {workspace.kind !== 'main' ? 'Reuse selected worktree' : isolation === 'never' ? 'Use Main' : isolation === 'always' ? 'New worktree' : 'Isolate when needed'}</span><span>{kind === 'agent' ? 'Agent conversation' : selectedWorkflow?.publication_policy === 'required' ? 'Publishes approved commits' : selectedWorkflow?.publication_policy === 'optional' && publish ? 'Create draft PR/MR' : 'PR/MR publication disabled'}</span></div>
-    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={`workspace:${workspace.workspace_id}`} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
+    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={`workspace:${workspace.workspace_id}`} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !designReady ? 'Enter an absolute path to a .pen design file, or choose None.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
       toolbar={<div className="composer-settings">
         <label>Execution<NativeSelect value={kind} onChange={event => setKind(event.target.value)}><option value="workflow">Workflow</option><option value="agent">Agent conversation</option></NativeSelect></label>
         {kind === 'workflow' ? <><label>Workflow<NativeSelect value={workflow} onChange={event => setWorkflow(event.target.value)}>
@@ -90,7 +99,13 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
           <p>{selectedWorkflow?.description}</p>
           <p>Team: {selectedWorkflow?.required_roles.join(', ')}</p>
           {selectedWorkflow?.publication_policy === 'optional' && <label><Checkbox checked={publish} onCheckedChange={setPublish} />Create draft PR/MR</label>}
-          {selectedWorkflow?.publication_policy === 'required' && <p>This workflow publishes the approved commits.</p>}</> : <>
+          {selectedWorkflow?.publication_policy === 'required' && <p>This workflow publishes the approved commits.</p>}
+          {designInput && <label>Design file<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
+            <option value="">None, UX agent designs it</option>
+            {designFiles.data?.files.map(item => <option key={item.path} value={item.path}>{item.label}</option>)}
+            <option value={OTHER_DESIGN_FILE}>Other .pen file…</option></NativeSelect></label>}
+          {designInput && designChoice === OTHER_DESIGN_FILE && <label>Design file path<Input value={designPath} placeholder="/Users/you/Designs/app.pen" onChange={event => setDesignPath(event.target.value)} /></label>}
+          {designInput && designFile && <p>The UX agent reads this design through Pen. Keep the Pen app running.</p>}</> : <>
           <label>Role<NativeSelect value={role} onChange={event => {
             const next = roles.data?.roles.find(item => item.name === event.target.value);
             if ((next?.backend || 'codex') !== providerId) { setModel(''); setEffort(''); }
@@ -106,6 +121,7 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
         const settings = kind === 'workflow' ? { workflow, variables: {
           create_mr: selectedWorkflow?.publication_policy === 'required' ||
             (selectedWorkflow?.publication_policy === 'optional' && publish),
+          ...(designFile ? { design_file: designFile } : {}),
         } } : { role: role || undefined, model: model || undefined, effort: effort || undefined, recipe: recipe || undefined };
         const payload = { workspace_id: workspace.workspace_id, prompt, kind, isolation, settings, ...attachments };
         const key = submissionIdentity(`workspace:${workspace.workspace_id}:submission`, payload);
@@ -118,6 +134,7 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
     }}>{recovering ? 'Checking saved attempt…' : 'Check saved task attempt'}</Button>}
     {operation.current?.status === 'accepted' && operation.current.result?.task_id && <p role="status">Task accepted: <Button onClick={() => navigate(`/tasks/${encodeURIComponent(operation.current!.result!.task_id)}`)}>Open task</Button></p>}
     {!operation.durable && <p role="alert">Request storage is unavailable. Recovery works only while this page stays open.</p>}
+    {designInput && designFiles.error && <p role="alert" className="error">Design files: {designFiles.error} <Button onClick={designFiles.refresh}>Retry design files</Button></p>}
     {([['Workflow definitions', workflows], ['Roles', roles], ['Recipes', recipes]] as const).map(([label, resource]) =>
       <div key={label}>{resource.loading && <p role="status">Loading {label.toLowerCase()}…</p>}{resource.error && <p role="alert" className="error">{label}: {resource.error} <Button onClick={resource.refresh}>Retry {label.toLowerCase()}</Button></p>}</div>)}
   </Card>;

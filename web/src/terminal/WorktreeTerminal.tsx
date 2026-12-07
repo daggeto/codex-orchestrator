@@ -62,11 +62,15 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
     let disposed = false;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // True while the server's replay is being written. xterm answers queries inside it
+    // (cursor position reports and the like); those answers must not reach the live program.
+    let replaying = false;
+    let awaitingReplay = false;
     const report = (next: TerminalStatus, text = '') => { setStatus(next); setMessage(text); callbacks.current.onStatus?.(next, text); };
     const send = (data: string | Uint8Array) => { if (ws?.readyState === WebSocket.OPEN) ws.send(data); };
     const sendSize = () => send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
     const fit = () => {
-      if (!element.offsetParent || element.clientWidth < 20 || element.clientHeight < 20) return;
+      if (replaying || !element.offsetParent || element.clientWidth < 20 || element.clientHeight < 20) return;
       try { fitAddon.fit(); } catch { /* Not measurable yet. */ }
     };
 
@@ -80,16 +84,28 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
       socket.onmessage = event => {
         if (typeof event.data !== 'string') {
           const chunk = new Uint8Array(event.data as ArrayBuffer);
+          if (awaitingReplay) {
+            awaitingReplay = false;
+            // The first binary message after `ready` is the replay. Fit to the panel only
+            // once it is drawn, so a real size change makes the program repaint.
+            term.write(chunk, () => { if (ws !== socket) return; replaying = false; fit(); sendSize(); });
+            return;
+          }
           term.write(chunk);
           callbacks.current.onOutput?.(chunk);
           return;
         }
-        let control: { type?: string; message?: string; code?: number } & Partial<TerminalReady>;
+        let control: { type?: string; message?: string; code?: number; rows?: number; cols?: number; replay?: boolean } & Partial<TerminalReady>;
         try { control = JSON.parse(event.data); } catch { return; }
         if (control.type === 'ready') {
           attempt = 0;
           // The server replays recent output (or tmux redraws), so start clean.
           term.reset();
+          if (control.replay) {
+            replaying = awaitingReplay = true;
+            // Draw the replay at the size the program drew it, not xterm's default 80x24.
+            if (control.cols && control.rows && (control.cols !== term.cols || control.rows !== term.rows)) term.resize(control.cols, control.rows);
+          }
           report('connected');
           callbacks.current.onReady?.({ persistent: !!control.persistent, created: !!control.created, path: control.path || '', title: control.title || '' });
         } else if (control.type === 'exit') {
@@ -105,14 +121,15 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
         if (event.code === 4000) { report('exited', 'The shell exited.'); return; }
         if (event.code === 4400) return; // Rejected; the error message was already shown.
         attempt += 1;
+        replaying = awaitingReplay = false;
         report('reconnecting');
         timer = setTimeout(connect, Math.min(5000, 400 * 2 ** Math.min(attempt, 4)));
       };
     }
 
-    const input = term.onData(data => send(encoder.encode(data)));
-    const binary = term.onBinary(data => send(Uint8Array.from(data, char => char.charCodeAt(0) & 0xff)));
-    const resized = term.onResize(sendSize);
+    const input = term.onData(data => { if (!replaying) send(encoder.encode(data)); });
+    const binary = term.onBinary(data => replaying || send(Uint8Array.from(data, char => char.charCodeAt(0) & 0xff)));
+    const resized = term.onResize(() => { if (!replaying) sendSize(); });
     const titled = term.onTitleChange(title => callbacks.current.onTitle?.(title));
     let frame = 0;
     const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });

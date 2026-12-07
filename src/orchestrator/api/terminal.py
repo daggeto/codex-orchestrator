@@ -77,7 +77,11 @@ async def socket(request: web.Request) -> web.WebSocketResponse:
     # Snapshot and subscribe in one step so no output falls between them.
     replay = bytes(session.replay) if not session.tmux else b''
     session.clients.add(client)
-    await ws.send_json({'type': 'ready', **session.public(), 'created': created})
+    # The client sizes its screen to the PTY before writing the replay: full-screen programs
+    # draw diffs at that size and do not repaint when a later resize leaves it unchanged.
+    rows, cols = session.size
+    await ws.send_json({'type': 'ready', **session.public(), 'created': created,
+                        'rows': rows, 'cols': cols, 'replay': bool(replay)})
     if replay:
         await ws.send_bytes(replay)
 

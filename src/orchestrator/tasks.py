@@ -130,6 +130,17 @@ class TaskService:
                     raise ValueError('Feedback successors never publish')
                 if workflow.name in {'small-change', 'ui-small'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('This local workflow never publishes; select feature or backend-feature for PR/MR publication')
+                from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, grant_design_access, normalize_design_file
+                design_file = normalize_design_file(variables.get(DESIGN_FILE_VARIABLE))
+                if design_file != NO_DESIGN_FILE and not workflow.design_input:
+                    raise ValueError('This workflow does not read a design file; select feature or feature-lite')
+                if workflow.design_input:
+                    variables[DESIGN_FILE_VARIABLE] = design_file
+                if design_file != NO_DESIGN_FILE:
+                    # Only the roles whose nodes read the file, and only for this task.
+                    for name in workflow.design_roles:
+                        if name in settings['roles']:
+                            grant_design_access(settings['roles'][name])
                 if workflow.publication_policy == 'optional':
                     variables.setdefault('create_mr', False)
                 if workflow.publication_policy == 'required' and str(variables.get('create_mr', True)).lower() in {'false','0','no'}:

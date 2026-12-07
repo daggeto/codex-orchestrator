@@ -34,6 +34,7 @@ REPLAY_BYTES = 512 * 1024
 TEXT_LINES = 5000
 MAX_SESSIONS = 48
 CLIENT_QUEUE = 2048
+PANE_TITLE = '#{?#{||:#{==:#{pane_title},#{host}},#{==:#{pane_title},#{host_short}}},,#{pane_title}}'
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[()*+][0-9A-Za-z]|\x1b[@-Z\\-_=>78]')
 
 
@@ -286,6 +287,10 @@ class TerminalManager:
             argv = [self.tmux, 'new-session', '-A', '-s', name, '-c', path, shell, '-l',
                     ';', 'set-option', '-t', name, 'status', 'off',
                     ';', 'set-option', '-t', name, 'mouse', 'on',
+                    # Forward the pane title (set by programs such as Claude Code via OSC 0/2)
+                    # to the browser, skipping tmux's default hostname title.
+                    ';', 'set-option', '-t', name, 'set-titles', 'on',
+                    ';', 'set-option', '-t', name, 'set-titles-string', PANE_TITLE,
                     ';', 'set-option', '-t', name, '@orch_workspace', workspace_id]
         else:
             name = None
