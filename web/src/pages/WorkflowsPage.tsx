@@ -36,13 +36,13 @@ export function WorkflowsPage() {
         ? <Link to="/workflows/new" className="builder-empty is-link"><Sparkles size={28} aria-hidden /><p><strong>Build your first workflow.</strong> Describe it to the assistant or sketch it on the canvas.</p></Link>
         : <div className="workflow-cards">{list.data.workflows.map(item => <Link key={item.name} to={`/workflows/${item.name}`} className="workflow-card">
           <div className="workflow-card-head"><strong>{item.name}</strong>
-            {item.runnable ? <Badge variant="success">Ready</Badge> : <Badge variant="warning">{item.errors.length} problem{item.errors.length === 1 ? '' : 's'}</Badge>}</div>
+            {item.runnable ? <Badge variant="done">Ready</Badge> : <Badge variant="waiting">{item.errors.length} problem{item.errors.length === 1 ? '' : 's'}</Badge>}</div>
           {item.definition.description && <p>{item.definition.description}</p>}
           <div className="mini-flow">{item.definition.nodes.map((node, index) => <span key={node.id}>{index > 0 && <ArrowRight size={12} aria-hidden />}<span className={`mini-node is-${node.kind}`}>{node.label || node.id}</span></span>)}</div>
         </Link>)}</div>}
       <h2 className="workflow-section-title">Built-in workflows</h2>
       <div className="workflow-cards">{list.data.system.map(item => <div key={item.name} className="workflow-card is-static">
-        <div className="workflow-card-head"><strong>{item.name}</strong><Badge variant="neutral">Built in</Badge></div>
+        <div className="workflow-card-head"><strong>{item.name}</strong><Badge>Built in</Badge></div>
         <p>{item.description}</p><small>Uses {item.required_roles.join(', ')}</small>
       </div>)}</div>
     </>}
@@ -298,7 +298,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
         <Link to="/workflows" className="wf-back">Workflows</Link><span aria-hidden>/</span>
         {stored ? <h1>{stored.name}</h1> : <input className="ghost-input title" aria-label="Workflow name" required value={draft.name} onChange={event => update({ name: typingSlug(event.target.value) })}
           onBlur={() => update({ name: slug(draft.name) })} placeholder="workflow-name" />}
-        {problems.length === 0 && nodeCount > 0 ? <Badge variant="success">Ready</Badge> : nodeCount > 0 && <Badge variant="warning">{problems.length} to fix</Badge>}
+        {problems.length === 0 && nodeCount > 0 ? <Badge variant="done">Ready</Badge> : nodeCount > 0 && <Badge variant="waiting">{problems.length} to fix</Badge>}
       </div>
       <input className="ghost-input wf-description" aria-label="Description" value={draft.description} onChange={event => update({ description: event.target.value })} placeholder="Add a description for the task composer" />
       <div className="wf-actions">

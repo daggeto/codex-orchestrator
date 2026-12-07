@@ -14,6 +14,11 @@ const badgeVariants = cva(
         outline: "cn-badge-variant-outline",
         ghost: "cn-badge-variant-ghost",
         link: "cn-badge-variant-link",
+        running: "cn-badge-variant-running",
+        waiting: "cn-badge-variant-waiting",
+        danger: "cn-badge-variant-danger",
+        done: "cn-badge-variant-done",
+        idle: "cn-badge-variant-idle",
       },
     },
     defaultVariants: {

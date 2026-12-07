@@ -11,9 +11,9 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--background); color: var(--foreground); }
 button, input, select, textarea { font: inherit; }
-a { color: var(--primary); text-underline-offset: 4px; }
+a { color: var(--interactive-fg); text-underline-offset: 4px; }
 a:hover { text-decoration-thickness: 2px; }
-:focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
 h1, h2, h3 { line-height: 1.25; }
 h1 { font-size: clamp(24px, 3vw, 32px); letter-spacing: -.035em; margin: 0 0 10px; }
 h2 { font-size: 18px; letter-spacing: -.02em; margin: 0 0 16px; }
@@ -21,7 +21,7 @@ h3 { font-size: 15px; margin: 16px 0 10px; }
 p { line-height: 1.65; }
 button:disabled { opacity: .5; cursor: not-allowed; }
 textarea { resize: vertical; line-height: 1.6; width: 100%; }
-input[type=checkbox], input[type=radio] { accent-color: var(--primary); }
+input[type=checkbox], input[type=radio] { accent-color: var(--interactive); }
 input::placeholder, textarea::placeholder { color: var(--muted-foreground); opacity: 1; }
 label { line-height: 1.5; }
 fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
@@ -51,7 +51,7 @@ small, time, .muted { color: var(--muted-foreground); }
 .backend-dot.starting { background: var(--warning, #f59e0b); }
 .backend-dot.stopped { background: var(--destructive); }
 .shell-menu-positioner { z-index: 50; outline: none; }
-.shell-menu-popup { min-width: 220px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--popover); color: var(--popover-foreground); box-shadow: 0 8px 24px rgb(0 0 0 / 0.2); font-size: 13px; outline: none; }
+.shell-menu-popup { min-width: 220px; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--shadow-overlay); font-size: 13px; outline: none; }
 .shell-menu-item { padding: 6px 10px; border-radius: 6px; cursor: default; user-select: none; outline: none; }
 .shell-menu-item[data-highlighted] { background: var(--accent); color: var(--accent-foreground); }
 .shell-menu-item[data-disabled] { opacity: 0.5; }
@@ -138,10 +138,10 @@ small, time, .muted { color: var(--muted-foreground); }
 .monitor-layout .row { display: block; width: 100%; margin: 8px 0; overflow-wrap: anywhere; border-radius: 12px; }
 .row span, .row small { display: block; margin-top: 6px; }
 .row .badge { display: inline-flex; }
-.selected { border-color: var(--primary); background: var(--accent); }
+.selected { border-color: var(--interactive); background: var(--interactive-soft); }
 .workflow-run { margin-bottom: 16px; }
 .restart-run { padding: 0 8px 8px; font-size: 12px; }
-.restart-run > summary { color: var(--primary); }
+.restart-run > summary { color: var(--interactive-fg); }
 .restart-task { white-space: pre-wrap; }
 .events { max-height: 360px; overflow: auto; }
 .events article { border-top: 1px solid var(--border); padding: 12px 0; }
@@ -204,7 +204,7 @@ small, time, .muted { color: var(--muted-foreground); }
 .repository-sidebar .task-row-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .task-row { display: flex; gap: 12px; align-items: center; padding: 10px 12px; color: var(--foreground); text-decoration: none; min-width: 0; border-radius: 6px; }
 .task-row:hover { background: var(--secondary); }
-.task-row.selected { background: var(--accent); box-shadow: inset 2px 0 var(--primary); }
+.task-row.selected { background: var(--interactive-soft); box-shadow: inset 2px 0 var(--interactive); }
 .task-row-copy { min-width: 0; flex: 1; }
 .task-row-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-row small { display: block; color: var(--muted-foreground); font-size: 11px; line-height: 1.2; }
@@ -227,17 +227,10 @@ small, time, .muted { color: var(--muted-foreground); }
 .context-breadcrumb a { color: var(--muted-foreground); }
 .task-state { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted-foreground); font-size: 12px; }
 .task-page .badge { padding: 2px 7px; }
-.badge-neutral { background: var(--secondary); color: var(--muted-foreground); }
-.badge-warning { background: var(--warning-soft); color: var(--warning); }
-.badge-danger { background: var(--danger-soft); color: var(--danger); }
-.badge-success { background: var(--secondary); color: var(--success); }
-.button.neutral { background: var(--secondary); color: var(--foreground); }
-.button.warning { background: var(--warning-soft); color: var(--warning); }
-.button.success { background: var(--secondary); color: var(--success); }
 .participant-strip { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 16px; }
 .participant { display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: 12px; }
 .participant button, .participant a { border: 0; border-radius: 0; margin: 0; padding: 6px 9px; background: transparent; color: var(--muted-foreground); text-decoration: none; }
-.participant button[aria-pressed=true], .participant a[aria-current=page] { background: var(--accent); color: var(--primary); }
+.participant button[aria-pressed=true], .participant a[aria-current=page] { background: var(--interactive-soft); color: var(--foreground); }
 .participant small { margin-left: 8px; font-size: 10px; }
 .participant-detail { border-left: 1px solid var(--border) !important; }
 .workflow-progress { margin: 16px 0; }
@@ -252,8 +245,8 @@ small, time, .muted { color: var(--muted-foreground); }
 .workflow-completed-steps[hidden] { display: none; }
 .workflow-completed-steps > li { flex-basis: 128px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
-.workflow-progress-step.is-current { border-color: var(--primary); background: var(--accent); color: var(--primary); }
-.workflow-progress-step.is-complete .workflow-step-number { color: var(--primary); }
+.workflow-progress-step.is-current { border-color: var(--interactive); background: var(--interactive-soft); color: var(--foreground); }
+.workflow-progress-step.is-complete .workflow-step-number { color: var(--status-done); }
 .workflow-step-number { display: grid; place-items: center; flex: 0 0 24px; height: 24px; border: 1px solid currentColor; border-radius: 50%; font-size: 12px; }
 .workflow-progress-step > div { min-width: 0; flex: 1; }
 .workflow-progress-step button { display: block; white-space: normal; overflow-wrap: anywhere; padding: 0; margin: 0; min-height: 24px; min-width: 24px; border: 0; background: transparent; color: inherit; text-align: left; font: inherit; font-weight: 600; }
@@ -321,11 +314,11 @@ small, time, .muted { color: var(--muted-foreground); }
 .plan-section { border-bottom: 1px solid var(--border); padding: 12px 0; }
 .plan-section > .disclosure-trigger { cursor: pointer; list-style: none; border-radius: 4px; }
 .plan-section > .disclosure-trigger::-webkit-details-marker { display: none; }
-.plan-section > .disclosure-trigger:focus-visible { outline: 2px solid var(--primary); outline-offset: 4px; }
+.plan-section > .disclosure-trigger:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
 .plan-section-title { display: block; font-weight: 600; }
 .plan-section-preview { display: block; margin-top: 4px; font-size: 14px; }
 .plan-section-preview strong { color: var(--muted-foreground); font-weight: 500; }
-.plan-section-toggle { display: inline-block; color: var(--primary); font-size: 13px; margin-top: 6px; text-decoration: underline; }
+.plan-section-toggle { display: inline-block; color: var(--interactive-fg); font-size: 13px; margin-top: 6px; text-decoration: underline; }
 .plan-read-less, .plan-section[open] > summary .plan-read-more { display: none; }
 .plan-section[open] > summary .plan-read-less { display: inline; }
 .plan-section > .message-content { margin-top: 12px; }
@@ -459,13 +452,13 @@ input[type=checkbox], input[type=radio] { width: 1rem; height: 1rem; }
 .choice-card small { font-size: 12px; line-height: 1.45; }
 .choice-card > svg { color: var(--muted-foreground); }
 .choice-card:hover:not(:disabled) { border-color: var(--ring); }
-.choice-card[aria-checked=true] { border-color: var(--primary); background: var(--accent); box-shadow: inset 0 0 0 1px var(--primary); }
+.choice-card[aria-checked=true] { border-color: var(--interactive); background: var(--interactive-soft); box-shadow: inset 0 0 0 1px var(--interactive); }
 .choice-card.is-risky[aria-checked=true] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
 .chip-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--control-background); color: var(--foreground); font-size: 12px; line-height: 1.4; cursor: pointer; }
 .chip-row.static .chip, span.chip { cursor: default; }
 .chip button { border: 0; background: none; color: var(--muted-foreground); cursor: pointer; padding: 0 0 0 2px; }
-.chip[aria-checked=true] { background: var(--primary); color: var(--primary-foreground); border-color: var(--primary); }
+.chip[aria-checked=true] { background: var(--interactive); color: var(--on-interactive); border-color: var(--interactive); }
 .chip.is-code { font-family: var(--font-mono); font-size: 11px; }
 .chip.is-code:hover, button.chip:hover:not([aria-checked=true]) { border-color: var(--ring); }
 .chip-input { flex: 1 1 140px; min-width: 120px; padding: 4px 10px; border: 1px dashed var(--border); border-radius: 999px; background: transparent; color: inherit; font-size: 12px; }
@@ -715,15 +708,12 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .task-history > details { border-top: 1px solid var(--border); padding-block: 12px; }
 .task-history summary { cursor: pointer; }
 .task-page time { white-space: normal; overflow-wrap: anywhere; }
-.task-page :is(button, a, summary, input, textarea, select, [tabindex]):focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; }
 .task-page .workflow-progress-step small { font-size: 12px; }
 @media (max-width: 600px) {
   .task-page .task-actions > .button { flex: 1 1 auto; white-space: normal; }
   .task-page .workflow-stepper { max-width: 100%; }
   .task-attention { padding-inline-start: 8px; }
 }
-.task-page :is(.badge-danger, .button.danger, .error) { color: var(--foreground); }
-.task-page :is(.button, input, textarea, select, [role=radio], [role=checkbox]) { border-color: var(--muted-foreground); }
 @media (max-width: 600px) {
   .task-page button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 }
@@ -746,7 +736,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .terminal-tabbar { display: flex; align-items: stretch; gap: 4px; min-height: 38px; border-bottom: 1px solid var(--border); }
 .terminal-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
 .terminal-tab { display: flex; align-items: center; max-width: 220px; min-width: 0; border-right: 1px solid var(--border); color: var(--muted-foreground); }
-.terminal-tab.active { background: var(--background); color: var(--foreground); box-shadow: inset 0 -2px var(--primary); }
+.terminal-tab.active { background: var(--background); color: var(--foreground); box-shadow: inset 0 -2px var(--interactive); }
 .terminal-tab-label { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 4px 0 10px; height: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .terminal-tab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .terminal-tab-close, .terminal-icon { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; background: none; color: var(--muted-foreground); cursor: pointer; border-radius: 4px; font: inherit; font-size: 12px; }

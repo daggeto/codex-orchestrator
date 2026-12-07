@@ -112,7 +112,7 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
         <input className="ghost-input" aria-label="Description" value={draft.description} onChange={event => update({ description: event.target.value })} placeholder="One line about what this agent is for" />
       </div>
       <div className="profile-identity-meta">
-        {profile && <Badge variant={profile.source === 'seed' ? 'neutral' : 'success'}>{profile.source === 'seed' ? 'From roles file' : 'Edited'}</Badge>}
+        {profile && <Badge>{profile.source === 'seed' ? 'From roles file' : 'Edited'}</Badge>}
         {profile && <small>v{profile.version}</small>}
       </div>
     </header>

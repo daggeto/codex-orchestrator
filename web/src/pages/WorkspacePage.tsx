@@ -6,7 +6,7 @@ import { Link, useParams } from 'react-router';
 import { TaskComposer } from '../components/TaskComposer';
 import { useResource } from '../useResource';
 import { useWorkspaceMerge } from '../useWorkspaceMerge';
-import { Badge } from '../components/ui/Badge';
+import { Badge, statusVariant } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -86,7 +86,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
     <Card><h2>Task history</h2>
     {!history.data && !history.error && <ResourceState>Loading task history…</ResourceState>}
     {history.data?.tasks.length === 0 && <ResourceState>No tasks in this workspace yet.</ResourceState>}
-    <ul className="resource-list">{history.data?.tasks.map(task => <li key={task.task_id}><Link to={`/tasks/${encodeURIComponent(task.task_id)}`}>{task.title}</Link><Badge>{task.status}</Badge></li>)}</ul>
+    <ul className="resource-list">{history.data?.tasks.map(task => <li key={task.task_id}><Link to={`/tasks/${encodeURIComponent(task.task_id)}`}>{task.title}</Link><Badge variant={statusVariant(task.status)}>{task.status}</Badge></li>)}</ul>
     {history.error && <p className="error">{history.error}</p>}
     {before && <Button onClick={() => setBefore('')}>Newest tasks</Button>}
     {history.data?.next_cursor && <Button onClick={() => setBefore(history.data!.next_cursor || '')}>Older tasks</Button>}

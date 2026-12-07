@@ -4,7 +4,7 @@ import { agentStatus, ApiError, branchDiff, taskDetail, taskRelationships } from
 import type { JsonObject, MonitorEvent, TaskDetail, WorkflowRun, Workspace } from './types';
 import { useMonitor } from './useMonitor';
 import { ContinueRun, RestartRun } from './components/WorkflowRecovery';
-import { Badge } from './components/ui/Badge';
+import { Badge, statusVariant } from './components/ui/Badge';
 import { Button } from './components/ui/Button';
 import { Card } from './components/ui/Card';
 import { PageHeader } from './components/ui/PageHeader';
@@ -104,7 +104,7 @@ export function Monitor() {
             const currentTasks = data.tasks.filter(t => active(t.status) && (t.assigned_agent === agent.agent_id ||
               taskRelationships(t, data.workspaces).agentId === agent.agent_id));
             return <Button className={`row ${selected('agent', agent.agent_id) ? 'selected' : ''}`} key={agent.agent_id} aria-pressed={selected('agent', agent.agent_id)} onClick={() => select({ kind: 'agent', id: agent.agent_id })}>
-              <strong>{agent.name || agent.role}</strong><span><Badge>{agentStatus(agent)}</Badge> · {agent.backend}</span>
+              <strong>{agent.name || agent.role}</strong><span><Badge variant={statusVariant(agent.status)}>{agentStatus(agent)}</Badge> · {agent.backend}</span>
               {currentTasks.map(t => <span key={t.item_id}>Task: {t.title}</span>)}
               {agent.activity?.threads.map(thread => <span key={thread.thread_id}>{thread.message_preview}<br />Workspace: {thread.workspace || 'Unavailable'}</span>)}
               {agent.activity?.error && <span className="error">{agent.activity.error}</span>}
@@ -113,12 +113,12 @@ export function Monitor() {
         </Card>
         <Card><h2>Tasks ({monitor.hasSnapshot ? tasks.length : '…'})</h2>{monitor.hasSnapshot && !tasks.length && <ResourceState>No tasks recorded.</ResourceState>}
           {tasks.map(item => <Button className={`row ${selected('task', item.item_id) ? 'selected' : ''}`} key={item.item_id} aria-pressed={selected('task', item.item_id)} onClick={() => select({ kind: 'task', id: item.item_id })}>
-            <strong>{item.title}</strong><span><Badge>{item.status}</Badge> · Priority {item.priority}</span><small>{item.updated_at}</small>
+            <strong>{item.title}</strong><span><Badge variant={statusVariant(item.status)}>{item.status}</Badge> · Priority {item.priority}</span><small>{item.updated_at}</small>
           </Button>)}
         </Card>
         <Card><h2>Workflow runs ({monitor.hasSnapshot ? runs.length : '…'})</h2>{monitor.hasSnapshot && !runs.length && <ResourceState>No workflow runs recorded.</ResourceState>}
           {runs.map(run => <div className="workflow-run" key={run.run_id}><Button className={`row ${selected('run', run.run_id) ? 'selected' : ''}`} aria-pressed={selected('run', run.run_id)} onClick={() => select({ kind: 'run', id: run.run_id })}>
-            <strong>{run.workflow_name}</strong><span><Badge>{run.status}</Badge> · {run.run_id.slice(0, 12)}</span><small>{run.updated_at}</small>
+            <strong>{run.workflow_name}</strong><span><Badge variant={statusVariant(run.status)}>{run.status}</Badge> · {run.run_id.slice(0, 12)}</span><small>{run.updated_at}</small>
           </Button>
             {['interrupted', 'failed', 'cancelled', 'paused'].includes(run.status) && <>
               <ContinueRun key={run.run_id} run={run} disabled={monitor.stale} />
