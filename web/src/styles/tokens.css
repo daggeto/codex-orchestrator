@@ -6,7 +6,7 @@
 
 /* 1. Design-system tokens */
 :root {
-  font-family: 'Segoe UI', system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 14px;
   color-scheme: dark;
 
@@ -15,8 +15,9 @@
   --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px; --radius-full: 999px;
   --sidebar-width: 248px; --content-max: 1600px; --reading-max: 960px;
   --row-height: 36px; --control-height: 32px; --control-height-sm: 28px; --icon-size: 16px;
-  --font-heading: 'Segoe UI', system-ui, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --font-heading: var(--font-sans);
 
   /* Dark theme (default) */
   --bg: #0f1012; --surface: #16171a; --surface-raised: #1e2024; --surface-overlay: #24262b;
@@ -110,5 +111,5 @@
   --color-chart-1: var(--chart-1); --color-chart-2: var(--chart-2); --color-chart-3: var(--chart-3); --color-chart-4: var(--chart-4);
 
   --radius-sm: calc(var(--radius) - 4px); --radius-md: calc(var(--radius) - 2px); --radius-lg: var(--radius); --radius-xl: calc(var(--radius) + 4px);
-  --font-heading: 'Segoe UI', system-ui, sans-serif;
+  --font-heading: var(--font-sans);
 }

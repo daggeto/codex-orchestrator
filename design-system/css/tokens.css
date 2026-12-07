@@ -104,7 +104,7 @@
   --control-height: 32px;
   --control-height-sm: 28px;
   --icon-size: 16px;
-  --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 .display { font: 600 28px/34px var(--font-sans); letter-spacing: -0.02em; }

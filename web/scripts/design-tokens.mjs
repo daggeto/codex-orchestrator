@@ -75,6 +75,11 @@ export function check() {
     if (actual !== token.value) problems.push(`${rel(APP_TOKENS)}: --${token.name} is ${actual ?? 'missing'}, tokens.json says ${token.value}`);
   }
 
+  for (const [name, value] of Object.entries(tokens.type.families)) {
+    const actual = base.get(`font-${name}`)?.replaceAll("'", '"');
+    if (actual !== value) problems.push(`${rel(APP_TOKENS)}: --font-${name} is ${actual ?? 'missing'}, tokens.json says ${value}`);
+  }
+
   for (const file of cssFiles(APP_CSS)) {
     if (COLOR_FILES.has(file)) continue;
     readFileSync(file, 'utf8').split('\n').forEach((line, index) => {
