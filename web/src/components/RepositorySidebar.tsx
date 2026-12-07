@@ -4,12 +4,15 @@ import { Link, useLocation } from 'react-router';
 import { useNavigation } from '../navigation';
 import { TaskRow } from './TaskRow';
 import { workspaceLabel } from '../workspaceLabel';
+import { pullStateClass, usePullRequestIndex } from '../usePullRequestIndex';
+import { pullRequestSummary } from '../pullRequestStatus';
 
 const isWaiting = (task: { status: string; archived_at?: string | null }) => task.status === 'waiting_input' && !task.archived_at;
 
 export function RepositorySidebar() {
   const { data, error, expanded, toggle, selected, selectedId } = useNavigation();
   const { pathname, search } = useLocation();
+  const pullIndex = usePullRequestIndex((data?.repositories || []).map(repository => repository.repository_id));
   const tasks = [...(data?.tasks || [])];
   if (selectedId && selected.data?.task.task_id === selectedId && !selected.data.task.archived_at
     && data?.workspaces.some(workspace => workspace.workspace_id === selected.data?.task.workspace_id)
@@ -69,6 +72,10 @@ export function RepositorySidebar() {
                   <Link to={`/workspaces/${workspace.workspace_id}`} aria-current={current(`/workspaces/${workspace.workspace_id}`)} title={`${label} · ${branch} · ${workspace.path}`}>
                     <GitBranch aria-hidden="true" className="tree-icon" />
                     <span className="tree-label">{label}{detail && <small>{detail}</small>}</span>
+                    {(() => {
+                      const pull = workspace.branch ? pullIndex[repository.repository_id]?.find(item => item.head === workspace.branch && !item.cross_repository) : undefined;
+                      return pull && <span className={`pr-dot is-${pullStateClass(pull)}`} title={pullRequestSummary(pull)} role="img" aria-label={pullRequestSummary(pull)} />;
+                    })()}
                     {!workspaceOpen && wsWaiting > 0 && <span className="sidebar-count attention" aria-label={`${wsWaiting} waiting`}>{wsWaiting}</span>}
                     {!workspaceOpen && !wsWaiting && group.length > 0 && <span className="sidebar-count" aria-label={`${group.length} tasks`}>{group.length}</span>}
                   </Link>

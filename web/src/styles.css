@@ -807,3 +807,45 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .approval-panel-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 .approval-panel-actions .button.primary { order: 1; }
 .approval-panel pre, .approval-panel table { display: block; max-width: 100%; overflow-x: auto; }
+
+/* GitHub pull requests and briefs */
+.is-waiting { --tone: var(--status-waiting); } .is-running { --tone: var(--status-running); } .is-danger { --tone: var(--status-danger); } .is-done { --tone: var(--status-done); } .is-idle { --tone: var(--status-idle); }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+.section-head h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.section-head a { display: inline-flex; align-items: center; gap: var(--space-1); font-size: 12px; }
+.section-head a svg { width: 14px; height: 14px; }
+.pull-requests .section-head h2 { display: flex; align-items: center; gap: var(--space-2); }
+.section-count { padding: 0 6px; border-radius: var(--radius-full); background: var(--surface-raised); color: var(--fg-muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.pull-request-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.pull-request { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3); }
+.pull-request + .pull-request { border-top: 1px solid var(--border); }
+.pull-request:hover { background: var(--surface-raised); }
+.pull-request.is-brief { background: color-mix(in oklch, var(--status-waiting-soft) 60%, transparent); }
+.pull-request > .status-symbol { margin-top: 2px; }
+.pull-request-main { min-width: 0; flex: 1; display: grid; gap: var(--space-1); }
+.pull-request-title { display: flex; gap: var(--space-2); min-width: 0; color: var(--fg); font-weight: 500; text-decoration: none; }
+.pull-request-title:hover span:last-child { text-decoration: underline; }
+.pull-request-title span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pull-request-number { flex: none; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.pull-request-meta { margin: 0; font-size: 12px; color: var(--fg-muted); overflow-wrap: anywhere; }
+.pull-request-meta code { font-size: 11px; }
+.pull-request-badges { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.pull-request-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); flex: none; }
+.pull-request-link { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--interactive-fg); font-size: 13px; font-weight: 500; }
+.pull-request-link svg { width: 14px; height: 14px; }
+@media (max-width: 720px) {
+  .pull-request { flex-wrap: wrap; }
+  .pull-request-actions { flex-basis: 100%; justify-content: flex-start; padding-left: calc(var(--icon-size) + var(--space-3)); }
+}
+.pr-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; margin-left: auto; background: var(--tone, var(--status-idle)); }
+.task-pull-request { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 var(--space-2); font-size: 13px; }
+.task-pull-request a { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--interactive-fg); }
+.task-pull-request a svg { width: 14px; height: 14px; }
+.task-pull-request-link { font-weight: 500; }
+.task-pull-request-source { color: var(--fg-muted) !important; }
+.composer-pull { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex-basis: 100%; margin: 0; font-size: 13px; }
+.composer-pull a { color: var(--fg); max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.brief-files { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 13px; }
+.brief-sheet.cn-sheet-content { width: min(760px, 100vw); max-width: 100vw; overflow-y: auto; }
+.brief-sheet-body { display: grid; gap: 12px; padding: 0 16px 16px; }
+.brief-sheet-body code { margin-right: 6px; }

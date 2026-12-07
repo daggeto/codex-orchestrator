@@ -188,3 +188,22 @@ export interface NodePreview { node: string; kind: string; profile: string | nul
 export interface BuilderMessage { role: 'user' | 'assistant'; content: string; proposal?: BuilderProposal | null; problems?: GraphProblem[]; applied?: boolean; error?: boolean }
 export interface BuilderProposal { profile?: ProfileConfig; workflow?: GraphDefinition; profiles?: ProfileConfig[] }
 export interface BuilderReply { reply: string; proposal: BuilderProposal | null; problems: GraphProblem[] }
+
+export interface PullRequestChecks { state: 'success' | 'failure' | 'pending' | 'none'; passed: number; failed: number; pending: number }
+export interface PullRequest {
+  number: number; title: string; url: string; head: string; base: string; head_sha: string;
+  draft: boolean; labels: string[]; brief: boolean; checks: PullRequestChecks;
+  review: 'approved' | 'changes_requested' | 'review_required' | null; mergeable: string | null;
+  author: string | null; updated_at: string | null; cross_repository: boolean;
+  vercel: { preview_url: string | null; inspect_url: string | null; state: string | null } | null;
+  workspace_id: string | null; task_id: string | null; task_status: string | null;
+}
+export interface PullRequestList { available: boolean; reason?: string; repository?: string; pull_requests: PullRequest[] }
+export interface BranchInfo { name: string; local: boolean; remote: boolean; updated_at: string; workspace_id: string | null }
+export interface BranchList { current: string; default: string; branches: BranchInfo[] }
+export interface GitHubPrSelection { number: number; brief: boolean }
+export interface TaskPreset {
+  /** Prefilled, editable prompt; never overwrites a stored draft. */
+  prompt?: string; workflow?: string; branch?: string; checkout?: 'new' | 'existing';
+  githubPr?: GitHubPrSelection; draftKey?: string; publish?: boolean;
+}

@@ -11,7 +11,10 @@ import { Button } from './ui/Button';
 import { useOperation } from '../useOperation';
 import type { OperationAttempt } from '../operationState';
 import { useResource } from '../useResource';
-import type { DesignFile, ProviderInfo, Role, WorkflowDefinition, WorkspaceRecord } from '../types';
+import type { BranchList, DesignFile, ProviderInfo, PullRequestList, Role, TaskPreset, WorkflowDefinition, WorkspaceRecord } from '../types';
+import { pullRequestPath } from './PullRequestList';
+import { PullRequestBadges, PullRequestIcon } from './PullRequestState';
+import { Notice } from './ui/Notice';
 
 const OTHER_DESIGN_FILE = '__other__';
 
@@ -26,16 +29,35 @@ const CODEX_MODELS = [
   'gpt-5.6-luna',
 ];
 
-export function TaskComposer({ workspace, stale = false }: { workspace: WorkspaceRecord; stale?: boolean }) {
+export function TaskComposer({ workspace, stale = false, preset, onSubmitted }: {
+  workspace: WorkspaceRecord; stale?: boolean;
+  /** Preselected settings, e.g. from a brief pull request; the user can still change them. */
+  preset?: TaskPreset; onSubmitted?: (taskId: string) => void;
+}) {
   const navigate = useNavigate();
+  const draftKey = preset?.draftKey || `workspace:${workspace.workspace_id}`;
+  const submissionKey = `${draftKey}:submission`;
+  useState(() => {
+    // Seed the prompt once; a draft the user already typed wins.
+    try { if (preset?.prompt && !sessionStorage.getItem(draftKey)) sessionStorage.setItem(draftKey, preset.prompt); } catch { /* Unavailable storage leaves the draft empty. */ }
+    return null;
+  });
   const [kind, setKind] = useState('workflow');
-  const [workflow, setWorkflow] = useState('small-change');
+  const [workflow, setWorkflow] = useState(preset?.workflow || 'small-change');
   const [role, setRole] = useState('');
   const [model, setModel] = useState('gpt-6.1-sol');
   const [effort, setEffort] = useState('medium');
   const [recipe, setRecipe] = useState('');
   const [isolation, setIsolation] = useState('auto');
-  const [publish, setPublish] = useState(false);
+  const [publish, setPublish] = useState(!!preset?.publish);
+  const [branch, setBranch] = useState(preset?.branch || '');
+  const [continueBranch, setContinueBranch] = useState(preset?.checkout === 'existing');
+  const branchChoice = workspace.kind === 'main' && (isolation !== 'never' || continueBranch);
+  const branches = useResource<BranchList>(branchChoice ? `/api/repositories/${encodeURIComponent(workspace.repository_id)}/branches` : null, 0);
+  const pulls = useResource<PullRequestList>(branchChoice ? pullRequestPath(workspace.repository_id) : null, 0);
+  const branchPull = branch ? pulls.data?.pull_requests.find(item => item.head === branch && !item.cross_repository) : undefined;
+  const branchInfo = branches.data?.branches.find(item => item.name === branch);
+  const existingCheckout = !!branch && continueBranch;
   const [designChoice, setDesignChoice] = useState('');
   const [designPath, setDesignPath] = useState('');
   const workflows = useResource<{ workflows: WorkflowDefinition[] }>('/api/workflows', 0);
@@ -48,12 +70,12 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
   const models = [...new Set([...(provider ? provider.models.map(item => item.id) : providerId === 'codex' ? CODEX_MODELS : []), ...providerRoles.flatMap(item => item.model ? [item.model] : [])])];
   const effortLevels = provider?.capabilities.reasoning_effort_levels || ['low', 'medium', 'high', 'xhigh'];
   const recipes = useResource<{ skills: { name: string; roles: string[] }[] }>('/api/skills', 0);
-  const operation = useOperation<Record<string, unknown>>(`workspace:${workspace.workspace_id}:task`, 'task');
+  const operation = useOperation<Record<string, unknown>>(preset?.draftKey ? `${preset.draftKey}:task` : `workspace:${workspace.workspace_id}:task`, 'task');
   const [recovering, setRecovering] = useState(false);
   useEffect(() => {
     if (operation.current) return;
     try {
-      const legacy = JSON.parse(sessionStorage.getItem(`workspace:${workspace.workspace_id}:submission`) || 'null');
+      const legacy = JSON.parse(sessionStorage.getItem(submissionKey) || 'null');
       if (typeof legacy?.key === 'string' && typeof legacy.fingerprint === 'string') operation.prepare(JSON.parse(legacy.fingerprint), 0, legacy.key);
     } catch { /* Invalid legacy evidence is retained for inspection. */ }
   }, [workspace.workspace_id, operation.current]);
@@ -65,7 +87,7 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
     void get<{ tasks: { task_id: string; idempotency_key?: string }[] }>(`/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/tasks?limit=100`, controller.signal).then(result => {
       if (controller.signal.aborted) return;
       const task = result.tasks.find(item => item.idempotency_key === attempt.id);
-      if (task) { operation.settle(attempt, 'accepted', { task_id: task.task_id }); clearSubmissionIdentity(`workspace:${workspace.workspace_id}:submission`, attempt.id); }
+      if (task) { operation.settle(attempt, 'accepted', { task_id: task.task_id }); clearSubmissionIdentity(submissionKey, attempt.id); }
     }).catch(() => { /* Absence or failed observation never proves rejection. */ });
     return () => controller.abort();
   }, [operation.current?.id, operation.unresolved, workspace.workspace_id]);
@@ -81,8 +103,12 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
     try {
       const result = await post<{ task_id: string }>('/api/tasks', { ...attempt.request, idempotency_key: attempt.id });
       operation.settle(attempt, 'accepted', { task_id: result.task_id });
-      clearSubmissionIdentity(`workspace:${workspace.workspace_id}:submission`, attempt.id);
-      if (operation.isCurrent(attempt)) navigate(`/tasks/${encodeURIComponent(result.task_id)}`);
+      clearSubmissionIdentity(submissionKey, attempt.id);
+      if (operation.isCurrent(attempt)) {
+        if (preset?.draftKey) { try { sessionStorage.removeItem(draftKey); } catch { /* Nothing to clear. */ } }
+        navigate(`/tasks/${encodeURIComponent(result.task_id)}`);
+        onSubmitted?.(result.task_id);
+      }
     } catch (reason) {
       const receipt = operation.settle(attempt, 'uncertain', undefined, String(reason));
       if (receipt.status === 'accepted') return;
@@ -90,8 +116,8 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
     }
   }
   return <Card className="task-composer"><div className="composer-heading"><div><h2>Start a task</h2><p className="resource-path">{workspace.path}</p></div><Badge>{workspace.kind === 'main' ? 'Main' : workspace.branch || 'Worktree'}</Badge></div>
-    <div className="execution-summary"><span>Checkout: {workspace.kind !== 'main' ? 'Reuse selected worktree' : isolation === 'never' ? 'Use Main' : isolation === 'always' ? 'New worktree' : 'Isolate when needed'}</span><span>{kind === 'agent' ? 'Agent conversation' : selectedWorkflow?.publication_policy === 'required' ? 'Publishes approved commits' : selectedWorkflow?.publication_policy === 'optional' && publish ? 'Create draft PR/MR' : 'PR/MR publication disabled'}</span></div>
-    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={`workspace:${workspace.workspace_id}`} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !designReady ? 'Enter an absolute path to a .pen design file, or choose None.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
+    <div className="execution-summary"><span>Checkout: {workspace.kind !== 'main' ? 'Reuse selected worktree' : existingCheckout ? `Continue on ${branch}` : isolation === 'never' ? 'Use Main' : branch ? `New worktree from ${branch}` : isolation === 'always' ? 'New worktree' : 'Isolate when needed'}</span><span>{kind === 'agent' ? 'Agent conversation' : selectedWorkflow?.publication_policy === 'required' ? 'Publishes approved commits' : selectedWorkflow?.publication_policy === 'optional' && publish ? 'Create draft PR/MR' : 'PR/MR publication disabled'}</span></div>
+    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={draftKey} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !designReady ? 'Enter an absolute path to a .pen design file, or choose None.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
       toolbar={<div className="composer-settings">
         <label>Execution<NativeSelect value={kind} onChange={event => setKind(event.target.value)}><option value="workflow">Workflow</option><option value="agent">Agent conversation</option></NativeSelect></label>
         {kind === 'workflow' ? <><label>Workflow<NativeSelect value={workflow} onChange={event => setWorkflow(event.target.value)}>
@@ -115,7 +141,22 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
           <label>Effort<NativeSelect value={effort} onChange={event => setEffort(event.target.value)}><option value="">Role default</option>{effortLevels.map(value => <option key={value}>{value}</option>)}</NativeSelect></label>
           <label>Recipe<NativeSelect value={recipe} onChange={event => setRecipe(event.target.value)}><option value="">None</option>{recipes.data?.skills.filter(item => !item.roles?.length || item.roles.includes(role)).map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label>
         </>}
-        {workspace.kind === 'main' && <label>Workspace<NativeSelect value={isolation} onChange={event => setIsolation(event.target.value)}><option value="auto">Isolate when needed</option><option value="always">New worktree</option><option value="never">Use Main</option></NativeSelect></label>}
+        {workspace.kind === 'main' && !existingCheckout && <label>Workspace<NativeSelect value={isolation} onChange={event => setIsolation(event.target.value)}><option value="auto">Isolate when needed</option><option value="always">New worktree</option><option value="never">Use Main</option></NativeSelect></label>}
+        {branchChoice && <label>Base branch<NativeSelect value={branch} onChange={event => {
+          setBranch(event.target.value);
+          setContinueBranch(false);
+        }}>
+          <option value="">Current checkout{branches.data?.current ? ` (${branches.data.current})` : ''}</option>
+          {branch && !branches.data?.branches.some(item => item.name === branch) && <option value={branch}>{branch}</option>}
+          {!!pulls.data?.pull_requests.length && <optgroup label="Open pull requests">{pulls.data.pull_requests.filter(item => !item.cross_repository).map(item =>
+            <option key={`pr-${item.number}`} value={item.head}>#{item.number} {item.head}</option>)}</optgroup>}
+          {!!branches.data?.branches.length && <optgroup label="Branches">{branches.data.branches.filter(item => !pulls.data?.pull_requests.some(pull => pull.head === item.name)).map(item =>
+            <option key={item.name} value={item.name}>{item.name}{item.name === branches.data?.default ? ' (default)' : ''}{item.local ? '' : ' (origin)'}</option>)}</optgroup>}
+        </NativeSelect></label>}
+        {branchChoice && branch && <label><Checkbox checked={continueBranch} onCheckedChange={setContinueBranch} />
+          {branchPull ? `Continue on this branch (push to PR #${branchPull.number})` : 'Continue on this branch instead of a new one'}</label>}
+        {branchChoice && branchPull && <p className="composer-pull"><PullRequestIcon pull={branchPull} /><a href={branchPull.url} target="_blank" rel="noreferrer">#{branchPull.number} {branchPull.title}</a><PullRequestBadges pull={branchPull} counts={false} /></p>}
+        {branchChoice && branches.error && <Notice tone="danger" title="Couldn't load branches.">{branches.error}</Notice>}
       </div>}
       onSubmit={async (prompt, attachments) => {
         const settings = kind === 'workflow' ? { workflow, variables: {
@@ -123,8 +164,12 @@ export function TaskComposer({ workspace, stale = false }: { workspace: Workspac
             (selectedWorkflow?.publication_policy === 'optional' && publish),
           ...(designFile ? { design_file: designFile } : {}),
         } } : { role: role || undefined, model: model || undefined, effort: effort || undefined, recipe: recipe || undefined };
-        const payload = { workspace_id: workspace.workspace_id, prompt, kind, isolation, settings, ...attachments };
-        const key = submissionIdentity(`workspace:${workspace.workspace_id}:submission`, payload);
+        const branchSettings: { base_branch?: string; checkout?: string } = !branchChoice || !branch ? {} : existingCheckout ? { base_branch: branch, checkout: 'existing' }
+          : { base_branch: branchInfo && !branchInfo.local ? `origin/${branch}` : branch, checkout: 'new' };
+        const sourcePr = preset?.githubPr && existingCheckout && branch === preset.branch ? { github_pr: preset.githubPr } : {};
+        const payload = { workspace_id: workspace.workspace_id, prompt, kind, isolation: branchSettings.base_branch && isolation !== 'never' ? 'always' : isolation,
+          settings: { ...settings, ...branchSettings, ...sourcePr }, ...attachments };
+        const key = submissionIdentity(submissionKey, payload);
         await send(operation.prepare(payload, 0, key));
       }} />
     {operation.unresolved && <Button disabled={recovering || stale} onClick={async () => {

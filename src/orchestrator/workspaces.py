@@ -191,7 +191,17 @@ class WorkspaceService:
             if not Path(workspace['path']).is_dir():
                 raise RuntimeError('Workspace directory is unavailable')
             if workspace['kind'] == 'main' and isolate:
-                wt = await self.orch.workspace.create_worktree(workspace['path'], hashlib.sha256(task_id.encode()).hexdigest()[:16], hashlib.sha256(task_id.encode()).hexdigest()[:16], task_title=task['title'])
+                settings = task.get('settings') or {}
+                existing = settings.get('checkout') == 'existing'
+                if existing:
+                    # The branch may have gained a worktree since submission.
+                    current = await self.store.one("SELECT * FROM workspaces WHERE repository_id=? AND branch=? AND status='active' ORDER BY kind DESC LIMIT 1",
+                                                   (workspace['repository_id'], settings.get('base_branch')))
+                    if current:
+                        await self.store.write('UPDATE tasks SET workspace_id=?,updated_at=? WHERE task_id=?', (current['workspace_id'], now(), task_id))
+                        return current
+                wt = await self.orch.workspace.create_worktree(workspace['path'], hashlib.sha256(task_id.encode()).hexdigest()[:16], hashlib.sha256(task_id.encode()).hexdigest()[:16],
+                                                               base_branch=settings.get('base_branch'), task_title=task['title'], existing_branch=existing)
                 workspace = await self.store.one('SELECT * FROM workspaces WHERE path=?', (wt.worktree_path,))
                 await self.store.write('UPDATE tasks SET workspace_id=?,updated_at=? WHERE task_id=?', (workspace['workspace_id'], now(), task_id))
             return workspace

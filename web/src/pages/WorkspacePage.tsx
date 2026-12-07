@@ -4,6 +4,7 @@ import { workspaceLabel } from '../workspaceLabel';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { TaskComposer } from '../components/TaskComposer';
+import { PullRequestList } from '../components/PullRequestList';
 import { useResource } from '../useResource';
 import { useWorkspaceMerge } from '../useWorkspaceMerge';
 import { Badge, statusVariant } from '../components/ui/Badge';
@@ -36,6 +37,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
       disabled={workspace.available === false || ['archiving', 'archived'].includes(workspace.status)} /><Badge>{workspace.status}</Badge></>} />
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
     {workspace.status === 'active' && <TaskComposer key={workspace.workspace_id} workspace={workspace} stale={!!error} />}
+    {workspace.branch && workspace.status !== 'archived' && <PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch} title="Pull request for this branch" />}
     <Card><h2>Workspace details</h2><p>Branch: <code>{workspace.branch || 'Detached HEAD'}</code></p><p className="muted">Checkout: {workspace.kind === 'main' ? 'Main' : 'Worktree'}</p>
     {workspace.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} />}
     {workspace.kind === 'worktree' && workspace.status !== 'archived' && <div className="workspace-merge">

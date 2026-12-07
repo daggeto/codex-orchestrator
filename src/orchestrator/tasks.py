@@ -21,6 +21,31 @@ class Conflict(RuntimeError):
     pass
 
 
+BRIEF_LIMIT = 40_000
+
+
+def brief_variables(prompt, source, cwd):
+    """Append a PR brief to the workflow description: its markdown files, else the PR body."""
+    if not isinstance(source, dict):
+        return {}
+    variables = {'source_pr_url': source.get('url', ''), 'source_pr_number': source.get('number')}
+    if not source.get('brief'):
+        return variables
+    root = Path(cwd).resolve()
+    sections = []
+    for name in source.get('files') or []:
+        path = (root / name).resolve()
+        # Only files inside the checkout; the PR head is what the worktree holds.
+        if path.is_relative_to(root) and path.is_file():
+            sections.append(f'### {name}\n\n' + path.read_text(errors='replace')[:BRIEF_LIMIT])
+    if not sections and source.get('body', '').strip():
+        sections.append('### Pull request description\n\n' + source['body'][:BRIEF_LIMIT])
+    variables['brief_files'] = list(source.get('files') or [])
+    if sections:
+        variables['task_description'] = f"{prompt}\n\n## Brief\n\n" + '\n\n'.join(sections)
+    return variables
+
+
 TERMINAL = {'completed', 'failed', 'cancelled'}
 
 
@@ -151,6 +176,30 @@ class TaskService:
             else:
                 settings['effective_role'] = self.role(settings)
                 isolate = isolation == 'always' or isolation == 'auto' and settings['effective_role']['sandbox'] != 'read-only'
+            target_workspace_id = workspace_id
+            base_branch, checkout = settings.get('base_branch'), settings.get('checkout', 'new')
+            if checkout not in {'new', 'existing'}:
+                raise ValueError('checkout must be new or existing')
+            if base_branch is not None:
+                if not isinstance(base_branch, str) or not base_branch.strip():
+                    raise ValueError('base_branch must be a branch name')
+                await _run(workspace['path'], 'git', 'check-ref-format', '--branch', base_branch)
+            if checkout == 'existing':
+                if not base_branch:
+                    raise ValueError('Continuing on a branch requires base_branch')
+                # Reuse the worktree that already has the branch checked out; git
+                # refuses a second checkout of the same branch.
+                current = await self.store.one(
+                    "SELECT * FROM workspaces WHERE repository_id=? AND branch=? AND status='active' ORDER BY kind DESC LIMIT 1",
+                    (workspace['repository_id'], base_branch))
+                if current:
+                    target_workspace_id, isolate = current['workspace_id'], False
+                elif workspace['kind'] != 'main':
+                    raise ValueError('Start from the main checkout to open a worktree on another branch')
+                else:
+                    isolate = True
+            elif base_branch and (workspace['kind'] != 'main' or not isolate):
+                raise ValueError('A base branch applies only to a new isolated worktree from the main checkout')
             settings['isolate'] = isolate
             # Time-prefixed identities give task history a stable pagination cursor.
             tid = now() + '-' + uuid.uuid4().hex[:12]
@@ -174,7 +223,7 @@ class TaskService:
                         return await self.store.task(previous['task_id'])
                 await AttachmentService.active(db, workspace_id)
                 await db.execute("INSERT INTO tasks (task_id,workspace_id,submission_workspace_id,title,prompt,kind,settings_json,idempotency_key,fingerprint,created_at,updated_at,owner_pid,owner_started) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                 (tid, workspace_id, workspace_id, (prompt.splitlines() or ['Attached files'])[0][:100], prompt, kind,
+                                 (tid, target_workspace_id, workspace_id, (prompt.splitlines() or ['Attached files'])[0][:100], prompt, kind,
                                   json.dumps(settings), idempotency_key, fingerprint, now(), now(), self.owner_pid, self.owner_started))
                 await self._insert_message(db, mid, tid, 'initial', prompt, idempotency_key, fingerprint)
                 if attachment_ids:
@@ -393,6 +442,7 @@ class TaskService:
                 team = team if team is not None else await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                 variables = {**settings.get('variables', {}), 'task_description': task['prompt'],
                              'cwd': workspace['path'], 'workspace_resolved': True, 'task_id': task_id, 'workspace_kind': workspace['kind']}
+                variables.update(brief_variables(task['prompt'], settings.get('github_pr'), workspace['path']))
                 if recovery_request:
                     variables['_assistant_retry_request'] = recovery_request['request_id']
                 run = continuation or WorkflowRunRecord(run_id=task.get("idempotency_key") or uuid.uuid4().hex, workflow_name=settings['workflow'], status='accepted', config={'variables': variables}, state={'team': team})

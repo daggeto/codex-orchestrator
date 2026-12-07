@@ -1,6 +1,7 @@
 import { workspaceLabel } from '../workspaceLabel';
 import { Link, useParams } from 'react-router';
 import { TaskComposer } from '../components/TaskComposer';
+import { PullRequestList } from '../components/PullRequestList';
 import { useNavigation } from '../navigation';
 import { Badge } from '../components/ui/Badge';
 import { Card } from '../components/ui/Card';
@@ -16,6 +17,7 @@ export function RepositoryPage() {
   return <><PageHeader eyebrow={<Link to="/">Repositories</Link>} title={repository.name} description={<code>{repository.main_path}</code>} />
     {error && <ResourceState error>{error} · Navigation may be stale.</ResourceState>}
     {main && <TaskComposer key={main.workspace_id} workspace={main} stale={!!error} />}
+    <PullRequestList repositoryId={repository.repository_id} main={main} />
     <Card><h2>Worktrees</h2><ul className="resource-list">{data?.workspaces.filter(item => item.repository_id === repositoryId).map(item => <li key={item.workspace_id}><Link to={`/workspaces/${item.workspace_id}`}>{workspaceLabel(item)}</Link><Badge>{item.status}</Badge></li>)}</ul></Card>
   </>;
 }

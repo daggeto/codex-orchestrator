@@ -39,11 +39,56 @@ async def submit(request):
         raise LookupError('Workspace not found')
     if data.get('repository_id') and workspace['repository_id'] != data['repository_id']:
         raise ValueError('Workspace does not belong to repository')
+    source_pr = await pull_request_source(store, workspace, settings)
     async def accept():
         task = await request.app['orch'].tasks.submit(workspace['workspace_id'], data.get('prompt'), data.get('kind', 'workflow'),
                                                     settings, data.get('isolation', 'auto'), data.get('idempotency_key'), data.get('attachment_ids'), data.get('draft_id'))
+        if source_pr and source_pr['brief']:
+            own_task(request.app, clear_brief_label(request.app['orch'], task['task_id'], source_pr['repo_path'], source_pr['number']))
         return web.json_response({'task_id': task['task_id'], 'status_url': '/api/tasks/' + task['task_id']}, status=202)
     return await asyncio.shield(own_task(request.app, accept()))
+
+
+async def pull_request_source(store, workspace, settings):
+    """Resolve a GitHub PR task source and pin it to the PR head branch."""
+    selection = settings.get('github_pr')
+    if selection is None:
+        return None
+    if not isinstance(selection, dict):
+        raise ValueError('github_pr must be an object')
+    from orchestrator import github
+    repository = await store.one('SELECT * FROM repositories WHERE repository_id=?', (workspace['repository_id'],))
+    try:
+        number = int(selection.get('number'))
+        source = await github.brief_sources(repository['main_path'], number)
+    except github.Unavailable as exc:
+        raise Conflict(str(exc)) from exc
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid pull request number') from exc
+    if source['state'] != 'open' or source['cross_repository']:
+        raise Conflict('Only open pull requests from this repository can start a task')
+    if settings.get('checkout') == 'existing' and settings.get('base_branch') != source['head']:
+        raise ValueError('Selected branch does not match the pull request head branch')
+    # The service stores what the workflow needs; the brief body is read at execution.
+    settings['github_pr'] = {'number': number, 'url': source['url'], 'head': source['head'],
+                             'brief': bool(selection.get('brief')) and source['brief'],
+                             'files': source['files'], 'body': source['body'], 'title': source['title']}
+    return {**settings['github_pr'], 'repo_path': repository['main_path']}
+
+
+async def clear_brief_label(orch, task_id, repo_path, number):
+    """Remove the brief label once a task starts from the PR; failures stay visible."""
+    import json
+    from orchestrator import github
+    from orchestrator.state.models import now
+    if await orch.store.one("SELECT id FROM task_events WHERE task_id=? AND kind='github.label_removed'", (task_id,)):
+        return
+    try:
+        await github.remove_label(repo_path, number)
+        kind, payload = 'github.label_removed', {'number': number, 'label': github.BRIEF_LABEL}
+    except (RuntimeError, OSError, github.Unavailable) as exc:
+        kind, payload = 'github.label_failed', {'number': number, 'label': github.BRIEF_LABEL, 'error': str(exc)}
+    await orch.store.append_events([(task_id, None, None, None, None, kind, json.dumps(payload), now())])
 
 
 async def detail(request):

@@ -58,6 +58,7 @@ class WorkspaceManager:
         base_branch: str | None = None,
         branch_prefix: str = "orch",
         task_title: str | None = None,
+        existing_branch: bool = False,
     ) -> Worktree:
         """
         Create a git worktree for an agent to work in.
@@ -69,7 +70,10 @@ class WorkspaceManager:
             base_branch: Branch to base the worktree on (default: current HEAD)
             branch_prefix: Prefix for the new branch name
             task_title: Task text used for readable branch and directory names
+            existing_branch: Check out base_branch itself instead of a new branch
         """
+        if existing_branch:
+            return await self._checkout_existing(repo_path, agent_id, work_item_id, base_branch, task_title)
         wt_id = uuid.uuid4().hex[:12]
         suffix = work_item_id[:8] if work_item_id else wt_id[:8]
         branch = f"{branch_prefix}/{agent_id[:8]}/{suffix}"
@@ -132,6 +136,52 @@ class WorkspaceManager:
             "Created worktree %s at %s (branch=%s, base=%s)",
             wt_id, wt_path, branch, base_branch,
         )
+        return wt
+
+    async def _checkout_existing(self, repo_path, agent_id, work_item_id, branch, task_title):
+        """Check out an existing local or origin branch, such as a pull request head."""
+        from orchestrator.workflows.merge_request import _run
+        if not branch:
+            raise RuntimeError("An existing branch checkout requires a branch name")
+        await _run(repo_path, "git", "check-ref-format", "--branch", branch)
+        try:
+            await _run(repo_path, "git", "fetch", "origin", f"refs/heads/{branch}:refs/remotes/origin/{branch}")
+            remote = True
+        except RuntimeError:
+            remote = False
+        try:
+            await _run(repo_path, "git", "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
+            local = True
+        except RuntimeError:
+            local = False
+        if not local and not remote:
+            raise RuntimeError(f"Branch {branch} exists neither locally nor on origin")
+        if not local:
+            await _run(repo_path, "git", "branch", "--track", branch, f"refs/remotes/origin/{branch}")
+        elif remote:
+            # Fast-forward a stale local branch; diverged local work is kept as is.
+            try:
+                await _run(repo_path, "git", "merge-base", "--is-ancestor", f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")
+                await _run(repo_path, "git", "update-ref", f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")
+            except RuntimeError:
+                pass
+        wt_id = uuid.uuid4().hex[:12]
+        name = task_worktree_name(task_title) if task_title is not None else None
+        wt_path = self._worktrees_dir / (name or wt_id)
+        try:
+            await _run(repo_path, "git", "worktree", "add", str(wt_path), branch)
+        except RuntimeError as exc:
+            if "already" in str(exc) and ("checked out" in str(exc) or "used by worktree" in str(exc)):
+                raise RuntimeError(f"Branch {branch} is already checked out in another checkout; switch it away first") from exc
+            raise RuntimeError(f"Failed to create worktree: {exc}") from exc
+        wt = Worktree(worktree_id=wt_id, repo_path=repo_path, worktree_path=str(wt_path), branch=branch,
+                      base_branch=branch, agent_id=agent_id, work_item_id=work_item_id)
+        if self.persistence:
+            await self.persistence.register(wt.worktree_path)
+            record = await self.persistence.store.one('SELECT * FROM workspaces WHERE path=?', (wt.worktree_path,))
+            wt.worktree_id = record['workspace_id']
+        self._active[wt.worktree_id] = wt
+        logger.info("Checked out existing branch %s at %s", branch, wt_path)
         return wt
 
     async def get_diff(self, worktree_id: str) -> str:
