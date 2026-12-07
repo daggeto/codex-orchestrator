@@ -26,7 +26,7 @@ Three principles decide most questions:
 - `status-waiting` (amber) is the only color that means "you need to act". Do not use amber for warnings that need no action; use `status-idle` text instead.
 - Charts use `chart-1` to `chart-4` in order on `surface`. Never reuse status colors for categorical series.
 
-**Type.** Set UI text in the `sans` family (IBM Plex Sans, falling back to the app's Segoe UI stack) and code, IDs, branches and paths in `mono` (IBM Plex Mono). Default text is `body-sm` in dense views (rows, tables, menus) and `body` in reading views (messages, plans). Use `display` once per page, `title` for the task name, `heading` for cards. All numbers in tables, tiles and counts use tabular figures (`font-variant-numeric: tabular-nums`).
+**Type.** Set UI text in the `sans` family (IBM Plex Sans, self-hosted in the app as the variable font, falling back to Segoe UI and the system font) and code, IDs, branches and paths in `mono` (IBM Plex Mono). Default text is `body-sm` in dense views (rows, tables, menus) and `body` in reading views (messages, plans). Use `display` once per page, `title` for the task name, `heading` for cards. All numbers in tables, tiles and counts use tabular figures (`font-variant-numeric: tabular-nums`).
 
 **Spacing and density.** Everything sits on the 4px scale, `space-1` to `space-8`. Rows are `row-height` (36px) on desktop and 44px on touch. Controls are `control-height` (32px) or `control-height-sm` (28px) in toolbars. Dashboards use `space-4` card padding and gaps; reading views use `space-5`.
 

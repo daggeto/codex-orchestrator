@@ -18,8 +18,8 @@
   },
   "lastChange": {
     "by": "Claude",
-    "at": "2026-12-08T13:00:00Z",
-    "via": "Claude Code \u00b7 codex-orchestrator@d6a9892",
-    "note": "Renamed the accent tokens to interactive so they do not collide with shadcn's --accent hover fill."
+    "at": "2026-12-08T18:00:00Z",
+    "via": "Claude Code \u00b7 codex-orchestrator@88e6115",
+    "note": "Added the workflow builder colors, grid-line and scrim tokens, and listed the variable IBM Plex Sans first in the sans family to match the app."
   }
 }

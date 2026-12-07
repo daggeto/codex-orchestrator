@@ -15,6 +15,8 @@ This system was extracted from `web/src/styles/tokens.css`, `web/src/styles.css`
 | Rows 40px, buttons 32px | `row-height` 36px, `control-height` 32px, `control-height-sm` 28px | Denser lists, as in modern task trackers, with 44px on touch. |
 | `border-left: 3px` on `.chat-message`, `.task-phase` | Status badge or icon | Colored side borders read as decoration and repeat what the badge says. |
 | No chart colors | `chart-1` to `chart-4` | For usage and throughput charts on the overview. |
+| `--flow-*` and `--builder-grid` defined in `styles.css` with raw oklch values | `flow-handoff`, `flow-review`, `flow-consult`, `flow-human`, `grid-line` | The workflow builder's relation colors are tokens like every other color, so the raw color lint can cover all app CSS. |
+| `#0009` modal backdrop | `scrim` | One backdrop color per theme for dialogs and sheets. |
 | No overview metrics | `StatTile`, `FilterBar`, `Timeline` components | Patterns for a dashboard landing page; see Dashboard and task patterns. |
 
 Kept exactly: the 4px spacing scale (`--space-1` to `--space-6`), the radius steps (4, 6, 8, 12px), the 248px sidebar, the 960px conversation width, the 14px base size, the Lucide icon set, and every status label in `TaskRow.tsx`.
