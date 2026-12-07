@@ -2,6 +2,8 @@ import { CircleAlert, CircleCheck, CircleMinus, CircleQuestionMark, LoaderCircle
 import { SidebarMenuButton } from './ui/primitives/sidebar';
 import { Link } from 'react-router';
 import type { TaskRecord, TaskView } from '../types';
+import { Badge } from './ui/Badge';
+import type { BadgeStatus } from './ui/Badge';
 export function taskStatus(task: Pick<TaskRecord, 'status' | 'phase' | 'last_turn'>) {
   if (task.status === 'failed') return 'Failed';
   if (task.status === 'active' && task.last_turn?.ok === false) return 'Needs attention';
@@ -16,11 +18,25 @@ export function viewStatus(view: TaskView) {
   return view.task.status === 'waiting_input' && ['review', 'approval'].includes(view.pending_input[0]?.kind)
     ? 'Waiting for your approval' : taskStatus(view.task);
 }
+/** The status tone a task shows in rows, badges and icons. */
+export function taskTone(task: Pick<TaskRecord, 'status' | 'phase' | 'last_turn'>): BadgeStatus {
+  const label = taskStatus(task);
+  if (problemStatus(label)) return 'danger';
+  if (task.status === 'waiting_input') return 'waiting';
+  if (task.status === 'completed') return 'done';
+  if (task.status === 'active') return label === 'Ready' ? 'idle' : 'running';
+  return 'idle';
+}
+const toneIcons = { danger: CircleAlert, waiting: CircleQuestionMark, done: CircleCheck, running: LoaderCircle, idle: CircleMinus };
 export function TaskRow({ task, workspace, selected = false, compact = false }: { task: TaskRecord; workspace?: string; selected?: boolean; compact?: boolean }) {
   const label = taskStatus(task);
-  const Icon = task.status === 'waiting_input' ? CircleQuestionMark : problemStatus(label) ? CircleAlert : task.status === 'completed' ? CircleCheck : task.status === 'cancelled' ? CircleMinus : LoaderCircle;
+  const tone = taskTone(task);
+  const Icon = task.status === 'active' && label === 'Ready' ? CircleCheck : toneIcons[tone];
+  const status = `${label}${task.archived_at ? ' · Archived' : ''}`;
   const children = <>
-    <span className={`status-symbol ${problemStatus(label) ? 'failed' : task.status} ${label === 'Working' ? 'working' : ''}`} aria-hidden="true"><Icon /></span><span className="task-row-copy"><span className="task-row-title">{task.title}</span>{compact && task.status === 'waiting_input' && <small>{label}</small>}{!compact && <small>{workspace || task.kind}</small>}</span><span className="task-row-status">{label}{task.archived_at && ' · Archived'}</span>
+    <span className={`status-symbol is-${tone} ${problemStatus(label) ? 'failed' : task.status} ${label === 'Working' ? 'working' : ''}`} aria-hidden="true"><Icon /></span>
+    <span className="task-row-copy"><span className="task-row-title">{task.title}</span>{compact && task.status === 'waiting_input' && <small>{label}</small>}{!compact && <small>{workspace || task.kind}</small>}</span>
+    {compact ? <span className="task-row-status">{status}</span> : <Badge className="task-row-status" variant={tone} icon={false}>{status}</Badge>}
   </>;
   const className = `task-row ${selected ? 'selected' : ''}`;
   const props = { className, 'aria-current': selected ? 'page' as const : undefined, title: `${task.title} · ${workspace || ''} · ${label}` };

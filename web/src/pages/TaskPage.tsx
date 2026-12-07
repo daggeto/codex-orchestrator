@@ -13,6 +13,7 @@ import { PendingInput } from '../components/PendingInput';
 import { viewStatus } from '../components/TaskRow';
 import { ParticipantStrip, TaskContext } from '../components/TaskContext';
 import { Button } from '../components/ui/Button';
+import { Notice } from '../components/ui/Notice';
 import { ResourceState } from '../components/ui/ResourceState';
 import { MessageContent } from '../components/MessageContent';
 import { PlanApproval } from '../components/PlanApproval';
@@ -107,8 +108,8 @@ function TaskContent({ taskId }: { taskId: string }) {
         disabled={workspace?.available === false || ['archiving', 'archived'].includes(workspace?.status || '')} />
       {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} title="Stops execution. You can archive the task afterwards." onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
     </div>
-    {failure && <p role="alert" className="error">{failure}</p>}
-    {error && <p className="error" role="alert">{error} · Showing saved task state. <Button onClick={refresh}>Retry task</Button></p>}
+    {failure && <Notice tone="danger">{failure}</Notice>}
+    {error && <Notice tone="danger" title={error} action={<Button onClick={refresh}>Retry task</Button>}>Showing saved task state.</Notice>}
     {!showScope && canContinue && workflow && <div id="continue-run" tabIndex={-1} className="task-continue">
       <ContinueRun key={`continue:${workflow.run_id}`} run={workflow} defaultOpen actionSlot={continueSlot} disabled={!!error || !!pending || !!task.archived_at} />
     </div>}
@@ -118,8 +119,8 @@ function TaskContent({ taskId }: { taskId: string }) {
     {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
       <h2>Needs your attention</h2>
       {!!inputs.length && <h3 id="task-input" tabIndex={-1}>Questions and saved responses</h3>}
-    {!envelopeDurable && <p role="alert">Question recovery is held only in memory. Keep this page open.</p>}
-    {inputs.map((input, index) => <PendingInput headingId={index === 0 ? 'task-input' : undefined} approvalHint={reviewHint(data)} key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
+    {!envelopeDurable && <Notice tone="waiting" title="Question recovery is held only in memory.">Keep this page open.</Notice>}
+    {inputs.map((input, index) => <PendingInput position={{ index, total: inputs.length }} headingId={index === 0 ? 'task-input' : undefined} approvalHint={reviewHint(data)} key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
 
       {planWaiting && <><h3 id="plan-approval" tabIndex={-1}>Plan review</h3><details><summary>Original request for this plan</summary><MessageContent text={task.prompt} /></details>
         <PlanApproval key={`${taskId}:${data.plan_approval!.id}`} taskId={taskId} plan={data.plan_approval!} disabled={!!error || closed || !!pending} refresh={() => { refresh(); navigation.refresh(); }} /></>}

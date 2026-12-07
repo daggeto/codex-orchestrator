@@ -15,13 +15,15 @@ import { useAttachments } from '../useAttachments';
 import type { AttachmentContext } from '../useAttachments';
 import { AttachmentPicker } from './AttachmentPicker';
 import { Button } from './ui/Button';
+import { ApprovalPanel } from './ui/ApprovalPanel';
+import { Notice } from './ui/Notice';
 import { MessageContent } from './MessageContent';
 import { questionPrompt } from '../questionPrompt';
 type Question = { id: string; question?: string; header?: string; options?: { label: string; description?: string }[] };
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
 }
-export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, headingId, approvalHint }: { headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void }) {
+export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, headingId, approvalHint, position }: { position?: { index: number; total: number }; headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void }) {
   const draftKey = `input-response:${input.request_id}`;
   const operation = useOperation<AttachmentSubmission & { response: unknown }>(`question:${input.request_id}`, 'question');
   const attachments = useAttachments(`${draftKey}:attachments`, attachmentContext, operation.unresolved);
@@ -75,11 +77,12 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
       setError(warning);
     } finally { lock.current = false; setPending(false); }
   }
-  return <form className="pending-input" aria-busy={pending} onSubmit={event => {
-    event.preventDefault(); void send();
-  }}><h2 id={headingId} tabIndex={headingId ? -1 : undefined}>{review ? 'Review plan' : input.kind === 'approval' ? 'Approval needed' : question?.asker ? `${question.asker} needs your input` : 'Questions'}</h2>
-    {disabled && <p role="status">Task state is stale. Refresh the task before sending; your response remains editable.</p>}
-    {inactive && <p role="status">This request is no longer active. It expired or was answered elsewhere. Your response is retained for reference.</p>}
+  return <ApprovalPanel className="pending-input" aria-busy={pending} headingId={headingId} position={position} resolved={accepted}
+    asker={question?.asker ? `${question.asker} is asking` : undefined}
+    title={review ? 'Review plan' : input.kind === 'approval' ? 'Approval needed' : question?.asker ? `${question.asker} needs your input` : 'Questions'}
+    onSubmit={event => { event.preventDefault(); void send(); }}>
+    {disabled && <Notice tone="info" title="Task state is stale.">Refresh the task before sending. Your response stays editable.</Notice>}
+    {inactive && <Notice tone="info" title="This request is no longer active.">It expired or was answered elsewhere. Your response is kept for reference.</Notice>}
     <FieldSet disabled={pending || accepted || inactive}>{items.length ? items.map(q => <FieldSet key={q.id}><legend>{q.header}{q.header && ': '}{q.question || 'Your response'}</legend>
       <RadioGroup aria-label={q.question || q.header || 'Your response'} name={`${input.request_id}:${q.id}`} value={answers[q.id] || ''} onValueChange={value => { edited(); setAnswers(previous => ({ ...previous, [q.id]: String(value) })); }}>{Array.isArray(q.options) && q.options.map((option, index) => <label className="input-option" key={index}><RadioGroupItem value={option.label} /><span>{option.label}{option.description && <small>{option.description}</small>}</span></label>)}</RadioGroup>
       <label>Write a response<Input type="text" value={answers[q.id] || ''} onChange={event => { edited(); setAnswers(previous => ({ ...previous, [q.id]: event.target.value })); }} /></label>
@@ -88,7 +91,7 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
       <Disclosure title="Full technical plan" defaultOpen={!summaries.length}><PlanReader markdown={input.prompt} /></Disclosure>
     </div> : <div className="pending-prompt"><MessageContent text={question?.markdown ?? input.prompt} /></div>}{input.kind === 'approval' ? <label>Decision<NativeSelect required value={response} onChange={event => { edited(); setResponse(event.target.value); }}><option value="">Choose…</option><option value="approved">Approve</option><option value="rejected">Reject</option></NativeSelect></label> : <label>{review ? 'Changes you want (optional)' : 'Your response'}<Textarea required={!review} placeholder={answerHint} rows={answerHint ? Math.min(8, (question?.parts || 0) + 2) : undefined} value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>}</>}
     {attachmentContext && <AttachmentPicker controller={attachments} disabled={pending || accepted || inactive || operation.unresolved} />}
-    {review ? <div className="review-actions"><Button type="button" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !attachments.ready} onClick={() => void send(false, 'approve')}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Approve plan'}</Button><Button type="submit" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>Request changes</Button>{approvalHint && <p className="muted">{approvalHint}</p>}</div>
-    : <Button type="submit" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Send response'}</Button>}</FieldSet>{operation.unresolved && <Button disabled={pending || disabled} onClick={() => void send(true)}>Check saved response</Button>}{(!durable || !operation.durable) && <p role="alert">Storage is unavailable. Your response is retained only while this page stays open.</p>}{inactive && <Button onClick={onDismiss}>Dismiss saved response</Button>}{operation.unresolved && operation.current?.warning && <p role="alert" className="error">{operation.current.warning}</p>}{error && !accepted && <p role="alert" className="error">{error}</p>}
-  </form>;
+    {review ? <div className="review-actions approval-panel-actions"><Button type="button" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !attachments.ready} onClick={() => void send(false, 'approve')}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Approve plan'}</Button><Button type="submit" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>Request changes</Button>{approvalHint && <p className="muted">{approvalHint}</p>}</div>
+    : <div className="approval-panel-actions"><Button type="submit" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Send response'}</Button></div>}</FieldSet>{operation.unresolved && <Button disabled={pending || disabled} onClick={() => void send(true)}>Check saved response</Button>}{(!durable || !operation.durable) && <Notice tone="waiting" title="Storage is unavailable.">Your response is kept only while this page stays open.</Notice>}{inactive && <Button onClick={onDismiss}>Dismiss saved response</Button>}{operation.unresolved && operation.current?.warning && <Notice tone="danger">{operation.current.warning}</Notice>}{error && !accepted && <Notice tone="danger">{error}</Notice>}
+  </ApprovalPanel>;
 }

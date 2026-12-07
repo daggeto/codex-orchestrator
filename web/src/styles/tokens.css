@@ -79,7 +79,6 @@
   --shadow: var(--shadow-raised);
   --conversation-width: var(--reading-max);
   --task-icon-size: var(--icon-size);
-  --task-row-height: 40px; --task-gap: 8px; /* Moves to --row-height when TaskRow is rebuilt. */
 }
 
 @theme inline {

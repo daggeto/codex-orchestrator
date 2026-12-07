@@ -7,6 +7,8 @@ import { ApiError, post } from '../api';
 import { MessageContent } from './MessageContent';
 import { Button } from './ui/Button';
 import { PlanReader } from './PlanReader';
+import { ApprovalPanel } from './ui/ApprovalPanel';
+import { Notice } from './ui/Notice';
 export interface PlanApprovalState {
   id: string; revision: number; markdown: string; status: string; author: string; error?: string; snapshot?: string | null;
   actions?: Record<string, unknown>; targets: Record<string, string>; approved_revision?: number;
@@ -67,13 +69,16 @@ export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { h
       if (!attempt) setError(String(reason)); refresh();
     } finally { lock.current = false; setBusy(false); }
   }
-  return <section className="plan-approval" aria-label="Developer plan approval" aria-busy={busy}>
-    <header><h2 id={headingId} tabIndex={headingId ? -1 : undefined}>{plan.status === 'approved' ? 'Approved plan' : 'Review the plan'}</h2><p>Revision {plan.revision || 0} · {plan.author} · {plan.status}</p></header>
-    <p>Scan the section summaries and expand for details. Approval sends the complete saved plan to implementers.</p>
-    {plan.error && <p role="alert" className="error">{plan.error}</p>}
-    {conflict && <div role="alert" className="operation-warning"><p>The saved plan changed from revision {baseRevision} to {plan.revision}. Your edits are retained. Compare them with the current saved plan before continuing.</p><Button disabled={busy || operation.unresolved} onClick={() => { setBaseRevision(plan.revision); try { sessionStorage.setItem(`${storage}:revision`, String(plan.revision)); } catch { setDurable(false); } }}>Keep edits against revision {plan.revision}</Button><Button disabled={busy || operation.unresolved} onClick={() => { bump(`${storage}:identity`, draftIdentity); setDraft(plan.markdown); setBaseRevision(plan.revision); setEditing(false); try { sessionStorage.removeItem(storage); sessionStorage.removeItem(`${storage}:revision`); } catch { setDurable(false); } }}>Use saved plan</Button></div>}
-    {operation.unresolved && <p role="status">A plan action needs reconciliation. <Button disabled={busy || disabled} onClick={() => void action('', true)}>Check saved plan action</Button></p>}
-    {(!durable || !operation.durable) && <p role="alert">Storage is unavailable. Keep this page open to retain your draft and request identity.</p>}
+  return <ApprovalPanel className="plan-approval" aria-label="Developer plan approval" aria-busy={busy} headingId={headingId}
+    resolved={plan.status === 'approved'}
+    title={plan.status === 'approved' ? 'Approved plan' : 'Review the plan'} meta={`Revision ${plan.revision || 0} · ${plan.author} · ${plan.status}`}>
+    <p className="muted">Scan the section summaries and expand for details. Approval sends the complete saved plan to implementers.</p>
+    {plan.error && <Notice tone="danger">{plan.error}</Notice>}
+    {conflict && <Notice tone="waiting" className="operation-warning" title={`The saved plan changed from revision ${baseRevision} to ${plan.revision}.`}
+      action={<><Button disabled={busy || operation.unresolved} onClick={() => { setBaseRevision(plan.revision); try { sessionStorage.setItem(`${storage}:revision`, String(plan.revision)); } catch { setDurable(false); } }}>Keep edits against revision {plan.revision}</Button><Button disabled={busy || operation.unresolved} onClick={() => { bump(`${storage}:identity`, draftIdentity); setDraft(plan.markdown); setBaseRevision(plan.revision); setEditing(false); try { sessionStorage.removeItem(storage); sessionStorage.removeItem(`${storage}:revision`); } catch { setDurable(false); } }}>Use saved plan</Button></>}>
+      Your edits are kept. Compare them with the current saved plan before continuing.</Notice>}
+    {operation.unresolved && <Notice tone="running" title="A plan action needs reconciliation." action={<Button disabled={busy || disabled} onClick={() => void action('', true)}>Check saved plan action</Button>} />}
+    {(!durable || !operation.durable) && <Notice tone="waiting" title="Storage is unavailable.">Keep this page open to keep your draft and request identity.</Notice>}
     <Disclosure key={plan.status === 'approved' ? 'approved' : 'review'} title={plan.status === 'approved' ? 'Read approved plan' : 'Saved plan'} defaultOpen={plan.status !== 'approved'}>
     <section className="plan-document" aria-label="Saved plan">
       {plan.markdown ? <div key={`${plan.id}:${plan.revision}`}>
@@ -93,10 +98,10 @@ export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { h
       <label>Send back to<NativeSelect value={target} disabled={busy} onChange={event => setTarget(event.target.value)}>{Object.entries(plan.targets || {}).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</NativeSelect></label>
       <Button disabled={inactive || conflict || operation.unresolved || dirty || !message.trim() || !target} onClick={() => void action('send_back')}>Send back</Button>
       {!plan.snapshot && <p className="muted">Approval verifies the current checkout before implementation starts. Existing local edits are retained.</p>}
-      <Button variant="primary" disabled={inactive || conflict || operation.unresolved || dirty || !plan.markdown?.trim()} onClick={() => void action('approve')}>Approve and implement</Button></>}
-    {operation.current?.warning && operation.current.status !== 'accepted' && <p role="alert" className="error">{operation.current.warning} Your draft is retained.</p>}
-    {error && <p role="alert" className="error">{error} Your draft is retained.</p>}
+      <div className="approval-panel-actions"><Button variant="primary" disabled={inactive || conflict || operation.unresolved || dirty || !plan.markdown?.trim()} onClick={() => void action('approve')}>Approve and implement</Button></div></>}
+    {operation.current?.warning && operation.current.status !== 'accepted' && <Notice tone="danger">{operation.current.warning} Your draft is kept.</Notice>}
+    {error && <Notice tone="danger">{error} Your draft is kept.</Notice>}
     <details><summary>Plan discussion ({plan.messages?.length || 0})</summary>{plan.messages?.map((item,index) => <article key={index}><strong>{item.role}</strong><MessageContent text={item.text} /></article>)}</details>
     <details><summary>Revision history</summary>{plan.revisions?.map(revision => <details key={revision.revision}><summary>Revision {revision.revision} · {revision.author}</summary><MessageContent text={revision.markdown} /></details>)}</details>
-  </section>;
+  </ApprovalPanel>;
 }

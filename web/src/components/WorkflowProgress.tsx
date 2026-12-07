@@ -31,6 +31,7 @@ export function WorkflowProgress({ progress, taskId, selected, onSelect, statusL
     return () => observer.disconnect();
   }, []);
   const folded = foldCompleted(progress.steps, width);
+  const done = progress.steps.filter(step => step.status === 'completed').length;
   const renderStep = (step: Progress['steps'][number], index: number) => <li key={step.step_id}
     className={`workflow-progress-step ${step.current ? 'is-current' : ''} ${step.status === 'completed' ? 'is-complete' : ''} ${step.status === 'pending' ? 'is-upcoming' : ''} ${step.status === 'waiting_input' ? 'is-waiting' : ''} ${['failed', 'interrupted', 'cancelled'].includes(step.status) ? 'is-problem' : ''}`}
     aria-current={step.current ? 'step' : undefined}>
@@ -43,9 +44,10 @@ export function WorkflowProgress({ progress, taskId, selected, onSelect, statusL
   </li>;
   return <section ref={section} className={`workflow-progress ${folded.length ? 'is-folded' : ''}`} aria-label="Workflow progress">
     <ol className="workflow-stepper">
-      {folded.length > 0 && <li className="workflow-progress-step is-complete"><Button aria-expanded={expanded} aria-controls="workflow-completed-steps" onClick={() => setExpanded(value => !value)}>✓ {folded.length} complete</Button></li>}
+      {folded.length > 0 && <li className="workflow-progress-step is-complete is-summary"><Button variant="ghost" aria-expanded={expanded} aria-controls="workflow-completed-steps" onClick={() => setExpanded(value => !value)}>✓ {folded.length} done</Button></li>}
       {progress.steps.map((step, index) => folded.includes(index) ? null : renderStep(step, index))}
     </ol>
+    {progress.steps.length > 0 && <div className="workflow-progress-bar" role="progressbar" aria-label="Completed steps" aria-valuemin={0} aria-valuemax={progress.steps.length} aria-valuenow={done}><span style={{ width: `${(done / progress.steps.length) * 100}%` }} /></div>}
     {folded.length > 0 && <ol id="workflow-completed-steps" className="workflow-completed-steps" hidden={!expanded}>{folded.map(index => renderStep(progress.steps[index], index))}</ol>}
     {!progress.steps.length && <p className="muted">Waiting for workflow steps…</p>}
   </section>;
