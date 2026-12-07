@@ -253,6 +253,19 @@ COMMANDS = (
     Command("test", "Run the frontend Vitest suite once.", "npm", ("test",),
             "Runs the web test script in non-watch mode. ARGS can select a test file or pass Vitest options.",
             ("make test", 'make test ARGS="--reporter verbose"')),
+    Command("tokens", "Regenerate the design-system CSS tokens from tokens.json.", "npm", ("run", "tokens"),
+            "Writes design-system/css/tokens.css from design-system/project/tokens.json, which is the source of truth for "
+            "colors (dark and light), shadows, spacing, radius, sizes and type styles. Run it after every tokens.json change, "
+            "then copy changed values into web/src/styles/tokens.css; make lint-css reports any value that disagrees. "
+            "Needs only Node, not installed dependencies.",
+            ("make tokens",)),
+    Command("lint-css", "Check that app CSS uses design tokens and the token files agree.", "npm", ("run", "lint:css"),
+            "Fails when design-system/css/tokens.css is stale, when a color, shadow, spacing, radius or size in "
+            "web/src/styles/tokens.css differs from tokens.json, or when any other stylesheet in web/src uses a raw color "
+            "(hex, rgb(), hsl(), oklch() and similar, or a named color) instead of var(--token). "
+            "color-mix() of tokens and relative colors built from a token are allowed. Each problem prints with its file and line. "
+            "Needs only Node, not installed dependencies.",
+            ("make lint-css",)),
     Command("test-python", "Run Python tests with unittest discovery.", "python", ("-m", "unittest", "discover", "-s", "tests", "-v"),
             "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
             "discovery options, such as -p to select a filename pattern.",

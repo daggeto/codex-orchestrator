@@ -18,6 +18,14 @@ const themes: Record<'dark' | 'light', ITheme> = {
     brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f' },
 };
 
+/** The ANSI palette stays here; background and text follow the --code-bg and --code-fg tokens. */
+function terminalTheme(name: 'dark' | 'light'): ITheme {
+  const style = getComputedStyle(document.documentElement);
+  const token = (property: string) => style.getPropertyValue(property).trim() || undefined;
+  const foreground = token('--code-fg');
+  return { ...themes[name], ...(token('--code-bg') ? { background: token('--code-bg') } : {}), ...(foreground ? { foreground, cursor: foreground } : {}) };
+}
+
 const socketUrl = (workspaceId: string, sessionId: string) =>
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/terminal/ws?workspace=${encodeURIComponent(workspaceId)}&session=${encodeURIComponent(sessionId)}`;
 
@@ -48,7 +56,7 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
     const term = new Terminal({
       cursorBlink: true, fontSize: 13, scrollback: 5000, allowProposedApi: false,
       fontFamily: 'Menlo, "SF Mono", Monaco, "Cascadia Code", Consolas, monospace',
-      macOptionClickForcesSelection: true, theme: themes[initialTheme.current],
+      macOptionClickForcesSelection: true, theme: terminalTheme(initialTheme.current),
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
@@ -148,7 +156,11 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
     };
   }, [worktreeId, sessionId]);
 
-  useEffect(() => { if (api.current) api.current.term.options.theme = themes[theme]; }, [theme]);
+  useEffect(() => {
+    // Wait a frame so the new data-theme tokens have applied before reading them.
+    const frame = requestAnimationFrame(() => { if (api.current) api.current.term.options.theme = terminalTheme(theme); });
+    return () => cancelAnimationFrame(frame);
+  }, [theme]);
   useEffect(() => {
     if (!visible || !api.current) return;
     const frame = requestAnimationFrame(() => { api.current?.fit(); api.current?.term.focus(); });
