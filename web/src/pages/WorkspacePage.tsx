@@ -1,21 +1,29 @@
-import { RemoveWorkspace } from '../components/RemoveWorkspace';
-import { WorktreeInstance } from '../components/WorktreeInstance';
-import { workspaceLabel } from '../workspaceLabel';
-import { useEffect, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { TaskComposer } from '../components/TaskComposer';
+import { TaskRow } from '../components/TaskRow';
 import { PullRequestList } from '../components/PullRequestList';
+import { WorktreeInstance, useWorktreeInstance } from '../components/WorktreeInstance';
+import { WorkspaceActionsMenu } from '../components/WorkspaceActionsMenu';
+import { RemovalStatus, useWorkspaceRemoval } from '../components/RemoveWorkspace';
+import { MergeNotice } from '../components/MergeNotice';
+import { GitDetails } from '../components/GitDetails';
+import { workspaceLabel } from '../workspaceLabel';
+import { useNavigation } from '../navigation';
+import { relativeTime } from '../relativeTime';
 import { useResource } from '../useResource';
 import { useWorkspaceMerge } from '../useWorkspaceMerge';
-import { Badge, statusVariant } from '../components/ui/Badge';
+import { useWorkspaceTasks } from '../useWorkspaceTasks';
+import { dirtySummary, groupTasks, mergeNoticeState, workspaceStatusLabel, workspaceStatusTone } from '../workspaceHub';
+import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
-import { buttonVariants } from '../components/ui/primitives/button';
-import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
-import type { MergeOperation, TaskRecord, WorkspaceRecord } from '../types';
-import { RecoveryHistory } from '../components/RecoveryHistory';
-import { OpenTerminalButton } from '../terminal/TerminalPanel';
+import { Notice } from '../components/ui/Notice';
+import { EmptyState } from '../components/ui/EmptyState';
+import { Disclosure } from '../components/ui/Disclosure';
+import { Separator } from '../components/ui/primitives/separator';
+import type { WorkspaceRecord } from '../types';
 
 export function WorkspacePage() {
   const { workspaceId } = useParams();
@@ -24,75 +32,53 @@ export function WorkspacePage() {
 
 function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   const merge = useWorkspaceMerge(workspaceId);
-  // Merge outcomes are immutable in the submission hook; incident reports can
-  // finish after that outcome is first observed, so refresh them independently.
-  const recoveryHistory = useResource<{ operation: MergeOperation }>(merge.operation && ['merged', 'already_integrated', 'failed', 'recovery_required'].includes(merge.operation.state)
-    ? `/api/workspaces/${encodeURIComponent(workspaceId)}/merges/${encodeURIComponent(merge.operation.operation_id)}` : null);
   const { data, error } = useResource<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`);
   const workspace = data?.workspace;
-  const [before, setBefore] = useState('');
-  useEffect(() => { setBefore(''); }, [workspaceId]);
-  const history = useResource<{ tasks: TaskRecord[]; next_cursor: string | null }>(`/api/workspaces/${workspaceId}/tasks${before ? `?before=${encodeURIComponent(before)}` : ''}`);
+  const navigation = useNavigation();
+  const tasks = useWorkspaceTasks(workspace);
+  const instance = useWorktreeInstance(workspaceId, workspace?.kind === 'worktree' && workspace.status !== 'archived');
+  const removalDisabled = !!error || merge.busy || ['merging', 'merge_recovery_required'].includes(workspace?.status || '');
+  const removal = useWorkspaceRemoval(workspace, removalDisabled, workspaceId);
+  const [gitOpen, setGitOpen] = useState(false);
+  const gitContent = useRef<HTMLDivElement>(null);
+  function showDetails() { setGitOpen(true); requestAnimationFrame(() => { gitContent.current?.focus(); gitContent.current?.scrollIntoView({ block: 'nearest' }); }); }
   if (!workspace) return <ResourceState error={!!error}>{error || (data ? 'Workspace not found' : 'Loading workspace…')}</ResourceState>;
-  return <><PageHeader eyebrow={<Link to={`/repositories/${workspace.repository_id}`}>Repository</Link>} title={workspaceLabel(workspace)} description={<code>{workspace.path}</code>} actions={<><OpenTerminalButton workspaceId={workspace.workspace_id} title={workspaceLabel(workspace)}
-      disabled={workspace.available === false || ['archiving', 'archived'].includes(workspace.status)} />{workspace.status === 'active' && <Link className={buttonVariants()} to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Design brief</Link>}<Badge>{workspace.status}</Badge></>} />
+  const repository = navigation.data?.repositories.find(item => item.repository_id === workspace.repository_id);
+  const siblings = navigation.data?.workspaces.filter(item => item.repository_id === workspace.repository_id) || [];
+  const main = siblings.find(item => item.kind === 'main');
+  const backToMain = main ? `/workspaces/${encodeURIComponent(main.workspace_id)}` : `/repositories/${encodeURIComponent(workspace.repository_id)}`;
+  const worktrees = siblings.filter(item => item.kind === 'worktree' && item.status !== 'archived');
+  const dirty = dirtySummary(workspace, merge.eligibility.data);
+  const notice = mergeNoticeState(workspace, merge);
+  const hasRemovalStatus = !!removal.removal || !removal.durable || !!removal.error || !!removal.status.error;
+  const label = workspaceLabel(workspace);
+  const worktreeLinks = <section><h2>Worktrees</h2>{worktrees.length ? worktrees.slice(0, 5).map(item => <Link className="workspace-link" key={item.workspace_id} to={`/workspaces/${encodeURIComponent(item.workspace_id)}`}><span>{workspaceLabel(item)}</span><Badge variant={workspaceStatusTone(item.status)}>{workspaceStatusLabel(item.status)}</Badge></Link>) : <p className="muted">No worktrees.</p>}{worktrees.length > 5 && <Link to={`/repositories/${encodeURIComponent(workspace.repository_id)}`}>Show all</Link>}</section>;
+  return <>
+    <PageHeader eyebrow={<><Link to={`/repositories/${encodeURIComponent(workspace.repository_id)}`}>{repository?.name || 'Repository'}</Link> › {workspace.branch || 'main'}</>}
+      title={label} titleHint={label} titleClassName={`${workspace.kind === 'worktree' ? 'is-mono ' : ''}page-title-truncate`}
+      description={workspace.kind === 'worktree' ? `from main${dirty.count > 0 ? ` · ${dirty.count} uncommitted` : ''}` : workspace.branch || 'main'}
+      actions={<><Badge variant={workspaceStatusTone(workspace.status)}>{workspaceStatusLabel(workspace.status)}</Badge><WorkspaceActionsMenu workspace={workspace} removal={removal} removalDisabled={removalDisabled} dirtyCount={dirty.count} /></>} />
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
-    {workspace.status === 'active' && <TaskComposer key={workspace.workspace_id} workspace={workspace} stale={!!error} />}
-    {workspace.branch && workspace.status !== 'archived' && <PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch} title="Pull request for this branch" />}
-    <Card><h2>Workspace details</h2><p>Branch: <code>{workspace.branch || 'Detached HEAD'}</code></p><p className="muted">Checkout: {workspace.kind === 'main' ? 'Main' : 'Worktree'}</p>
-    {workspace.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} />}
-    {workspace.kind === 'worktree' && workspace.status !== 'archived' && <div className="workspace-merge">
-      <p>Source: <code>{merge.eligibility.data?.source_branch || workspace.branch}</code>{' '}
-        {merge.eligibility.data?.source_sha && <code>{merge.eligibility.data.source_sha}</code>}</p>
-      <p>Destination: local <code>main</code>{' '}
-        {merge.eligibility.data?.destination_sha && <code>{merge.eligibility.data.destination_sha}</code>}
-        <br /><code>{merge.eligibility.data?.destination_path || 'No verified main checkout'}</code></p>
-      {merge.eligibility.data?.already_integrated && !merge.busy
-        ? <p className="muted" role="status">Already merged into local main. No new changes to merge.</p>
-        : <Button disabled={!!merge.eligibility.error || !!error || merge.submitting || (!merge.uncertain && (merge.busy || !(merge.eligibility.data?.eligible || merge.eligibility.data?.can_commit)))}
-        onClick={() => void merge.merge()}>{merge.submitting || ['accepted', 'running'].includes(merge.operation?.state || '')
-          ? merge.operation?.phase === 'committing' ? 'Committing changes…' : 'Merging…'
-          : merge.uncertain ? 'Check saved merge attempt' : 'Merge to main'}</Button>}
-      {merge.eligibility.data?.can_commit && !merge.busy && !merge.uncertain && <Button
-        disabled={!!merge.eligibility.error || !!error || merge.submitting}
-        onClick={() => void merge.merge(true)}>Commit and merge</Button>}
-      {merge.eligibility.data && merge.eligibility.data.can_commit === undefined && <p className="muted">Restart the orchestrator service to load Commit and merge. Eligibility updates automatically.</p>}
-      {merge.eligibility.data?.blockers.map(blocker => <p className="muted" key={blocker}>{blocker}</p>)}
-      {!!merge.eligibility.data?.dirty_checkouts?.length && <div>
-        <p>Merge to main preserves local changes and merges committed work. Git will stop if local changes would be overwritten. Commit and merge explicitly commits all listed changes first.</p>
-        {merge.eligibility.data.dirty_checkouts.map(checkout => <div key={checkout.path}>
-          <p>Changes in {checkout.path === merge.eligibility.data?.destination_path ? 'destination main' : 'source worktree'}: <code>{checkout.path}</code></p>
-          <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{checkout.status}</pre>
-          <p><code>M</code> = modified, <code>A</code> = added, <code>D</code> = deleted, <code>??</code> = untracked. The first column shows staged changes; the second shows unstaged changes.</p>
-        </div>)}
-      </div>}
-      {merge.error && <ResourceState error>{merge.error}</ResourceState>}
-      {merge.uncertain && <ResourceState>Checking the saved merge attempt. Reconcile it before retrying or archiving.</ResourceState>}
-      <RecoveryHistory key={merge.operation?.operation_id} incidents={recoveryHistory.data?.operation.recoveries ?? merge.operation?.recoveries}
-        workspace historyUrl={merge.operation ? `/api/workspaces/${encodeURIComponent(workspaceId)}/merges/${encodeURIComponent(merge.operation.operation_id)}` : undefined}
-        retryBase={!error && merge.operation?.source_workspace_id === workspaceId && merge.operation?.state === 'failed' ? `/api/workspaces/${encodeURIComponent(workspaceId)}/recoveries` : undefined}
-        refresh={() => { recoveryHistory.refresh(); merge.eligibility.refresh(); }} />
-      {merge.operation && <ResourceState error={['failed', 'recovery_required'].includes(merge.operation.state)}>
-        {['accepted', 'running'].includes(merge.operation.state) ? merge.operation.phase === 'committing' ? 'Generating commit messages and committing changes…' : 'Merging…' :
-          merge.operation.state === 'merged' ? `Merged into local main at ${merge.operation.destination_path}. Commit: ${merge.operation.resulting_sha}.` :
-          merge.operation.state === 'already_integrated' ? `Already integrated into local main at ${merge.operation.destination_path}. Commit: ${merge.operation.resulting_sha}.` :
-          merge.operation.error_message || 'Merge failed.'}
-        <p>Attempt source: <code>{merge.operation.source_branch}</code> at <code>{merge.operation.source_sha}</code></p>
-        {merge.operation.commits?.map(commit => <p key={commit.sha}>Committed <code>{commit.sha}</code>: {commit.message}<br /><code>{commit.path}</code></p>)}
-        {!!merge.operation.conflict_paths.length && <p>Conflicts: {merge.operation.conflict_paths.join(', ')}</p>}
-        {merge.operation.diagnostics && <details><summary>Git diagnostics</summary><pre>{merge.operation.diagnostics}</pre></details>}
-      </ResourceState>}
-    </div>}
-    {workspace.archive && <p>Archive: {workspace.archive.stage} {workspace.archive.path} {workspace.archive.error}</p>}
-    {workspace.kind === 'worktree' && <RemoveWorkspace workspace={workspace} disabled={!!error || merge.busy || ['merging', 'merge_recovery_required'].includes(workspace.status)} />}
-    </Card>
-    <Card><h2>Task history</h2>
-    {!history.data && !history.error && <ResourceState>Loading task history…</ResourceState>}
-    {history.data?.tasks.length === 0 && <ResourceState>No tasks in this workspace yet.</ResourceState>}
-    <ul className="resource-list">{history.data?.tasks.map(task => <li key={task.task_id}><Link to={`/tasks/${encodeURIComponent(task.task_id)}`}>{task.title}</Link><Badge variant={statusVariant(task.status)}>{task.status}</Badge></li>)}</ul>
-    {history.error && <p className="error">{history.error}</p>}
-    {before && <Button onClick={() => setBefore('')}>Newest tasks</Button>}
-    {history.data?.next_cursor && <Button onClick={() => setBefore(history.data!.next_cursor || '')}>Older tasks</Button>}
-    </Card>
+    {hasRemovalStatus ? <RemovalStatus removal={removal} backToMain={backToMain} /> : <MergeNotice workspace={workspace} merge={merge} stale={!!error} showDetails={showDetails} backToMain={backToMain} testUrl={instance.data?.state === 'running' ? instance.data.url : undefined} />}
+    <div className="workspace-hub"><div className="workspace-main">
+      {workspace.status === 'active' && <TaskComposer workspace={workspace} stale={!!error} afterSubmit="stay" onSubmitted={tasks.refresh} submitVariant={!hasRemovalStatus && ['eligible', 'failed'].includes(notice) ? 'secondary' : 'primary'} />}
+      {tasks.loading && <ResourceState>Loading tasks…</ResourceState>}
+      {tasks.error && <Notice tone="danger" title="Couldn't load tasks." action={<Button onClick={tasks.refresh}>Retry</Button>}>{tasks.error}</Notice>}
+      {!tasks.loading && !tasks.error && !tasks.tasks.length && <EmptyState title={workspace.kind === 'worktree' ? 'No tasks in this worktree yet. Describe one above.' : 'No tasks in this checkout yet. Describe one above.'} />}
+      {groupTasks(tasks.tasks).map(group => <section key={group.label}><h2 className="task-group-label">{group.label} <span>{group.tasks.length}</span></h2>{group.tasks.map(task => {
+        const taskWorkspace = navigation.data?.workspaces.find(item => item.workspace_id === task.workspace_id);
+        const touched = task.updated_at || task.completed_at || task.created_at;
+        return <TaskRow key={task.task_id} task={task} workspace={workspace.kind === 'main' && taskWorkspace ? workspaceLabel(taskWorkspace) : undefined} time={{ label: relativeTime(touched), iso: touched }} />;
+      })}</section>)}
+      {tasks.hasMore && <Button disabled={tasks.loadingMore} onClick={() => void tasks.loadMore()}>Show 20 more</Button>}
+    </div><aside className="workspace-side" aria-label="Checkout facts">
+      {workspace.kind === 'main' ? <>{worktreeLinks}<Separator /></> : <><section><h2>Main checkout</h2><Link to={backToMain}>{main ? workspaceLabel(main) : 'Main checkout'}</Link></section><Separator /></>}
+      <section><h2>Branch</h2><code>{workspace.branch || 'Detached HEAD'}</code>{workspace.kind === 'worktree' && <p className="muted">Merges into main</p>}</section>
+      {workspace.kind === 'worktree' && <><Separator /><section><h2>Changes</h2><p className="muted">{dirty.known ? `${dirty.count} uncommitted files` : 'No change summary available.'}</p>{dirty.paths.slice(0, 3).map((path, index) => <p key={`${index}:${path}`}><code>{path}</code></p>)}{dirty.count > 0 && <Button variant="ghost" onClick={showDetails}>Show all {dirty.count} files</Button>}</section></>}
+      {workspace.status !== 'archived' && <><Separator /><PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch || undefined} title="Pull requests" /></>}
+      {workspace.kind === 'worktree' && workspace.status !== 'archived' && <><Separator /><section><h2>Test instance</h2><WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} resource={instance} /></section></>}
+      {workspace.kind === 'worktree' && <><Separator />{worktreeLinks}</>}
+      <Separator /><Disclosure title="Git details" open={gitOpen} onOpenChange={setGitOpen} contentRef={gitContent}><GitDetails workspace={workspace} merge={merge} stale={!!error} /></Disclosure>
+    </aside></div>
   </>;
 }

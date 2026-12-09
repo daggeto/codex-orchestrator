@@ -925,3 +925,43 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .design-system-toc { margin: 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
 .design-system-form { display: grid; gap: var(--space-3); }
 .design-system-form label { display: grid; gap: var(--space-1); }
+
+/* Workspace hub: the existing task/overview layouts also use a 320px aside.
+   1280px is the approved stacking boundary, rather than a new global token. */
+.workspace-hub { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.workspace-main { min-width: 0; max-width: var(--reading-max); display: grid; gap: var(--space-4); }
+.workspace-main > .card { margin: 0; }
+.workspace-side { min-width: 0; display: grid; gap: var(--space-4); overflow-wrap: anywhere; }
+.workspace-side h2 { margin: 0 0 var(--space-3); font-size: 15px; line-height: 22px; font-weight: 600; }
+.workspace-side > .card { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.workspace-side .workspace-merge > h3 { display: none; }
+.workspace-link { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: var(--row-height); color: var(--fg); text-decoration: none; }
+.workspace-link > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-group-label { margin: 0 0 var(--space-2); color: var(--fg-subtle); font-size: 11px; line-height: 16px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.is-mono { font-family: var(--font-mono); }
+.page-header > div:first-child { min-width: 0; }
+.page-title-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shell-menu-item.is-danger, .chip.is-danger { color: var(--status-danger); }
+.disclosure-trigger:focus-visible, .chip:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
+.code-block { background: var(--code-bg); color: var(--code-fg); font-family: var(--font-mono); padding: var(--space-3); border-radius: var(--radius-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-composer { border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); }
+.task-composer .chat-transcript:empty { display: none; }
+.composer-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-3); }
+/* Chip is the only new design-system pattern in this slice. */
+.chip { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control-height-sm); height: auto; padding: var(--space-1) var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-raised); color: var(--fg); font-size: 13px; line-height: 18px; white-space: normal; text-align: left; }
+.chip:hover { background: var(--surface-overlay); }
+.chip[data-popup-open] { background: var(--interactive-soft); border-color: var(--interactive); }
+.chip-leading, .chip-description { color: var(--fg-muted); }
+.chip-description { display: block; max-width: var(--reading-max); font-size: 12px; }
+.chip svg { width: var(--icon-size); height: var(--icon-size); flex-shrink: 0; }
+.kbd { display: inline-flex; margin-left: var(--space-2); padding: 0 var(--space-1); border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--font-mono); font-size: 11px; background: var(--surface-raised); color: var(--fg-muted); }
+.composer-options-trigger { margin-right: auto; }
+.composer-options { border: 0; margin: var(--space-3) 0 0; padding: 0; min-width: 0; }
+.task-composer [data-slot=collapsible-content][hidden] { display: none; }
+.task-composer .composer-settings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: var(--space-3); }
+.task-composer .composer-settings label { display: grid; gap: var(--space-1); }
+.workspace-hub .notice { flex-wrap: wrap; }
+.workspace-hub .notice-action { flex-shrink: 1; }
+@media (min-width: 1280px) {
+  .workspace-hub { grid-template-columns: minmax(0, 1fr) 320px; }
+}

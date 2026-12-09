@@ -11,9 +11,13 @@ interface Instance {
   log_path?: string;
 }
 
-export function WorktreeInstance({ workspaceId, disabled }: { workspaceId: string; disabled: boolean }) {
+export function useWorktreeInstance(workspaceId: string, enabled = true) {
+  return useResource<Instance>(enabled ? `/api/workspaces/${encodeURIComponent(workspaceId)}/instance` : null);
+}
+export function WorktreeInstance({ workspaceId, disabled, resource: supplied }: { workspaceId: string; disabled: boolean; resource?: ReturnType<typeof useWorktreeInstance> }) {
   const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/instance`;
-  const resource = useResource<Instance>(path);
+  const fallback = useWorktreeInstance(workspaceId, !supplied);
+  const resource = supplied || fallback;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function act(stop: boolean) {

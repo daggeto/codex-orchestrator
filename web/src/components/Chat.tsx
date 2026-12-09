@@ -1,7 +1,7 @@
 import { Textarea } from './ui/primitives/textarea';
 import { FieldSet } from './ui/primitives/field';
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { ChatMessage, AttachmentSubmission } from '../types';
 import { Button } from './ui/Button';
@@ -16,10 +16,15 @@ interface Props {
   attachmentLocked?: boolean; acceptedAttachmentDraft?: string;
   label: string; placeholder?: string; submitLabel?: string;
   loading?: boolean; disabled?: boolean; submitDisabled?: boolean; submitReason?: string; error?: string;
+  emptyError?: string; validate?: () => boolean; submitShortcut?: boolean; labelHidden?: boolean;
+  afterPrompt?: ReactNode; footerStart?: ReactNode; submitVariant?: ComponentProps<typeof Button>['variant'];
+  busyLabel?: string; submitHint?: ReactNode; focusAfterSubmit?: boolean;
   toolbar?: ReactNode; children?: ReactNode; rows?: number; hint?: string; resetKey?: number;
 }
-export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.' }: Props) {
+export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.', emptyError, validate, submitShortcut = false, labelHidden = false, afterPrompt, footerStart, submitVariant = 'primary', busyLabel = 'Sending…', submitHint, focusAfterSubmit = false }: Props) {
   const id = useId();
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const [empty, setEmpty] = useState(false);
   const attachments = useAttachments(`${draftKey || id}:attachments`, attachmentContext, attachmentLocked);
   const [draft, setDraft] = useState(() => { try { return draftKey ? sessionStorage.getItem(draftKey) || '' : ''; } catch { return ''; } });
   const [sending, setSending] = useState(false);
@@ -44,18 +49,22 @@ export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attach
     {attachments.acceptedTaskId && <p role="status">Your request was accepted. <Link to={`/tasks/${encodeURIComponent(attachments.acceptedTaskId)}`} onClick={() => {
       attachments.clear(attachments.payload.draft_id);
     }}>Open accepted task</Link> to view its progress and files.</p>}
-    <form onDragOver={event => { if (attachmentContext && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (attachmentContext && event.dataTransfer.files.length) { event.preventDefault(); if (!blocked && !attachmentLocked) void attachments.select(event.dataTransfer.files); } }} onSubmit={async event => {
+    <form onKeyDownCapture={event => {
+      if (submitShortcut && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.requestSubmit(); }
+    }} onDragOver={event => { if (attachmentContext && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (attachmentContext && event.dataTransfer.files.length) { event.preventDefault(); if (!blocked && !attachmentLocked) void attachments.select(event.dataTransfer.files); } }} onSubmit={async event => {
       event.preventDefault();
-      if (cannotSubmit || lock.current || !attachments.ready || !(draft.trim() || attachments.files.length)) return;
+      if (cannotSubmit || lock.current || !attachments.ready) return;
+      if (!(draft.trim() || attachments.files.length)) { if (emptyError) { setEmpty(true); promptRef.current?.focus(); } return; }
+      if (validate && !validate()) return;
       lock.current = true; setSending(true); setFailure('');
       const submitted = { text: draft.trim(), files: attachments.payload, version: version.current, draftId: attachments.payload.draft_id };
-      try { await onSubmit(submitted.text, submitted.files); if (version.current === submitted.version) setDraft(''); attachments.clear(submitted.draftId); }
+      try { await onSubmit(submitted.text, submitted.files); if (version.current === submitted.version) setDraft(''); attachments.clear(submitted.draftId); if (focusAfterSubmit) promptRef.current?.focus(); }
       catch (reason) { setFailure(reason instanceof Error ? reason.message : 'Message failed'); }
       finally { lock.current = false; setSending(false); }
     }}>
       {toolbar && <FieldSet disabled={loading || sending} aria-label="Execution settings">{toolbar}</FieldSet>}
-      <label htmlFor={id}>{label}</label>
-      <Textarea id={id} rows={rows} value={draft} onChange={event => { version.current += 1; setDraft(event.target.value); }}
+      <label className={labelHidden ? 'sr-only' : undefined} htmlFor={id}>{label}</label>
+      <Textarea ref={promptRef} id={id} rows={rows} value={draft} onChange={event => { setEmpty(false); version.current += 1; setDraft(event.target.value); }}
         onPaste={event => {
           if (!attachmentContext || !attachments.limits?.enabled) return;
           const files = Array.from(event.clipboardData.items)
@@ -65,11 +74,13 @@ export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attach
           event.preventDefault();
           if (!blocked && !attachmentLocked) void attachments.select(files);
         }}
-        placeholder={placeholder} disabled={attachments.submitted} aria-describedby={hint ? `${id}-hint` : undefined} required={!attachments.files.length} />
+        placeholder={placeholder} disabled={attachments.submitted} aria-invalid={empty || undefined} aria-describedby={empty ? `${id}-empty` : !emptyError && hint ? `${id}-hint` : undefined} required={!emptyError && !attachments.files.length} />
+      {empty && <p id={`${id}-empty`} className="error" role="alert">{emptyError}</p>}
       {attachmentContext && <AttachmentPicker controller={attachments} disabled={blocked || attachmentLocked} />}
-      <div className="chat-actions">{hint && <small id={`${id}-hint`}>{hint}</small>}
-        <Button variant="primary" type="submit" disabled={cannotSubmit || !attachments.ready || !(draft.trim() || attachments.files.length)}>{loading || sending ? 'Sending…' : submitLabel}</Button></div>
-      {submitReason && <p role="status">{submitReason}</p>}
+      {afterPrompt}
+      <div className="chat-actions">{footerStart}{!emptyError && hint && <small id={`${id}-hint`}>{hint}</small>}
+        <Button variant={submitVariant} type="submit" disabled={cannotSubmit || !attachments.ready || (!emptyError && !(draft.trim() || attachments.files.length))}>{loading || sending ? busyLabel : submitLabel}{submitHint}</Button></div>
+      {!emptyError && submitReason && <p role="status">{submitReason}</p>}
       {!durable && <p role="alert">Draft storage is unavailable. Keep this page open; changes are held only in memory.</p>}
       {shownError && <p className="error" role="alert">{shownError}</p>}
     </form>
