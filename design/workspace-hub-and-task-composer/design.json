@@ -1,0 +1,325 @@
+{
+  "version": 1,
+  "name": "Workspace hub and task composer",
+  "slug": "workspace-hub-and-task-composer",
+  "created": "2026-12-09T22:31:44+02:00",
+  "brief": "BRIEF.md",
+  "tokens": "tokens.json",
+  "screens": [
+    {
+      "id": "workspace-hub-worktree-default",
+      "title": "Workspace hub (worktree), default",
+      "file": "screens/workspace-hub-worktree-default.html",
+      "route": "/workspaces/:id",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Header menu shown open to document its items."
+    },
+    {
+      "id": "workspace-hub-main-default",
+      "title": "Workspace hub (main), default",
+      "file": "screens/workspace-hub-main-default.html",
+      "route": "/workspaces/:id",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Worktrees moves to the top. Rows name the worktree each task ran in."
+    },
+    {
+      "id": "workspace-hub-worktree-success",
+      "title": "Workspace hub (worktree), merged",
+      "file": "screens/workspace-hub-worktree-success.html",
+      "route": "/workspaces/:id",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "Badge changes to Merged; the live region announces the result."
+    },
+    {
+      "id": "workspace-hub-worktree-error-merge",
+      "title": "Workspace hub (worktree), merge failed",
+      "file": "screens/workspace-hub-worktree-error-merge.html",
+      "route": "/workspaces/:id",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "\"Show git details\" opens the disclosure, shown open here."
+    },
+    {
+      "id": "workspace-hub-worktree-empty",
+      "title": "Workspace hub (worktree), empty",
+      "file": "screens/workspace-hub-worktree-empty.html",
+      "route": "/workspaces/:id",
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "The prompt has focus on arrival."
+    },
+    {
+      "id": "workspace-hub-worktree-loading",
+      "title": "Workspace hub (worktree), loading",
+      "file": "screens/workspace-hub-worktree-loading.html",
+      "route": "/workspaces/:id",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "Shown only after 300ms. Typing in the prompt is never blocked."
+    },
+    {
+      "id": "workspace-hub-worktree-sparse",
+      "title": "Workspace hub (worktree), sparse",
+      "file": "screens/workspace-hub-worktree-sparse.html",
+      "route": "/workspaces/:id",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "Empty groups are hidden. No filter bar under four history rows."
+    },
+    {
+      "id": "workspace-hub-worktree-dense",
+      "title": "Workspace hub (worktree), dense",
+      "file": "screens/workspace-hub-worktree-dense.html",
+      "route": "/workspaces/:id",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "\"3 updates\" pill: rows never reorder under the pointer. One row selected with J/K."
+    },
+    {
+      "id": "workspace-hub-worktree-error",
+      "title": "Workspace hub (worktree), not found",
+      "file": "screens/workspace-hub-worktree-error.html",
+      "route": "/workspaces/:id",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Focus moves to the notice. Task history still loads from the database."
+    },
+    {
+      "id": "workspace-hub-worktree-error-section",
+      "title": "Workspace hub (worktree), one section failed",
+      "file": "screens/workspace-hub-worktree-error-section.html",
+      "route": "/workspaces/:id",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Only the failing sections show an inline retry. The rest of the page works."
+    },
+    {
+      "id": "workspace-hub-worktree-permission",
+      "title": "Workspace hub (worktree), backend disconnected",
+      "file": "screens/workspace-hub-worktree-permission.html",
+      "route": "/workspaces/:id",
+      "state": "permission",
+      "viewport": 1440,
+      "notes": "Start task stays focusable and explains why it can't start. The list is frozen."
+    },
+    {
+      "id": "task-composer-empty",
+      "title": "Task composer, empty",
+      "file": "screens/task-composer-empty.html",
+      "route": null,
+      "state": "empty",
+      "viewport": 840
+    },
+    {
+      "id": "task-composer-dense",
+      "title": "Task composer, long prompt and many attachments",
+      "file": "screens/task-composer-dense.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 840,
+      "notes": "The prompt grows to about 12 lines, then scrolls. Attachments wrap."
+    },
+    {
+      "id": "task-composer-loading",
+      "title": "Task composer, loading",
+      "file": "screens/task-composer-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 840,
+      "notes": "Typing is never blocked while chips load."
+    },
+    {
+      "id": "task-composer-error",
+      "title": "Task composer, empty prompt on submit",
+      "file": "screens/task-composer-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 840,
+      "notes": "Start task is never pre-disabled. Focus goes back to the prompt."
+    },
+    {
+      "id": "task-composer-error-start",
+      "title": "Task composer, start failed",
+      "file": "screens/task-composer-error-start.html",
+      "route": null,
+      "state": "error",
+      "viewport": 840,
+      "notes": "The prompt, chips and attachments stay. Focus moves to the notice."
+    },
+    {
+      "id": "task-composer-error-chips",
+      "title": "Task composer, chips failed to load",
+      "file": "screens/task-composer-error-chips.html",
+      "route": null,
+      "state": "error",
+      "viewport": 840,
+      "notes": "The failure stays in the chip it affects. The prompt stays usable."
+    },
+    {
+      "id": "task-composer-workflow-menu",
+      "title": "Task composer, workflow picker open",
+      "file": "screens/task-composer-workflow-menu.html",
+      "route": null,
+      "state": "default",
+      "viewport": 840,
+      "notes": "Arrow keys move, Enter picks, Esc returns focus to the chip."
+    },
+    {
+      "id": "task-composer-options",
+      "title": "Task composer, options open",
+      "file": "screens/task-composer-options.html",
+      "route": null,
+      "state": "default",
+      "viewport": 840,
+      "notes": "The dot on Options shows when any option differs from its default."
+    },
+    {
+      "id": "task-composer-single-agent",
+      "title": "Task composer, single agent",
+      "file": "screens/task-composer-single-agent.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 840,
+      "notes": "Single agent swaps in role, model and effort chips. Unavailable providers show why."
+    },
+    {
+      "id": "task-composer-permission",
+      "title": "Task composer, PR publication disabled",
+      "file": "screens/task-composer-permission.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 840,
+      "notes": "Shown on hover and on focus."
+    },
+    {
+      "id": "task-composer-success",
+      "title": "Task composer, started from the hub",
+      "file": "screens/task-composer-success.html",
+      "route": "/workspaces/:id",
+      "state": "success",
+      "viewport": 840,
+      "notes": "The draft clears. The new row fades in and only its badge flashes \"Started\", then reads Working."
+    },
+    {
+      "id": "task-composer-dialog-default",
+      "title": "New task dialog, default",
+      "file": "screens/task-composer-dialog-default.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Opened from the sidebar New task button or ⌘K. Esc closes and keeps the draft."
+    },
+    {
+      "id": "task-composer-dialog-error",
+      "title": "New task dialog, start failed",
+      "file": "screens/task-composer-dialog-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-sheet",
+      "title": "New task dialog, narrow sheet",
+      "file": "screens/task-composer-dialog-sheet.html",
+      "route": null,
+      "state": "default",
+      "viewport": 390,
+      "notes": "Below 640px the dialog becomes a full-screen sheet. Chips grow to 44px."
+    },
+    {
+      "id": "where-picker-default",
+      "title": "Where picker, default",
+      "file": "screens/where-picker-default.html",
+      "route": null,
+      "state": "default",
+      "viewport": 420,
+      "notes": "Long branch names are cut in the middle so both ends stay readable."
+    },
+    {
+      "id": "where-picker-empty",
+      "title": "Where picker, no repositories",
+      "file": "screens/where-picker-empty.html",
+      "route": null,
+      "state": "empty",
+      "viewport": 420
+    },
+    {
+      "id": "where-picker-loading",
+      "title": "Where picker, loading",
+      "file": "screens/where-picker-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 420
+    },
+    {
+      "id": "where-picker-sparse",
+      "title": "Where picker, one repo and no worktrees",
+      "file": "screens/where-picker-sparse.html",
+      "route": null,
+      "state": "sparse",
+      "viewport": 420
+    },
+    {
+      "id": "where-picker-dense",
+      "title": "Where picker, search results",
+      "file": "screens/where-picker-dense.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 420,
+      "notes": "Search filters repos and branches. Groups scroll inside the popover."
+    },
+    {
+      "id": "where-picker-error",
+      "title": "Where picker, branches failed",
+      "file": "screens/where-picker-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 420
+    },
+    {
+      "id": "where-picker-permission",
+      "title": "Where picker, unavailable repository",
+      "file": "screens/where-picker-permission.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 420
+    },
+    {
+      "id": "remove-worktree-confirm-default",
+      "title": "Remove worktree, confirm",
+      "file": "screens/remove-worktree-confirm-default.html",
+      "route": null,
+      "state": "default",
+      "viewport": 640,
+      "notes": "Cancel has default focus."
+    },
+    {
+      "id": "remove-worktree-confirm-loading",
+      "title": "Remove worktree, removing",
+      "file": "screens/remove-worktree-confirm-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 640
+    },
+    {
+      "id": "remove-worktree-confirm-error",
+      "title": "Remove worktree, failed",
+      "file": "screens/remove-worktree-confirm-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 640
+    },
+    {
+      "id": "remove-worktree-confirm-success",
+      "title": "Remove worktree, removed",
+      "file": "screens/remove-worktree-confirm-success.html",
+      "route": "/workspaces/:id",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "After removal the app goes to the main hub and confirms."
+    }
+  ]
+}

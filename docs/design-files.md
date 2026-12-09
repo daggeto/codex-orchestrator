@@ -1,68 +1,145 @@
 # Design files
 
-`feature` and `feature-lite` can follow a Pencil (`.pen`) design instead of having
-the UX agent design the experience. Pick the file when you start the task, and the
-UX agent turns it into a spec the architect plans from.
+`feature` and `feature-lite` can follow a design you prepared instead of having the
+UX agent invent one. There are three steps:
 
-## Choosing a file
+1. Write a brief with the design interviewer in the orchestrator.
+2. Design in Claude Desktop, which saves the result into a folder in the repo.
+3. Start a task and pick that folder.
 
-In the task composer, select `feature` or `feature-lite` and use **Design file**:
+The design is **direction, not source**. Agents take its hierarchy, content, copy
+and states, then build them with the project's own components, tokens and code
+patterns. They never copy the design's HTML or CSS.
 
-- **None** keeps the normal flow: the UX agent designs the experience.
-- The list shows `.pen` files in the selected checkout, tracked or untracked (ignored
-  files are skipped). Committing designs next to the code keeps them reviewable.
-- **Other .pen file…** accepts any absolute path, such as a file on your Desktop.
+## 1. Write the brief
 
-From the command line, pass the absolute path as a workflow input:
+Open a workspace and click **Design brief**, or use the "Write a design brief" link
+under the composer's Design field. Describe the feature in a sentence.
 
-```sh
-make task ARGS='"Build the home dashboard" --workflow feature -v design_file=/Users/me/Designs/home.pen'
+The interviewer is the `design-interviewer` agent profile, which you can edit on the
+Agents page. It reads the checkout first, so it doesn't ask about things the code
+already answers: your stack, components, tokens, fonts and nearby screens. It then
+asks one or two questions per turn about:
+
+- audience
+- the main job of each screen
+- the flow
+- real content
+- constraints
+- taste
+- what's out of scope
+
+When it has enough, the brief appears in the side column. You can rename the folder
+there. **Copy brief** copies the whole thing:
+
+- **Metadata:** project, checkout, branch, date and the absolute target folder.
+- **Working instructions for Claude Desktop:** design on a Design canvas, then export
+  once you approve it.
+- **Folder contract:** the format described below.
+- **Design sections:** problem, users and job, flow, screens with wireframes, a
+  states table, visual direction, accessibility, an "Avoid" list of generic AI
+  styling, success criteria, out of scope and assumptions.
+- **An export checklist.**
+
+The interview is saved in your browser for each workspace. **Start over** clears it.
+
+You can paste, drop or attach reference images (PNG, JPEG or WebP) in the
+interview, such as a screenshot of the current screen or a sketch. They use the
+same upload drafts as task attachments, so `attachments_enabled` must be on. The
+interviewer opens them on every turn. They are never bound to a task, so they
+expire after `attachment_draft_hours`, and later turns then note the missing image.
+
+When the repository has a design system, the interviewer reads it first and the
+brief tells Claude Desktop to follow it. See [Design system](design-system.md).
+
+## 2. Design in Claude Desktop
+
+Paste the brief into Claude Desktop. Once you approve the design, Claude Desktop
+writes it to `<checkout>/design/<slug>/`:
+
+```text
+design/<slug>/
+  design.json      manifest (required; how the orchestrator finds the folder)
+  BRIEF.md         the brief, verbatim
+  tokens.json      design intent: color, type, spacing and radius roles
+  screens/         one self-contained .html file per screen and state
+  assets/          images and icons the screens use (optional)
 ```
 
-The task stores the resolved absolute path. Submission fails if the file is missing,
-is not a `.pen` file, or the workflow does not read design files.
+`design.json` must have `"version": 1`, a `name`, and a non-empty `screens` list. In
+that list, each `file` must point to a file inside the folder:
+
+```json
+{"version": 1, "name": "Home dashboard", "slug": "home-dashboard", "brief": "BRIEF.md", "tokens": "tokens.json",
+ "screens": [{"id": "home-empty", "title": "Home, empty", "file": "screens/home-empty.html",
+              "route": "/", "state": "empty", "viewport": 1440}]}
+```
+
+Commit the folder with the code to keep the design reviewable. The orchestrator
+reads the filesystem, so an uncommitted design shows up in the composer too.
+
+## 3. Start a task with the design
+
+In the task composer, select `feature` or `feature-lite` and use **Design**:
+
+- **None** keeps the normal flow, where the UX agent designs the experience.
+- The list shows every folder under `design/` in the selected checkout that has a
+  `design.json`, with its name and screen count. Folders with an invalid manifest
+  can't be selected, and the reason is shown next to them.
+- **Other design folder…** accepts any absolute path.
+
+From the command line, pass the absolute folder path:
+
+```sh
+make task ARGS='"Build the home dashboard" --workflow feature -v design_file=/Users/me/project/design/home-dashboard'
+```
+
+Submission fails if the folder or its manifest is missing or invalid, or if the
+workflow doesn't read designs.
 
 ## What the agents do with it
 
-1. **UX brief.** The UX agent reads the file through the Pencil MCP server, finds the
-   frames that match the request and writes `design_spec`: frames, layout, components,
-   tokens with values, exact copy and the existing codebase component each element
-   maps to. It lists the states the design leaves out (loading, empty, error,
-   keyboard, focus) and fills them with existing patterns, marked as its decisions.
-   It flags conflicts instead of silently changing the design.
-2. **Plan and implementation.** The architect and implementer get `design_spec` as
-   text, so they never open the `.pen` file themselves.
-3. **UX review.** In `feature`, the advisory UX review also rates fidelity to the
-   named frames and lists visual differences to confirm in the browser.
+1. **UX brief.** The UX agent reads the manifest, brief, tokens and screens, then
+   writes `design_spec` in codebase terms:
+   - every screen and element mapped to an existing component or pattern, with
+     file:line evidence, or marked "new";
+   - every design token mapped to the nearest project token;
+   - the exact copy;
+   - the states the design leaves out, filled with existing patterns and marked as
+     its decisions.
 
-## Access and permissions
+   When the design conflicts with project patterns or accessibility, the project
+   wins and the agent lists the deviation.
+2. **Plan and implementation.** The architect and implementer only get
+   `design_spec`, never the folder. They're told to build with the components and
+   tokens it names, and not to copy markup, class names, inline styles or raw values.
+3. **UX review.** In `feature`, the advisory UX review rates fidelity to the design's
+   intent and the use of project components and tokens. Pixel parity is not the
+   goal. It flags any copied markup or raw values.
 
-Pencil access is granted per task, not stored in agent profiles. When a task starts
-with a design file, each role whose node reads `{{design_file}}` (in the built-in
-graphs, `feature-ux-designer` and `senior-ux-designer`) gets for that task only:
+## Access
 
-- the design-mode rules appended to its system prompt;
-- a dedicated `orch-pencil` MCP server with the save tool disabled;
-- Claude: `dontAsk` instead of plan mode, with these pre-approved: the three Pencil
-  tools, source reading (`Read`, `Grep`, `Glob`, `LS`) and read-only git commands
-  (`git diff`, `log`, `show`, `status`, `ls-files`). Anything else, such as edits
-  and other shell commands, is denied;
-- Codex: the same server limited to those three tools, approved without prompting.
+When a task starts with a design, each role whose node reads `{{design_file}}`
+gets the design-mode rules appended to its system prompt, for that task only. In
+the built-in graphs, those roles are `feature-ux-designer` and `senior-ux-designer`.
+Claude roles also get the folder as an extra readable directory, because tasks
+usually run in a worktree while the design sits in the main checkout. Codex's
+read-only sandbox can already read it. Saved agent profiles are not changed.
 
-Tasks without a design file, and other workflows using the same roles, run exactly
-as before. Edited agent profiles keep their edits.
-
-## Requirements
-
-- The Pen app must be running. The file does not need to be open.
-- Pen must be installed in `/Applications`; otherwise a task with a design file is
-  rejected at submission.
-- The prompt limits `execute` to reading calls; the tool itself can also edit, so
-  this rule relies on the prompt.
-- If Pencil is unavailable during the run, the UX node returns blocked and asks you
-  to start Pen.
-
-Graphs stored before this change are upgraded once at startup: their `ux`, `plan`,
-`implement` and `ux-review` nodes get the new prompts, and the earlier definition
-stays in the workflow revision history. Custom graphs can opt in by referencing
+Stored `feature` and `feature-lite` graphs that still have the earlier Pencil
+prompts are upgraded once at startup. Their `ux`, `plan`, `implement` and
+`ux-review` nodes get the new prompts, and the earlier definition stays in the
+workflow revision history. Custom graphs can opt in by referencing
 `{{design_file}}` in a node's instructions.
+
+## Where the interviewer's principles come from
+
+The interviewer's prompt and the brief distill widely used design guidance. No
+text is copied from these sources:
+
+- Anthropic's [frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design)
+  skill (Apache 2.0): grounding in the product, and avoiding generic AI styling.
+- Vercel's [Web Interface Guidelines](https://github.com/vercel-labs/web-interface-guidelines)
+  (MIT): states, forms, focus, targets, contrast and motion.
+- Interview structure ideas from [Impeccable](https://github.com/pbakaus/impeccable)
+  and designpowers' design-discovery skill.

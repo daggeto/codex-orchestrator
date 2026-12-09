@@ -9,6 +9,7 @@ import { useResource } from '../useResource';
 import { useWorkspaceMerge } from '../useWorkspaceMerge';
 import { Badge, statusVariant } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
+import { buttonVariants } from '../components/ui/primitives/button';
 import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
@@ -34,7 +35,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   const history = useResource<{ tasks: TaskRecord[]; next_cursor: string | null }>(`/api/workspaces/${workspaceId}/tasks${before ? `?before=${encodeURIComponent(before)}` : ''}`);
   if (!workspace) return <ResourceState error={!!error}>{error || (data ? 'Workspace not found' : 'Loading workspace…')}</ResourceState>;
   return <><PageHeader eyebrow={<Link to={`/repositories/${workspace.repository_id}`}>Repository</Link>} title={workspaceLabel(workspace)} description={<code>{workspace.path}</code>} actions={<><OpenTerminalButton workspaceId={workspace.workspace_id} title={workspaceLabel(workspace)}
-      disabled={workspace.available === false || ['archiving', 'archived'].includes(workspace.status)} /><Badge>{workspace.status}</Badge></>} />
+      disabled={workspace.available === false || ['archiving', 'archived'].includes(workspace.status)} />{workspace.status === 'active' && <Link className={buttonVariants()} to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Design brief</Link>}<Badge>{workspace.status}</Badge></>} />
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
     {workspace.status === 'active' && <TaskComposer key={workspace.workspace_id} workspace={workspace} stale={!!error} />}
     {workspace.branch && workspace.status !== 'archived' && <PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch} title="Pull request for this branch" />}

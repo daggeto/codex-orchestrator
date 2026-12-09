@@ -288,6 +288,30 @@ class AttachmentService:
                 result.append({**row, 'path': str(path)})
         return result
 
+    async def resolve_drafts(self, workspace_id, refs):
+        """Ready images from unsubmitted drafts, for stateless chats such as the design interview.
+
+        These drafts never bind to a task, so they expire on the usual draft
+        schedule. Files that are gone are skipped and the caller notes the gap."""
+        result = {}
+        if not refs:
+            return result
+        await self.check_storage()
+        for ref in refs:
+            draft = await self.store.one('SELECT * FROM attachment_drafts WHERE draft_id=?', (ref['draft_id'],))
+            if not draft or draft['workspace_id'] != workspace_id or draft['task_id']:
+                raise ValueError('Attachment draft belongs to another workspace or task')
+            for aid in identities(ref['attachment_ids']):
+                row = await self.store.one('SELECT * FROM attachments WHERE attachment_id=? AND draft_id=?', (aid, draft['draft_id']))
+                if not row or row['task_id']:
+                    raise ValueError(f'{aid}: attachment not found in this draft')
+                if row['state'] != 'ready' or not self.path(row['storage_key']).is_file():
+                    continue
+                if not row['width']:
+                    raise ValueError(f'{row["filename"]}: attach a PNG, JPEG or WebP image')
+                result[aid] = {**row, 'path': str(self.path(row['storage_key']))}
+        return result
+
     async def delete(self, aid):
         async with self.store.transaction() as db:
             row = await one(db, 'SELECT * FROM attachments WHERE attachment_id=?', (aid,))

@@ -158,14 +158,14 @@ class TaskService:
                 from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, grant_design_access, normalize_design_file
                 design_file = normalize_design_file(variables.get(DESIGN_FILE_VARIABLE))
                 if design_file != NO_DESIGN_FILE and not workflow.design_input:
-                    raise ValueError('This workflow does not read a design file; select feature or feature-lite')
+                    raise ValueError('This workflow does not read a design folder; select feature or feature-lite')
                 if workflow.design_input:
                     variables[DESIGN_FILE_VARIABLE] = design_file
                 if design_file != NO_DESIGN_FILE:
-                    # Only the roles whose nodes read the file, and only for this task.
+                    # Only the roles whose nodes read the folder, and only for this task.
                     for name in workflow.design_roles:
                         if name in settings['roles']:
-                            grant_design_access(settings['roles'][name])
+                            grant_design_access(settings['roles'][name], design_file)
                 if workflow.publication_policy == 'optional':
                     variables.setdefault('create_mr', False)
                 if workflow.publication_policy == 'required' and str(variables.get('create_mr', True)).lower() in {'false','0','no'}:

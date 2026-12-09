@@ -2,7 +2,7 @@ import { Checkbox } from './ui/primitives/checkbox';
 import { NativeSelect } from './ui/primitives/native-select';
 import { Input } from './ui/primitives/input';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { get, post, submissionIdentity, clearSubmissionIdentity } from '../api';
 import { Card } from './ui/Card';
 import { Badge } from './ui/Badge';
@@ -95,7 +95,7 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted }: 
   const designInput = kind === 'workflow' && !!selectedWorkflow?.design_input;
   const designFiles = useResource<{ files: DesignFile[] }>(designInput ? `/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/design-files` : null, 0);
   const designFile = !designInput ? '' : designChoice === OTHER_DESIGN_FILE ? designPath.trim() : designChoice;
-  const designReady = !designInput || designChoice !== OTHER_DESIGN_FILE || designFile.endsWith('.pen');
+  const designReady = !designInput || designChoice !== OTHER_DESIGN_FILE || designFile.startsWith('/');
   const ready = kind === 'workflow' ? !!selectedWorkflow && !workflows.error && designReady :
     (!role || !!roles.data?.roles.some(item => item.name === role) && !roles.error) &&
     (!recipe || !!recipes.data?.skills.some(item => item.name === recipe) && !recipes.error);
@@ -117,7 +117,7 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted }: 
   }
   return <Card className="task-composer"><div className="composer-heading"><div><h2>Start a task</h2><p className="resource-path">{workspace.path}</p></div><Badge>{workspace.kind === 'main' ? 'Main' : workspace.branch || 'Worktree'}</Badge></div>
     <div className="execution-summary"><span>Checkout: {workspace.kind !== 'main' ? 'Reuse selected worktree' : existingCheckout ? `Continue on ${branch}` : isolation === 'never' ? 'Use Main' : branch ? `New worktree from ${branch}` : isolation === 'always' ? 'New worktree' : 'Isolate when needed'}</span><span>{kind === 'agent' ? 'Agent conversation' : selectedWorkflow?.publication_policy === 'required' ? 'Publishes approved commits' : selectedWorkflow?.publication_policy === 'optional' && publish ? 'Create draft PR/MR' : 'PR/MR publication disabled'}</span></div>
-    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={draftKey} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !designReady ? 'Enter an absolute path to a .pen design file, or choose None.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
+    <Chat error={operation.current?.warning || ''} attachmentLocked={operation.unresolved} acceptedAttachmentDraft={operation.current?.status === 'accepted' ? operation.current.result?.attachment_draft_id : undefined} label="Start a task" draftKey={draftKey} messages={[]} attachmentContext={{ workspaceId: workspace.workspace_id }} submitLabel="Start task" disabled={stale || workspace.status !== 'active'} submitDisabled={!ready || !!operation.unresolved || recovering} submitReason={stale ? 'Workspace state is stale. Wait for fresh data before starting; your draft stays editable.' : !designReady ? 'Enter the absolute path of a design folder, or choose None.' : !ready ? 'Load valid settings for this execution mode before starting. Your draft stays editable.' : operation.unresolved ? 'A saved request needs reconciliation before another task can start.' : undefined}
       toolbar={<div className="composer-settings">
         <label>Execution<NativeSelect value={kind} onChange={event => setKind(event.target.value)}><option value="workflow">Workflow</option><option value="agent">Agent conversation</option></NativeSelect></label>
         {kind === 'workflow' ? <><label>Workflow<NativeSelect value={workflow} onChange={event => setWorkflow(event.target.value)}>
@@ -126,12 +126,12 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted }: 
           <p>Team: {selectedWorkflow?.required_roles.join(', ')}</p>
           {selectedWorkflow?.publication_policy === 'optional' && <label><Checkbox checked={publish} onCheckedChange={setPublish} />Create draft PR/MR</label>}
           {selectedWorkflow?.publication_policy === 'required' && <p>This workflow publishes the approved commits.</p>}
-          {designInput && <label>Design file<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
+          {designInput && <label>Design<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
             <option value="">None, UX agent designs it</option>
-            {designFiles.data?.files.map(item => <option key={item.path} value={item.path}>{item.label}</option>)}
-            <option value={OTHER_DESIGN_FILE}>Other .pen file…</option></NativeSelect></label>}
-          {designInput && designChoice === OTHER_DESIGN_FILE && <label>Design file path<Input value={designPath} placeholder="/Users/you/Designs/app.pen" onChange={event => setDesignPath(event.target.value)} /></label>}
-          {designInput && designFile && <p>The UX agent reads this design through Pen. Keep the Pen app running.</p>}</> : <>
+            {designFiles.data?.files.map(item => <option key={item.path} value={item.path} disabled={!!item.error}>{item.error ? `${item.label}: ${item.error}` : `${item.name} · ${item.screens} ${item.screens === 1 ? 'screen' : 'screens'} (${item.label})`}</option>)}
+            <option value={OTHER_DESIGN_FILE}>Other design folder…</option></NativeSelect></label>}
+          {designInput && designChoice === OTHER_DESIGN_FILE && <label>Design folder path<Input value={designPath} placeholder="/Users/you/project/design/home-dashboard" onChange={event => setDesignPath(event.target.value)} /></label>}
+          {designInput && <p>{designFile ? 'The UX agent uses this design as direction and maps it to the project\'s own components.' : 'No design yet? '}{!designFile && <Link to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Write a design brief</Link>}</p>}</> : <>
           <label>Role<NativeSelect value={role} onChange={event => {
             const next = roles.data?.roles.find(item => item.name === event.target.value);
             if ((next?.backend || 'codex') !== providerId) { setModel(''); setEffort(''); }
@@ -179,7 +179,7 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted }: 
     }}>{recovering ? 'Checking saved attempt…' : 'Check saved task attempt'}</Button>}
     {operation.current?.status === 'accepted' && operation.current.result?.task_id && <p role="status">Task accepted: <Button onClick={() => navigate(`/tasks/${encodeURIComponent(operation.current!.result!.task_id)}`)}>Open task</Button></p>}
     {!operation.durable && <p role="alert">Request storage is unavailable. Recovery works only while this page stays open.</p>}
-    {designInput && designFiles.error && <p role="alert" className="error">Design files: {designFiles.error} <Button onClick={designFiles.refresh}>Retry design files</Button></p>}
+    {designInput && designFiles.error && <p role="alert" className="error">Designs: {designFiles.error} <Button onClick={designFiles.refresh}>Retry designs</Button></p>}
     {([['Workflow definitions', workflows], ['Roles', roles], ['Recipes', recipes]] as const).map(([label, resource]) =>
       <div key={label}>{resource.loading && <p role="status">Loading {label.toLowerCase()}…</p>}{resource.error && <p role="alert" className="error">{label}: {resource.error} <Button onClick={resource.refresh}>Retry {label.toLowerCase()}</Button></p>}</div>)}
   </Card>;

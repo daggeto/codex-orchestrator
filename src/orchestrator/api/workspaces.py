@@ -55,13 +55,13 @@ async def detail(request):
 
 
 async def design_files(request):
-    """Pencil design files in the workspace checkout, for the task composer selector."""
+    """Design folders in the workspace checkout, for the task composer selector."""
     from orchestrator.design_files import discover_design_files
     record = await request.app['orch'].store.workspace_record(request.match_info['workspace_id'])
     if not record:
         raise LookupError('Workspace not found')
     root = Path(record['path'])
-    files = await discover_design_files(root) if root.is_dir() else []
+    files = await asyncio.to_thread(discover_design_files, root) if root.is_dir() else []
     return web.json_response({'files': files})
 
 

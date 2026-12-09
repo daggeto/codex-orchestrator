@@ -36,13 +36,14 @@ FEATURE_LITE_GRAPH = {
     'prepare_worktree': True,
     'nodes': [
         {'id': 'ux', 'label': 'MVP UX Brief', 'kind': 'agent', 'profile': 'senior-ux-designer',
-         'instructions': MVP_BRIEF + 'Design file: {{design_file}}\n\n'
+         'instructions': MVP_BRIEF + 'Design folder: {{design_file}}\n\n'
             'Own the user flow and experience criteria. '
             'For backend work describe relevant user impact without inventing UI work. '
-            'If a design file is named, work in design file mode: read it through the pencil tools, '
-            'treat it as the source of truth and put the frames, layout, components, tokens, copy '
-            'and their codebase mapping in design_spec. Otherwise set design_spec to '
-            '"No design file provided."' + MANUAL_ONLY,
+            'If a design folder is named, work in design folder mode: read it as direction, not '
+            'source, and put in design_spec, in codebase terms only, each screen and element mapped '
+            'to an existing component or pattern, design tokens mapped to project tokens, exact '
+            'copy and the states you added. Never include HTML or CSS from the design. Otherwise '
+            'set design_spec to "No design folder provided."' + MANUAL_ONLY,
          'allowed_statuses': ['done', 'blocked'],
          'outputs': ['user_flow', 'experience_criteria', 'design_spec'],
          # The brief shapes every later step, so it gets the deeper reasoning pass.
@@ -53,6 +54,8 @@ FEATURE_LITE_GRAPH = {
             'UX brief: {{ux.summary}}\nUser flow: {{ux.outputs.user_flow}}\n'
             'Experience criteria: {{ux.outputs.experience_criteria}}\n'
             'Design spec: {{ux.outputs.design_spec}}\n\n'
+            'Treat the design spec as direction: plan with the existing components, tokens and '
+            'patterns it maps to, never the design\'s own markup or raw values.\n\n'
             'Consolidate UX decisions into a feasible technical plan with contracts, '
             'data changes, essential safety constraints and manual acceptance steps. '
             'Respect the original request and identify any deviations.\n\n'
@@ -71,6 +74,9 @@ FEATURE_LITE_GRAPH = {
         {'id': 'implement', 'label': 'MVP Implementation', 'kind': 'agent', 'profile': 'implementer',
          'instructions': 'Implement the approved MVP slice in {{cwd}} using existing patterns.\n\n'
             'Request: {{task}}\n\nUX brief: {{ux.summary}}\nDesign spec:\n{{ux.outputs.design_spec}}\n\n'
+            'The design spec is direction: build it with the project\'s existing components, '
+            'tokens and code patterns. Do not copy markup, class names, inline styles or raw '
+            'colors and sizes from the design.\n\n'
             'Plan:\n{{plan.outputs.directions}}\n\n'
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
             'If this is a revision, address the developer\'s acceptance feedback first: {{acceptance.summary}}\n\n'

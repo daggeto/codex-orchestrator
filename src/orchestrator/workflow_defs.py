@@ -20,6 +20,7 @@ _INHERIT_MARKER = "workflow_fallbacks_inherit"
 _DESIGN_FILE_MARKER = "workflow_design_file_inputs"
 # Seeded nodes whose prompts and outputs changed when design file mode was added.
 _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
+_DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 
 
 class Conflict(Exception):
@@ -55,8 +56,9 @@ class WorkflowDefService:
         """Create each default graph once. A user edit or deletion is never overwritten."""
         from orchestrator.workflows.feature_graph import FEATURE_GRAPH
         from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
+        from orchestrator.workflows.design_system import DESIGN_SYSTEM_GRAPH
         from orchestrator.workflows.feedback import FEEDBACK_GRAPH
-        for default in (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH):
+        for default in (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, DESIGN_SYSTEM_GRAPH):
             name = default['name']
             if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
                 continue
@@ -127,8 +129,43 @@ class WorkflowDefService:
                     "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
                     (json.dumps(data), version, now(), row["name"]))
                 await self._revision(row["name"], version, data)
-                logger.info("Workflow %s now reads an optional Pencil design file", row["name"])
+                logger.info("Workflow %s now reads an optional design input", row["name"])
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_FILE_MARKER, now()))
+        await self.reload()
+
+    async def adopt_design_folder_inputs(self) -> None:
+        """Once, move stored feature graphs from Pencil files to design folders.
+
+        Only graphs that still carry the Pencil prompts change: their design nodes
+        get the current seed's instructions and outputs, where the node still uses
+        the seeded profile. Graphs without Pencil prompts are left alone. The
+        previous definition stays in the revision history."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_DESIGN_FOLDER_MARKER,)):
+            return
+        from orchestrator.workflows.feature_graph import FEATURE_GRAPH
+        from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
+        for seed in (FEATURE_GRAPH, FEATURE_LITE_GRAPH):
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (seed["name"],))
+            if not row:
+                continue
+            data = row["definition"]
+            if not any("pencil" in (node.get("instructions") or "").lower() for node in data.get("nodes", [])):
+                continue
+            seeded = {node["id"]: node for node in seed["nodes"]}
+            changed = False
+            for node in data.get("nodes", []):
+                source = seeded.get(node.get("id"))
+                if node.get("id") in _DESIGN_FILE_NODES and source and node.get("profile") == source["profile"]:
+                    node["instructions"], node["outputs"] = source["instructions"], list(source["outputs"])
+                    changed = True
+            if changed and not self.check(data)[1]:
+                version = row["version"] + 1
+                await self.store.write(
+                    "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                    (json.dumps(data), version, now(), row["name"]))
+                await self._revision(row["name"], version, data)
+                logger.info("Workflow %s now reads design folders instead of Pencil files", row["name"])
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_FOLDER_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:

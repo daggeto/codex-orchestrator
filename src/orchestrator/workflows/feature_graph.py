@@ -26,17 +26,18 @@ FEATURE_GRAPH = {
     'nodes': [
         {'id': 'ux', 'label': 'UX Brief', 'kind': 'agent', 'profile': 'feature-ux-designer',
          'instructions': 'Plan the user experience before technical planning.\n\n'
-            'Request: {{task}}\nCheckout: {{cwd}}\nDesign file: {{design_file}}\n\n'
+            'Request: {{task}}\nCheckout: {{cwd}}\nDesign folder: {{design_file}}\n\n'
             'Trace the affected screens and the API response shapes they render. Define the smallest '
             'practical user flow, its states and recovery, accessibility, and numbered observable UX '
             'acceptance criteria with file:line evidence. Separate source findings from assumptions. '
             'For backend-only work, give a brief applicability assessment and user impact without '
             'inventing UI work.\n\n'
-            'If a design file is named, work in design file mode: read it through the Pencil tools, '
-            'treat it as the source of truth, put the spec the architect needs in design_spec '
-            '(frames, layout, components, tokens, copy and their codebase mapping), and list the '
-            'states and behaviors you added where the design is silent. Otherwise set design_spec '
-            'to "No design file provided."' + NO_EDITS,
+            'If a design folder is named, work in design folder mode: read it as direction, not '
+            'source. Put the spec the architect needs in design_spec in codebase terms only: each '
+            'screen and element mapped to an existing component or pattern (file:line), design '
+            'tokens mapped to existing project tokens, exact copy, and the states and behaviors you '
+            'added where the design is silent. Never include HTML or CSS from the design. Otherwise '
+            'set design_spec to "No design folder provided."' + NO_EDITS,
          'allowed_statuses': ['done', 'blocked'],
          'outputs': ['user_flow', 'experience_criteria', 'design_spec'],
          'position': {'x': 40.0, 'y': 40.0}},
@@ -46,8 +47,9 @@ FEATURE_GRAPH = {
             'UX brief: {{ux.summary}}\nUser flow: {{ux.outputs.user_flow}}\n'
             'UX criteria: {{ux.outputs.experience_criteria}}\n'
             'Design spec: {{ux.outputs.design_spec}}\n\n'
-            'When a design spec is provided, plan to match it: name the components, tokens and '
-            'styles each frame maps to, and treat design deviations like request deviations.\n\n'
+            'When a design spec is provided, treat it as direction: plan with the existing '
+            'components, tokens and patterns it maps to, never recreate the design\'s markup or '
+            'raw values, and treat design deviations like request deviations.\n\n'
             'Specify files, data models, API and protocol contracts, ownership, persistence, security '
             'and concurrency invariants. Trace every affected entry point, including continuation, '
             'restart, archive, cleanup and legacy paths. Verify external contracts from installed '
@@ -75,6 +77,9 @@ FEATURE_GRAPH = {
             'Request: {{task}}\n\nUX brief: {{ux.summary}}\n'
             'UX criteria:\n{{ux.outputs.experience_criteria}}\n\n'
             'Design spec:\n{{ux.outputs.design_spec}}\n\n'
+            'The design spec is direction: build it with the project\'s existing components, '
+            'tokens and code patterns it names. Do not copy markup, class names, inline styles or '
+            'raw colors and sizes from the design.\n\n'
             'Plan:\n{{plan.outputs.directions}}\n\n'
             'Technical acceptance criteria:\n{{plan.outputs.acceptance_criteria}}' + REVISION + '\n\n'
             'Resolve each finding\'s underlying invariant, not just its reported symptom. Map acceptance '
@@ -130,11 +135,13 @@ FEATURE_GRAPH = {
          'position': {'x': 1540.0, 'y': 40.0}},
         {'id': 'ux-review', 'label': 'UX Review (Advisory)', 'kind': 'agent', 'profile': 'feature-ux-designer',
          'instructions': 'Write one advisory UX review of the approved, checked implementation.\n\n'
-            'Request: {{task}}\nDesign file: {{design_file}}\n'
+            'Request: {{task}}\nDesign folder: {{design_file}}\n'
             'UX criteria:\n{{ux.outputs.experience_criteria}}\n\n'
             'Design spec:\n{{ux.outputs.design_spec}}\n\n'
-            'When a design file is named, also rate fidelity to the frames in the design spec and '
-            'list visual differences the developer should confirm in the browser.\n\n'
+            'When a design folder is named, also rate fidelity to the design\'s intent (hierarchy, '
+            'content, copy, states) and the use of project components and tokens, not pixel '
+            'parity. Flag markup or raw values copied from the design, and list visual differences '
+            'the developer should confirm in the browser.\n\n'
             'Start from git diff --stat {{task_baseline}}..HEAD in {{cwd}}, then read only the UI files '
             'and API types the criteria concern. Rate every criterion as met, partly met or not met '
             'with file:line evidence. List remaining issues as prioritized follow-ups with the fix, and '

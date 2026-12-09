@@ -52,10 +52,35 @@ export interface ProfileRevision { version: number; source: string; created_at: 
 export interface WorkflowDefinition {
   name: string; description: string; steps: string[]; required_roles: string[];
   publication_policy: 'none' | 'optional' | 'required';
-  /** True when the workflow's UX agent can read a Pencil (.pen) design file. */
+  /** True when the workflow's UX agent can read a design folder (design/<slug>/). */
   design_input?: boolean;
 }
-export interface DesignFile { path: string; label: string }
+/** A design folder in the checkout. `error` explains why an invalid one cannot be picked. */
+export interface DesignFile { path: string; label: string; name: string; screens: number; updated: string; error?: string }
+export interface DesignBrief { name: string; slug: string; folder: string; exists: boolean; markdown: string; body: string }
+export interface DesignMessage {
+  role: 'user' | 'assistant'; content: string; error?: boolean;
+  attachments?: AttachmentSubmission; files?: { attachment_id: string; filename: string }[];
+}
+export interface DesignInterviewReply { reply: string; brief: DesignBrief | null; design_system: { title: string; path: string } | null }
+export interface DesignToken { name: string; value?: string | Record<string, string>; usage?: string }
+export interface DesignTypeStyle { name: string; fontSize?: string; lineHeight?: string; fontWeight?: string | number; family?: string; group?: string; usage?: string }
+export interface DesignSystemDoc { id: string; title: string; path: string; markdown: string }
+export interface DesignSystemComponent { name: string; path: string; markdown: string; preview: boolean }
+export interface DesignSystem {
+  title: string; path: string; manifest: string | null; error?: string;
+  last_change: { by?: string; at?: string; via?: string; note?: string } | null;
+  summary: { text: string; principles: string[] };
+  docs: DesignSystemDoc[]; components: DesignSystemComponent[];
+  tokens: { themes?: { id: string; name?: string }[]; color?: DesignToken[]; families?: Record<string, string>; type?: DesignTypeStyle[];
+    spacing?: DesignToken[]; radius?: DesignToken[]; shadow?: DesignToken[]; size?: DesignToken[] };
+  counts: { colors: number; type: number; components: number; docs: number };
+}
+export interface DesignSystemTask { task_id: string; title: string; status: string; phase: string; workspace_id: string; created_at: string }
+export interface DesignSystemResponse {
+  design_system: DesignSystem | null; tasks: DesignSystemTask[]; available: boolean;
+  preview: { workspace_id: string; branch?: string; path: string } | null;
+}
 export interface ChatMessage { id: string; role: 'user' | 'assistant' | 'system'; content: string }
 export interface TaskSubmission {
   run_id: string; workflow: string;

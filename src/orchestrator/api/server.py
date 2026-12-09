@@ -14,7 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from orchestrator.core import Orchestrator
-from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, usage, terminal, github
+from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, design, usage, terminal, github
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ def create_app(orch: Orchestrator) -> web.Application:
     profiles.register(app)
     workflow_defs.register(app)
     builder.register(app)
+    design.register(app)
     usage.register(app)
     terminal.register(app)
     github.register(app)

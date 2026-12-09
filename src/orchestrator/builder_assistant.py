@@ -123,17 +123,32 @@ def _clean_messages(raw: Any) -> list[dict[str, str]]:
     return messages
 
 
-def _command(provider: str, model: str | None, effort: str | None, system: str, prompt: str, out: Path) -> list[str]:
+def _command(provider: str, model: str | None, effort: str | None, system: str, prompt: str, out: Path,
+             tools: str = "", images: list[str] | None = None) -> list[str]:
+    """One headless CLI turn. ``tools`` lists Claude's read tools; empty means none.
+
+    ``images`` are absolute paths outside the checkout. Claude gets Read
+    permission for exactly those files (the prompt asks it to open them); Codex
+    attaches them to the prompt. Codex always runs read-only in the process's
+    working directory."""
+    images = images or []
     if provider == "claude":
         binary = shutil.which("claude") or "claude"
         # --bare ignores the OAuth/keychain login, so use it only with an API key.
         bare = ["--bare"] if os.environ.get("ANTHROPIC_API_KEY") else []
         cmd = [binary, *bare, "--print", "--output-format", "json", "--no-session-persistence",
-               "--tools", "", "--system-prompt", system]
+               "--tools", tools, "--system-prompt", system]
+        if tools:
+            cmd += ["--allowedTools", tools]
         if model:
             cmd += ["--model", model]
         if effort:
             cmd += ["--effort", effort]
+        if images:
+            # Same exact-file rule format the Claude agent uses for task attachments.
+            cmd += ["--settings", json.dumps({"permissions": {"allow": [
+                "Read(/" + "".join(("\\" + char) if char in "\\*?[]!" else char for char in path) + ")"
+                for path in images]}})]
         return cmd + [prompt]
     if provider == "codex":
         binary = shutil.which("codex") or "codex"
@@ -143,9 +158,12 @@ def _command(provider: str, model: str | None, effort: str | None, system: str, 
             cmd += ["-m", model]
         if effort:
             cmd += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
+        for path in images:
+            cmd += ["-i", path]
         # codex exec has no system prompt flag; the instructions lead the prompt.
-        return cmd + [f"<instructions>\n{system}\n</instructions>\n\n{prompt}"]
-    raise AssistantError(f"The builder assistant does not support provider '{provider}' yet")
+        # "--" stops the multi-value --image option from taking the prompt.
+        return cmd + ["--", f"<instructions>\n{system}\n</instructions>\n\n{prompt}"]
+    raise AssistantError(f"The assistant does not support provider '{provider}' yet")
 
 
 async def _run(cmd: list[str], cwd: str) -> tuple[int, str, str]:
