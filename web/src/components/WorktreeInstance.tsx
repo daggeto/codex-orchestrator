@@ -11,6 +11,10 @@ interface Instance {
   log_path?: string;
 }
 
+export function useWorktreeInstance(workspaceId: string, enabled = true) {
+  return useResource<Instance>(enabled ? `/api/workspaces/${encodeURIComponent(workspaceId)}/instance` : null);
+}
+
 function errorText(reason: unknown, stop: boolean): string {
   const name = (reason as { name?: string })?.name;
   if (name === 'TimeoutError' || name === 'AbortError') {
@@ -22,9 +26,10 @@ function errorText(reason: unknown, stop: boolean): string {
   return stop ? "Couldn't stop the test instance." : "Couldn't start the test instance.";
 }
 
-export function WorktreeInstance({ workspaceId, disabled }: { workspaceId: string; disabled: boolean }) {
+export function WorktreeInstance({ workspaceId, disabled, resource: supplied }: { workspaceId: string; disabled: boolean; resource?: ReturnType<typeof useWorktreeInstance> }) {
   const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/instance`;
-  const resource = useResource<Instance>(path);
+  const fallback = useWorktreeInstance(workspaceId, !supplied);
+  const resource = supplied || fallback;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function act(stop: boolean) {
