@@ -14,6 +14,8 @@ import time
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
+from orchestrator.tasks import Conflict
+
 
 def free_port():
     with socket.socket() as sock:
@@ -52,6 +54,7 @@ class Instances:
     def __init__(self, orch):
         self.orch = orch
         self.items = {}
+        self.starting = set()
         self.lock = asyncio.Lock()
 
     def status(self, wid):
@@ -87,7 +90,6 @@ class Instances:
     async def start(self, wid):
         if self.status(wid)['state'] == 'running':
             return self.status(wid)
-        await self.stop(wid)
         workspace = await self.orch.store.workspace_record(wid)
         if not workspace:
             raise LookupError('Workspace not found')
@@ -101,51 +103,62 @@ class Instances:
         if not vite.is_file():
             raise ValueError(f'Install frontend dependencies in {root} with make web-install, then retry.')
         node = await node_runtime()
-        python = root / '.venv/bin/python'
-        if not python.is_file():
-            python = Path(sys.executable)
-        directory = Path(tempfile.mkdtemp(prefix='orch-test-'))
-        api_port = free_port()
-        web_port = free_port()
-        while web_port == api_port:
+        async with self.lock:
+            workspace = await self.orch.store.workspace_record(wid)
+            if not workspace:
+                raise LookupError('Workspace not found')
+            if workspace['kind'] != 'worktree' or workspace['status'] != 'active':
+                raise ValueError('Choose an active worktree to start a test instance.')
+            await self.stop(wid)
+            python = root / '.venv/bin/python'
+            if not python.is_file():
+                python = Path(sys.executable)
+            directory = Path(tempfile.mkdtemp(prefix='orch-test-'))
+            api_port = free_port()
             web_port = free_port()
-        url = f'http://127.0.0.1:{web_port}'
-        config = directory / 'config.toml'
-        config.write_text('\n'.join(f'{key} = {json.dumps(value)}' for key, value in {
-            'data_dir': str(directory / 'data'), 'project_dir': str(root),
-            'roles_dir': str(root / 'roles'), 'workflows_dir': str(root / 'workflows'),
-            'api_host': '127.0.0.1', 'browser_origins': [url],
-        }.items()))
-        # Load this checkout's styling/aliases, replacing its live API proxy and
-        # removing the Vite plugin that controls the primary backend.
-        vite_config = directory / 'vite.config.mjs'
-        vite_config.write_text(
-            f'import original from {json.dumps(str(frontend / "vite.config.ts"))};\n'
-            'export default async (env) => {\n'
-            'const config = await (typeof original === "function" ? original(env) : original);\n'
-            f'const target = "http://127.0.0.1:{api_port}";\n'
-            'async function clean(entries) { entries = await entries; if (Array.isArray(entries)) return (await Promise.all(entries.map(clean))).flat(Infinity);\n'
-            'return entries && entries.name !== "local-backend-controls" ? [entries] : []; }\n'
-            'return {...config, plugins: [...await clean(config.plugins), {name: "isolated-test-controls", enforce: "pre",\n'
-            'configureServer(server) { server.middlewares.use((req,res,next) => {\n'
-            'if (req.url?.split("?")[0] !== "/__backend") return next();\n'
-            'res.writeHead(403); res.end("Manage this instance from its worktree page."); }); }}],\n'
-            f'root: {json.dumps(str(frontend))}, cacheDir: {json.dumps(str(directory / "vite-cache"))},\n'
-            f'server: {{host: "127.0.0.1", port: {web_port}, strictPort: true,\n'
-            'proxy: {"/api": {target, changeOrigin: true}, "/health": {target, changeOrigin: true}}}}; };\n')
-        item = {'directory': directory, 'url': url, 'processes': [], 'ready': False}
-        self.items[wid] = item
-        env = {**os.environ, 'PYTHONPATH': str(root / 'src'),
-               'PATH': str(Path(node).parent) + os.pathsep + os.environ.get('PATH', '')}
+            while web_port == api_port:
+                web_port = free_port()
+            url = f'http://127.0.0.1:{web_port}'
+            config = directory / 'config.toml'
+            config.write_text('\n'.join(f'{key} = {json.dumps(value)}' for key, value in {
+                'data_dir': str(directory / 'data'), 'project_dir': str(root),
+                'roles_dir': str(root / 'roles'), 'workflows_dir': str(root / 'workflows'),
+                'api_host': '127.0.0.1', 'browser_origins': [url],
+            }.items()))
+            # Load this checkout's styling/aliases, replacing its live API proxy and
+            # removing the Vite plugin that controls the primary backend.
+            vite_config = directory / 'vite.config.mjs'
+            vite_config.write_text(
+                f'import original from {json.dumps(str(frontend / "vite.config.ts"))};\n'
+                'export default async (env) => {\n'
+                'const config = await (typeof original === "function" ? original(env) : original);\n'
+                f'const target = "http://127.0.0.1:{api_port}";\n'
+                'async function clean(entries) { entries = await entries; if (Array.isArray(entries)) return (await Promise.all(entries.map(clean))).flat(Infinity);\n'
+                'return entries && entries.name !== "local-backend-controls" ? [entries] : []; }\n'
+                'return {...config, plugins: [...await clean(config.plugins), {name: "isolated-test-controls", enforce: "pre",\n'
+                'configureServer(server) { server.middlewares.use((req,res,next) => {\n'
+                'if (req.url?.split("?")[0] !== "/__backend") return next();\n'
+                'res.writeHead(403); res.end("Manage this instance from its worktree page."); }); }}],\n'
+                f'root: {json.dumps(str(frontend))}, cacheDir: {json.dumps(str(directory / "vite-cache"))},\n'
+                f'server: {{host: "127.0.0.1", port: {web_port}, strictPort: true,\n'
+                'proxy: {"/api": {target, changeOrigin: true}, "/health": {target, changeOrigin: true}}}}; };\n')
+            item = {'directory': directory, 'url': url, 'processes': [], 'ready': False}
+            self.items[wid] = item
+            env = {**os.environ, 'PYTHONPATH': str(root / 'src'),
+                   'PATH': str(Path(node).parent) + os.pathsep + os.environ.get('PATH', '')}
+            try:
+                with (directory / 'instance.log').open('ab') as output:
+                    for command in (
+                        [str(python), '-m', 'orchestrator', '--config', str(config), 'start', '--api-port', str(api_port)],
+                        [node, str(vite), '--config', str(vite_config)],
+                    ):
+                        item['processes'].append(await asyncio.create_subprocess_exec(
+                            *command, cwd=root, env=env, stdin=asyncio.subprocess.DEVNULL,
+                            stdout=output, stderr=output, start_new_session=True))
+            except BaseException:
+                await self.stop(wid)
+                raise
         try:
-            with (directory / 'instance.log').open('ab') as output:
-                for command in (
-                    [str(python), '-m', 'orchestrator', '--config', str(config), 'start', '--api-port', str(api_port)],
-                    [node, str(vite), '--config', str(vite_config)],
-                ):
-                    item['processes'].append(await asyncio.create_subprocess_exec(
-                        *command, cwd=root, env=env, stdin=asyncio.subprocess.DEVNULL,
-                        stdout=output, stderr=output, start_new_session=True))
             async with ClientSession(timeout=ClientTimeout(total=1)) as session:
                 deadline = time.monotonic() + 25
                 while time.monotonic() < deadline:
@@ -167,7 +180,9 @@ class Instances:
                 detail = log.read().decode(errors='replace').strip()
             raise RuntimeError(f'Test instance did not start. {detail}\nFull log: {log_path}')
         except BaseException:
-            await self.stop(wid)
+            async with self.lock:
+                if self.items.get(wid) is item:
+                    await self.stop(wid)
             raise
 
 
@@ -176,13 +191,17 @@ async def instance(request):
     wid = request.match_info['workspace_id']
     if request.method == 'GET':
         return web.json_response(service.status(wid))
-    async with service.lock:
-        async with service.orch.workspaces.lock(wid):
-            if request.method == 'DELETE':
-                await service.stop(wid)
-            else:
-                return web.json_response(await service.start(wid))
-            return web.json_response(service.status(wid))
+    if request.method == 'DELETE':
+        async with service.lock:
+            await service.stop(wid)
+        return web.json_response(service.status(wid))
+    if wid in service.starting:
+        raise Conflict('A test instance is already starting for this worktree. Wait for it to finish, then refresh.')
+    service.starting.add(wid)
+    try:
+        return web.json_response(await service.start(wid))
+    finally:
+        service.starting.discard(wid)
 
 
 def register(app):

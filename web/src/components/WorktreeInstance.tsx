@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { post } from '../api';
+import { post, send } from '../api';
 import { useResource } from '../useResource';
 import { Button } from './ui/Button';
 import { ResourceState } from './ui/ResourceState';
@@ -9,6 +9,17 @@ interface Instance {
   url?: string;
   data_dir?: string;
   log_path?: string;
+}
+
+function errorText(reason: unknown, stop: boolean): string {
+  const name = (reason as { name?: string })?.name;
+  if (name === 'TimeoutError' || name === 'AbortError') {
+    return stop
+      ? "Stopping the test instance didn't finish within 60 seconds. Check the status below before trying again."
+      : "The test instance didn't respond within 60 seconds. Check the status and log below before trying again.";
+  }
+  if (reason instanceof Error && reason.message) return reason.message;
+  return stop ? "Couldn't stop the test instance." : "Couldn't start the test instance.";
 }
 
 export function WorktreeInstance({ workspaceId, disabled }: { workspaceId: string; disabled: boolean }) {
@@ -21,13 +32,11 @@ export function WorktreeInstance({ workspaceId, disabled }: { workspaceId: strin
     setError('');
     try {
       if (stop) {
-        const response = await fetch(path, { method: 'DELETE', signal: AbortSignal.timeout(60000) });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not stop the test instance.');
+        await send<Instance>('DELETE', path, undefined, 60000);
       } else {
         await post<Instance>(path, {}, 60000);
       }
-    } catch (reason) { setError(String(reason)); }
+    } catch (reason) { setError(errorText(reason, stop)); }
     finally { setBusy(false); resource.refresh(); }
   }
   const running = resource.data?.state === 'running';
