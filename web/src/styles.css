@@ -119,7 +119,7 @@ p.error[role=alert], div.error[role=alert] { padding: var(--space-2) var(--space
 .workflow-timeline small { display: block; margin-top: 8px; }
 .step-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .pending-prompt { max-height: min(60vh, 640px); overflow: auto; margin: 12px 0 16px; padding: 16px 20px; background: var(--background); border: 1px solid var(--border); border-radius: 10px; font-size: 0.95rem; }
-.pending-prompt .message-content { line-height: 1.6; max-width: 75ch; }
+.pending-prompt .message-content { line-height: 1.6; }
 .pending-prompt .message-content :is(h1, h2, h3, h4) { color: inherit; font-size: 1rem; margin: 1.2em 0 0.4em; }
 .pending-prompt .message-content > :first-child { margin-top: 0; }
 .pending-prompt .message-content :is(ul, ol) { padding-left: 1.4em; }
@@ -309,13 +309,13 @@ p.error[role=alert], div.error[role=alert] { padding: var(--space-2) var(--space
 
 .task-context, .resource-list li, .page-header { overflow-wrap: anywhere; }
 
-.plan-document { max-width: 85ch; line-height: 1.7; overflow-wrap: anywhere; }
+.plan-document { line-height: 1.7; overflow-wrap: anywhere; }
 .plan-section { border-bottom: 1px solid var(--border); padding: 12px 0; }
 .plan-section > .disclosure-trigger { cursor: pointer; list-style: none; border-radius: 4px; }
 .plan-section > .disclosure-trigger::-webkit-details-marker { display: none; }
 .plan-section > .disclosure-trigger:focus-visible { outline: 2px solid var(--interactive); outline-offset: 2px; }
-.plan-section-title { display: block; font-weight: 600; }
-.plan-section-preview { display: block; margin-top: 4px; font-size: 14px; }
+.plan-section-title { display: block; max-width: var(--measure-prose); font-weight: 600; }
+.plan-section-preview { display: block; max-width: var(--measure-prose); margin-top: 4px; font-size: 14px; }
 .plan-section-preview strong { color: var(--muted-foreground); font-weight: 500; }
 .plan-section-toggle { display: inline-block; color: var(--interactive-fg); font-size: 13px; margin-top: 6px; text-decoration: underline; }
 .plan-read-less, .plan-section[open] > summary .plan-read-more { display: none; }
@@ -704,7 +704,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .task-status-block { padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
 .task-status-block .task-next, .task-status-block .task-cause, .task-status-block .task-fix { flex-basis: 100%; margin: 4px 0; }
 .task-status-block > .button { margin-top: 12px; }
-.review-reader { max-width: 76ch; max-height: none; overflow-wrap: anywhere; }
+.review-reader { max-height: none; overflow-wrap: anywhere; }
 .review-reader .message-content { max-height: none; }
 
 /* Embedded terminal panel. */
@@ -781,7 +781,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .approval-panel-meta { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
 .approval-panel > * { margin-block: 0; }
 .approval-panel > * + * { margin-top: var(--space-3); }
-.approval-panel .pending-prompt, .approval-panel .review-reader, .approval-panel .plan-document { max-width: 75ch; max-height: 60vh; overflow-y: auto; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.approval-panel .pending-prompt, .approval-panel .review-reader, .approval-panel .plan-document { max-height: 60vh; overflow-y: auto; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .approval-panel-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 .approval-panel-actions .button.primary { order: 1; }
 .approval-panel pre, .approval-panel table { display: block; max-width: 100%; overflow-x: auto; }
@@ -883,8 +883,9 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 
 /* Task page: main column for what to do now, side column for facts and history */
 .task-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; margin-top: var(--space-4); }
-.task-main { display: grid; gap: var(--space-4); min-width: 0; max-width: var(--reading-max); }
+.task-main { display: grid; gap: var(--space-4); min-width: 0; }
 .task-main > * { margin-block: 0; }
+.task-main :not(.assistant-message) > .message-content > :is(p, ul, ol, dl, blockquote, h1, h2, h3, h4, h5, h6) { max-width: var(--measure-prose); }
 .task-side { display: grid; gap: var(--space-4); min-width: 0; position: sticky; top: 64px; max-height: calc(100dvh - 80px); overflow-y: auto; }
 .task-side > .card { margin: 0; padding: var(--space-4); }
 .task-side h2 { margin: 0 0 var(--space-3); font-size: 15px; line-height: 22px; font-weight: 600; }
