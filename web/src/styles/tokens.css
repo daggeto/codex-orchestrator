@@ -13,7 +13,7 @@
   --space-0-5: 2px; --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-8: 48px;
   --radius: .5rem;
   --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px; --radius-full: 999px;
-  --sidebar-width: 248px; --content-max: 1600px; --reading-max: 960px;
+  --sidebar-width: 248px; --content-max: 1600px; --reading-max: 960px; --measure-prose: 75ch;
   --row-height: 36px; --control-height: 32px; --control-height-sm: 28px; --icon-size: 16px;
   --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
