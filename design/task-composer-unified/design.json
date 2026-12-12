@@ -1,0 +1,350 @@
+{
+  "version": 1,
+  "name": "Unified task composer",
+  "slug": "task-composer-unified",
+  "created": "2026-12-10T21:00:14+02:00",
+  "brief": "BRIEF.md",
+  "tokens": "tokens.json",
+  "screens": [
+    {
+      "id": "task-composer-default",
+      "title": "Task composer, default",
+      "file": "screens/task-composer-default.html",
+      "route": "/workspaces/:id",
+      "state": "default",
+      "viewport": 1008,
+      "notes": "Hub width (reading-max 960). Two attachments, one option changed."
+    },
+    {
+      "id": "task-composer-default-640",
+      "title": "Task composer, default at 640px",
+      "file": "screens/task-composer-default-640.html",
+      "route": null,
+      "state": "default",
+      "viewport": 688,
+      "notes": "Composer at 640px. The sentence wraps to two lines."
+    },
+    {
+      "id": "task-composer-empty",
+      "title": "Task composer, empty",
+      "file": "screens/task-composer-empty.html",
+      "route": "/workspaces/:id",
+      "state": "empty",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-loading",
+      "title": "Task composer, loading chips",
+      "file": "screens/task-composer-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 1008,
+      "notes": "Shown after 300ms. Typing is never blocked."
+    },
+    {
+      "id": "task-composer-loading-submitting",
+      "title": "Task composer, starting",
+      "file": "screens/task-composer-loading-submitting.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 1008,
+      "notes": "Start task becomes Starting… at the same width; the prompt is read-only."
+    },
+    {
+      "id": "task-composer-sparse",
+      "title": "Task composer, one-line prompt",
+      "file": "screens/task-composer-sparse.html",
+      "route": null,
+      "state": "sparse",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-dense",
+      "title": "Task composer, long prompt and many attachments",
+      "file": "screens/task-composer-dense.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 1008,
+      "notes": "12-line prompt scrolls. 10 attachments wrap, then scroll. Single agent mode."
+    },
+    {
+      "id": "task-composer-error",
+      "title": "Task composer, empty prompt on submit",
+      "file": "screens/task-composer-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008,
+      "notes": "Focus returns to the prompt."
+    },
+    {
+      "id": "task-composer-error-start",
+      "title": "Task composer, start failed",
+      "file": "screens/task-composer-error-start.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008,
+      "notes": "Focus moves to the notice. Nothing the user entered is lost."
+    },
+    {
+      "id": "task-composer-error-chips",
+      "title": "Task composer, workflows unavailable and failed upload",
+      "file": "screens/task-composer-error-chips.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008,
+      "notes": "Failures stay in the chip they affect."
+    },
+    {
+      "id": "task-composer-error-reconcile",
+      "title": "Task composer, saved request needs reconciliation",
+      "file": "screens/task-composer-error-reconcile.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-success",
+      "title": "Task composer, task started",
+      "file": "screens/task-composer-success.html",
+      "route": "/workspaces/:id",
+      "state": "success",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-permission",
+      "title": "Task composer, workspace not active",
+      "file": "screens/task-composer-permission.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-permission-attachments",
+      "title": "Task composer, attachments unavailable",
+      "file": "screens/task-composer-permission-attachments.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-permission-stale",
+      "title": "Task composer, workspace data is stale",
+      "file": "screens/task-composer-permission-stale.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-permission-storage",
+      "title": "Task composer, request storage unavailable",
+      "file": "screens/task-composer-permission-storage.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-permission-memory",
+      "title": "Task composer, files held in memory",
+      "file": "screens/task-composer-permission-memory.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-default-drag",
+      "title": "Task composer, dragging files over",
+      "file": "screens/task-composer-default-drag.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-default-workflow-menu",
+      "title": "Task composer, workflow menu open",
+      "file": "screens/task-composer-default-workflow-menu.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008,
+      "notes": "Menu opens below the chip; it flips above when there's no room."
+    },
+    {
+      "id": "task-composer-default-checkout-menu",
+      "title": "Task composer, checkout menu open",
+      "file": "screens/task-composer-default-checkout-menu.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-default-pr-fixed",
+      "title": "Task composer, PR fixed by workflow",
+      "file": "screens/task-composer-default-pr-fixed.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-default-worktree",
+      "title": "Task composer, in a worktree",
+      "file": "screens/task-composer-default-worktree.html",
+      "route": "/workspaces/:id",
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-default-role-menu",
+      "title": "Task composer, single agent role menu",
+      "file": "screens/task-composer-default-role-menu.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-empty",
+      "title": "Options, all at defaults",
+      "file": "screens/task-composer-options-empty.html",
+      "route": null,
+      "state": "empty",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-default",
+      "title": "Options, branch chosen",
+      "file": "screens/task-composer-options-default.html",
+      "route": null,
+      "state": "default",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-loading",
+      "title": "Options, loading",
+      "file": "screens/task-composer-options-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-sparse",
+      "title": "Options, design only",
+      "file": "screens/task-composer-options-sparse.html",
+      "route": null,
+      "state": "sparse",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-dense",
+      "title": "Options, single agent with every field",
+      "file": "screens/task-composer-options-dense.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-dense-picker",
+      "title": "Options, branch picker with 300 branches",
+      "file": "screens/task-composer-options-dense-picker.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-error",
+      "title": "Options, branches and designs failed",
+      "file": "screens/task-composer-options-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-error-path",
+      "title": "Options, invalid design path",
+      "file": "screens/task-composer-options-error-path.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-success",
+      "title": "Options, closed after a change",
+      "file": "screens/task-composer-options-success.html",
+      "route": null,
+      "state": "success",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-options-permission",
+      "title": "Options, search with remote branches",
+      "file": "screens/task-composer-options-permission.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1008
+    },
+    {
+      "id": "task-composer-dialog-empty",
+      "title": "New task dialog, empty",
+      "file": "screens/task-composer-dialog-empty.html",
+      "route": null,
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "Opened from the sidebar or ⌘K. Esc closes and keeps the draft."
+    },
+    {
+      "id": "task-composer-dialog-loading",
+      "title": "New task dialog, loading chips",
+      "file": "screens/task-composer-dialog-loading.html",
+      "route": null,
+      "state": "loading",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-sparse",
+      "title": "New task dialog, one-line prompt",
+      "file": "screens/task-composer-dialog-sparse.html",
+      "route": null,
+      "state": "sparse",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-dense",
+      "title": "New task dialog, grown to 70vh",
+      "file": "screens/task-composer-dialog-dense.html",
+      "route": null,
+      "state": "dense",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-error",
+      "title": "New task dialog, start failed",
+      "file": "screens/task-composer-dialog-error.html",
+      "route": null,
+      "state": "error",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-success",
+      "title": "New task dialog, started",
+      "file": "screens/task-composer-dialog-success.html",
+      "route": "/tasks/:id",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "The dialog closes and the app opens the new task."
+    },
+    {
+      "id": "task-composer-dialog-permission",
+      "title": "New task dialog, backend disconnected",
+      "file": "screens/task-composer-dialog-permission.html",
+      "route": null,
+      "state": "permission",
+      "viewport": 1440
+    },
+    {
+      "id": "task-composer-dialog-sheet",
+      "title": "New task dialog, narrow sheet",
+      "file": "screens/task-composer-dialog-sheet.html",
+      "route": null,
+      "state": "default",
+      "viewport": 390,
+      "notes": "Below 640px the dialog is a full-screen sheet. 44px targets, 16px prompt."
+    }
+  ]
+}
