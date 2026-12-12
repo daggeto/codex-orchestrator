@@ -1,4 +1,4 @@
-import type { PlanSummaryOption } from './types';
+import type { PlanSummaryOption, ReviewState } from './types';
 
 interface PlanSection { title: string; markdown: string; preview: string; hasTldr: boolean }
 
@@ -56,5 +56,16 @@ export function planSummaries(options: unknown[]): PlanSummaryOption[] {
     const item = value as Partial<PlanSummaryOption>;
     return item.type === 'plan_summary' && typeof item.node === 'string' && typeof item.label === 'string'
       && typeof item.summary === 'string' && !!item.summary.trim();
+  });
+}
+
+export function reviewState(options: unknown[]): ReviewState | undefined {
+  return options.find((value): value is ReviewState => {
+    if (!value || typeof value !== 'object') return false;
+    const state = value as Partial<ReviewState>;
+    return state.type === 'review_state' && typeof state.id === 'string' && typeof state.revision === 'number'
+      && typeof state.author?.label === 'string' && typeof state.author?.role === 'string'
+      && typeof state.step?.label === 'string' && Array.isArray(state.questions)
+      && Array.isArray(state.messages) && Array.isArray(state.revisions) && state.revisions.length > 0;
   });
 }

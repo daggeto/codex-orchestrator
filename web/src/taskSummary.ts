@@ -1,5 +1,5 @@
 import type { TaskView, WorkflowProgress, TaskRecord, InputRequest } from './types';
-import { planSummaries } from './planSections';
+import { planSummaries, reviewState } from './planSections';
 import { taskStatus } from './components/TaskRow';
 
 function capitalize(text: string) { return text.charAt(0).toUpperCase() + text.slice(1); }
@@ -49,7 +49,8 @@ export function requiredAction(view: TaskView, { stale = false } = {}): Required
   });
   const input = pending_input[0];
   if (input?.kind === 'review') {
-    const preparer = planSummaries(input.options).find(summary => summary.label.trim())?.label.trim()
+    const review = reviewState(input.options);
+    const preparer = (review ? `${review.author.label} (${review.author.role})` : '') || planSummaries(input.options).find(summary => summary.label.trim())?.label.trim()
       || reviewTarget(view).revision || role;
     return result(`${preparer} prepared a plan for your approval.`, reviewNext(view), 'Review plan', 'task-input');
   }

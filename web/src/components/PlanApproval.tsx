@@ -1,9 +1,8 @@
 import { Disclosure } from './ui/Disclosure';
-import { useOperation } from '../useOperation';
+import { useApprovalAction, RevisionHistory } from './approvalActions';
 import { NativeSelect } from './ui/primitives/native-select';
 import { Textarea } from './ui/primitives/textarea';
 import { useEffect, useRef, useState } from 'react';
-import { ApiError, post } from '../api';
 import { MessageContent } from './MessageContent';
 import { Button } from './ui/Button';
 import { PlanReader } from './PlanReader';
@@ -22,10 +21,8 @@ export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { h
   const [editing, setEditing] = useState(draft !== (plan.markdown ?? ''));
   const [message, setMessage] = useState(() => { try { return sessionStorage.getItem(`${storage}:message`) || ''; } catch { return ''; } });
   const [target, setTarget] = useState(Object.keys(plan.targets || {})[0] || '');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  const operation = useOperation<Record<string, unknown>>(`plan:${taskId}:${plan.id}`, 'plan-action');
+  const actions = useApprovalAction(`plan:${taskId}:${plan.id}`, `/api/tasks/${encodeURIComponent(taskId)}/plan-approval/actions`, plan.actions);
+  const { operation, busy, error } = actions;
   // Independent, durable identities prevent replay after reload from clearing later edits.
   function identity(key: string) { try { return sessionStorage.getItem(key) || crypto.randomUUID(); } catch { return crypto.randomUUID(); } }
   const draftIdentity = useRef(identity(`${storage}:identity`));
@@ -37,37 +34,23 @@ export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { h
   useEffect(() => {
     if (!editing) { bump(`${storage}:identity`, draftIdentity); setDraft(plan.markdown); setBaseRevision(plan.revision); }
   }, [plan.markdown, plan.revision, editing]);
-  useEffect(() => {
-    const attempt = operation.current;
-    if (attempt && operation.unresolved && plan.actions?.[attempt.id]) operation.settle(attempt, 'accepted');
-  }, [plan.actions, operation.current]);
   const dirty = draft !== plan.markdown && editing;
   const inactive = disabled || busy || plan.status !== 'waiting';
   function update(value: string) { bump(`${storage}:identity`, draftIdentity); setDraft(value); try { sessionStorage.setItem(storage, value); sessionStorage.setItem(`${storage}:revision`, String(baseRevision)); } catch { setDurable(false); } }
   async function action(action: string, replay = false) {
-    if (lock.current || (!replay && (inactive || conflict || operation.unresolved))) return;
+    if (!replay && (inactive || conflict || operation.unresolved)) return;
     const payload = { action, approval_id: plan.id, revision: baseRevision, ...(action === 'save' ? { markdown: draft } : {}), ...(['chat','send_back'].includes(action) ? { message } : {}), ...(action === 'send_back' ? { target } : {}) };
-    lock.current = true; setBusy(true); setError('');
-    let attempt;
     try {
-      attempt = replay ? operation.current : operation.prepare(payload, 0, undefined, JSON.stringify({ draft: draftIdentity.current, message: messageIdentity.current }));
-      if (!attempt?.request) return;
+      const { attempt, accepted } = await actions.send(payload, replay, JSON.stringify({ draft: draftIdentity.current, message: messageIdentity.current }));
+      if (!accepted || !attempt.request) return;
       const sent = attempt.request;
-      await post(`/api/tasks/${encodeURIComponent(taskId)}/plan-approval/actions`, { ...sent, idempotency_key: attempt.id });
-      const receipt = operation.settle(attempt, 'accepted');
-      if (receipt.status !== 'accepted' || !operation.isCurrent(attempt)) return;
       const origin = JSON.parse(attempt.origin || '{}');
       if (sent.action === 'save' && origin.draft === draftIdentity.current && sent.markdown === draft) {
         setEditing(false); try { sessionStorage.removeItem(storage); sessionStorage.removeItem(`${storage}:revision`); } catch { setDurable(false); }
       }
       if ((sent.action === 'chat' || sent.action === 'send_back') && origin.message === messageIdentity.current && sent.message === message) { setMessage(''); try { sessionStorage.removeItem(`${storage}:message`); } catch { setDurable(false); } }
-      refresh();
-    } catch (reason) {
-      // These responses explicitly reject the action before acceptance. Keep
-      // transport failures uncertain so retries retain the original identity.
-      if (attempt) operation.settle(attempt, reason instanceof ApiError && [400, 404, 409].includes(reason.status) ? 'rejected' : 'uncertain', undefined, String(reason));
-      if (!attempt) setError(String(reason)); refresh();
-    } finally { lock.current = false; setBusy(false); }
+    } catch { /* The shared operation retains the error and exact request. */ }
+    finally { refresh(); }
   }
   return <ApprovalPanel className="plan-approval" aria-label="Developer plan approval" aria-busy={busy} headingId={headingId}
     resolved={plan.status === 'approved'}
@@ -102,6 +85,6 @@ export function PlanApproval({ taskId, plan, disabled, refresh, headingId }: { h
     {operation.current?.warning && operation.current.status !== 'accepted' && <Notice tone="danger">{operation.current.warning} Your draft is kept.</Notice>}
     {error && <Notice tone="danger">{error} Your draft is kept.</Notice>}
     <details><summary>Plan discussion ({plan.messages?.length || 0})</summary>{plan.messages?.map((item,index) => <article key={index}><strong>{item.role}</strong><MessageContent text={item.text} /></article>)}</details>
-    <details><summary>Revision history</summary>{plan.revisions?.map(revision => <details key={revision.revision}><summary>Revision {revision.revision} · {revision.author}</summary><MessageContent text={revision.markdown} /></details>)}</details>
+    <RevisionHistory revisions={plan.revisions || []} />
   </ApprovalPanel>;
 }

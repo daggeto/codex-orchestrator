@@ -11,7 +11,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 import { MessageContent } from './MessageContent';
 
 interface Props {
-  draftKey?: string; messages: ChatMessage[]; onSubmit: (message: string, attachments: AttachmentSubmission) => Promise<void>;
+  assistantLabel?: string; draftKey?: string; messages: ChatMessage[]; onSubmit: (message: string, attachments: AttachmentSubmission) => Promise<void>;
   attachmentContext?: AttachmentContext;
   attachmentLocked?: boolean; acceptedAttachmentDraft?: string;
   label: string; placeholder?: string; submitLabel?: string;
@@ -21,7 +21,7 @@ interface Props {
   busyLabel?: string; submitHint?: ReactNode; focusAfterSubmit?: boolean;
   toolbar?: ReactNode; children?: ReactNode; rows?: number; hint?: string; resetKey?: number;
 }
-export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.', emptyError, validate, submitShortcut = false, labelHidden = false, afterPrompt, footerStart, submitVariant = 'primary', busyLabel = 'Sending…', submitHint, focusAfterSubmit = false }: Props) {
+export function Chat({ assistantLabel = 'Agent', attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.', emptyError, validate, submitShortcut = false, labelHidden = false, afterPrompt, footerStart, submitVariant = 'primary', busyLabel = 'Sending…', submitHint, focusAfterSubmit = false }: Props) {
   const id = useId();
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [empty, setEmpty] = useState(false);
@@ -42,7 +42,7 @@ export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attach
   return <div className="chat" aria-busy={loading || sending}>
     <div className="chat-transcript" role="log" aria-label={`${label} transcript`} aria-live="polite" aria-relevant="additions text" tabIndex={0}>
       {messages.map(message => <article className={`chat-message ${message.role}`} key={message.id}>
-        <strong>{message.role === 'user' ? 'You' : message.role === 'assistant' ? 'Agent' : 'Orchestrator'}</strong>
+        <strong>{message.role === 'user' ? 'You' : message.role === 'assistant' ? assistantLabel : 'Orchestrator'}</strong>
         <MessageContent text={message.content} />
       </article>)}
     </div>
@@ -74,7 +74,7 @@ export function Chat({ attachmentLocked = false, acceptedAttachmentDraft, attach
           event.preventDefault();
           if (!blocked && !attachmentLocked) void attachments.select(files);
         }}
-        placeholder={placeholder} disabled={attachments.submitted} aria-invalid={empty || undefined} aria-describedby={empty ? `${id}-empty` : !emptyError && hint ? `${id}-hint` : undefined} required={!emptyError && !attachments.files.length} />
+        placeholder={placeholder} readOnly={disabled} aria-disabled={disabled || undefined} disabled={attachments.submitted} aria-invalid={empty || undefined} aria-describedby={empty ? `${id}-empty` : !emptyError && hint ? `${id}-hint` : undefined} required={!emptyError && !attachments.files.length} />
       {empty && <p id={`${id}-empty`} className="error" role="alert">{emptyError}</p>}
       {attachmentContext && <AttachmentPicker controller={attachments} disabled={blocked || attachmentLocked} />}
       {afterPrompt}

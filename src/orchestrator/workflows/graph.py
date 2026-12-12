@@ -16,6 +16,10 @@ normal ``Workflow`` so checkpoints, recovery and the task UI are reused.
 
 from __future__ import annotations
 
+import asyncio
+import copy
+import uuid
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -27,7 +31,7 @@ from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_lim
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
-from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT
+from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT, append_revision, discussion_turn
 from orchestrator.workflows.engine import Workflow
 from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
 
@@ -362,13 +366,84 @@ def render_template(template: str, variables: dict[str, Any], results: dict[str,
     return _TEMPLATE.sub(lookup, template)
 
 
+def instruction_context(template, variables, results):
+    paragraphs = re.split(r'\n\s*\n', template.strip())
+    def contains_result(text):
+        return any('.' in match.group(1) for match in _TEMPLATE.finditer(text))
+    clean = [paragraph for paragraph in paragraphs if not contains_result(paragraph)]
+    context = render_template(paragraphs[0], variables, {}) if paragraphs and not contains_result(paragraphs[0]) else ''
+    return context, render_template('\n\n'.join(clean), variables, {})
+
+
+def normalise_questions(result):
+    questions = []
+    def add(value):
+        if isinstance(value, list):
+            for item in value:
+                add(item)
+        elif isinstance(value, str):
+            for item in re.split(r'(?m)^\s*(?:\d+[.)]|[-*])\s+', value):
+                text = item.strip()
+                if text.lower().rstrip('.') not in {'', 'none', 'n/a', 'no questions', 'no open questions'} and text not in questions:
+                    questions.append(text)
+    add(result.get('questions') or [])
+    add((result.get('outputs') or {}).get('questions') or [])
+    return [{'id': f'q{i}', 'text': text} for i, text in enumerate(questions, 1)]
+
+
+def result_markdown(outputs, declared, skip=(), summary=''):
+    return '\n\n'.join('## ' + key.replace('_', ' ').capitalize() + '\n\n' +
+        (outputs[key] if isinstance(outputs[key], str) else json.dumps(outputs[key], indent=2))
+        for key in declared if key in outputs and key not in {PLAN_SUMMARY_KEY, *skip}) or summary
+
+
+def supporting_results(nodes, template, results):
+    supporting = []
+    for node in nodes:
+        result = results.get(node['id'], {})
+        outputs = result.get('outputs') or {}
+        keys = re.findall(r'\{\{\s*' + re.escape(node['id']) + r'\.outputs\.([\w-]+)\s*\}\}', template)
+        markdown = result_markdown(outputs, keys, summary=result.get('summary', ''))
+        if markdown:
+            supporting.append({**node, 'markdown': markdown})
+    return supporting
+
+
+def approval_summary(decision, message, state):
+    blocks = [f"Approved revision {state['revision']}." if decision == 'approved' else message]
+    if decision == 'approved' and message.strip():
+        blocks.append(message)
+    author = state['author']
+    label = f"{author['label']} ({author['role']})"
+    answers = [f"{i}. {q['text']}\nAnswer: {state['answers'][q['id']]}" for i, q in enumerate(state['questions'], 1) if state['answers'].get(q['id'], '').strip()]
+    if answers:
+        blocks.append('Answers to ' + label + ':\n' + '\n'.join(answers))
+    if state['messages']:
+        blocks.append('Discussion with ' + label + ':\n' + '\n'.join(
+            ('You' if m['role'] == 'developer' else author['role']) + ': ' + m['text'] for m in state['messages']))
+    return '\n\n'.join(blocks)
+
+
+class ReviewChannel:
+    def __init__(self, ctx, step_id, state, options):
+        self.ctx, self.step_id, self.state, self.options = ctx, step_id, state, options
+        self.queue = asyncio.Queue()
+        self.request_id = None
+
+    async def persist(self):
+        self.ctx.variables.setdefault('_graph_approvals', {})[self.step_id] = self.state
+        await self.ctx.persist()
+        if self.request_id:
+            await self.ctx.store.update_input_options(self.request_id, self.options)
+
+
 class GraphNodeStep(Step):
     """Run one graph node through the envelope protocol and route on its status."""
 
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
-                 reviews: list[str] | None = None, summarize: bool = False, **kwargs):
+                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -381,6 +456,7 @@ class GraphNodeStep(Step):
         self.caller = caller
         # Node ids whose results this node reviews; recovery uses it as the fresh-review route.
         self.reviews = reviews or []
+        self.author, self.context_nodes = author, context_nodes or []
         self.summarize = summarize
         self.thread_key = f"graph:{step_id}"
 
@@ -533,10 +609,13 @@ class GraphNodeStep(Step):
             except (OSError, RuntimeError, ValueError) as exc:
                 return StepResult(False, output={f"{self.step_id}_text": text}, error=f"Invalid task worktree: {exc}")
             data["artifacts"] = {**data.get("artifacts", {}), "commit": head}
+        authors = dict(ctx.variables.get('_graph_authors') or {})
+        authors[self.step_id] = {'role': getattr(agent.role, 'name', self.role),
+                                 'thread_key': thread_key}
         results[self.step_id] = data
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
-        output = {"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary}
+        output = {"_graph": results, "_graph_authors": authors, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary}
         if self.summarize:
             output["_graph_summaries"] = summaries
         if self.caller:
@@ -548,7 +627,7 @@ class GraphNodeStep(Step):
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
 
-    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None) -> str | None:
+    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | None:
         service = getattr(ctx.registry, "task_service", None)
         if not service:
             return None
@@ -560,7 +639,7 @@ class GraphNodeStep(Step):
             prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
         try:
             return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind,
-                                               execution_id=_execution.get(), timeout=timeout, options=options)
+                                               execution_id=_execution.get(), timeout=timeout, options=options, **({"channel": channel} if channel else {}))
         except TimeoutError:
             return None
 
@@ -589,6 +668,8 @@ class GraphNodeStep(Step):
         options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
                     'summary': saved[nid]['summary']} for nid in self.upstream
                    if nid in results and nid in saved] if reviewing else None
+        if reviewing and self.author:
+            return await self._review(ctx, results, prompt, options or [])
         await self._mark_waiting(ctx, True)
         # No agent turn is held open, so a person may answer whenever they return.
         answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None, options=options)
@@ -607,6 +688,118 @@ class GraphNodeStep(Step):
         return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": answer},
                           next_step=target or "__end__")
 
+    def _review_state(self, ctx, results):
+        author = {**self.author, **(ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {})}
+        visits = ctx.variables.get('_graph_visits') or {}
+        saved = ctx.variables.get('_graph_summaries') or {}
+        state = (ctx.variables.get('_graph_approvals') or {}).get(self.step_id)
+        if state and state['author_visit'] == visits.get(author['id'], 0) and state['step_visit'] == visits.get(self.step_id, 0):
+            if state['status'] == 'replying':
+                state.update(status='waiting', error=f"{author['role']} didn't reply before the service restarted. Your message is saved; send it again.")
+            return state
+        result = results.get(author['id'], {})
+        questions = normalise_questions(result)
+        outputs = copy.deepcopy(result.get('outputs') or {})
+        context, instructions = instruction_context(self.node.get('instructions', ''), ctx.variables, results)
+        state = {'type': 'review_state', 'id': uuid.uuid4().hex,
+            'step': {'id': self.step_id, 'label': self.node.get('label') or self.step_id},
+            'author': {'step': author['id'], 'label': author['label'], 'role': author['role']},
+            'author_visit': visits.get(author['id'], 0), 'step_visit': visits.get(self.step_id, 0),
+            'context': context, 'instructions': instructions,
+            'summary': saved.get(author['id'], {}).get('summary') or result.get('summary', ''),
+            'other_summaries': [{**node, 'summary': saved.get(node['id'], {}).get('summary') or results.get(node['id'], {}).get('summary', '')} for node in self.context_nodes],
+            'questions': questions, 'question_sequence': len(questions), 'answers': {}, 'revision': 0, 'revisions': [],
+            'messages': [], 'status': 'waiting', 'error': None, 'actions': {},
+            'supporting': supporting_results(self.context_nodes, self.node.get('instructions', ''), results)}
+        append_revision(state, {'outputs': outputs, 'markdown': result_markdown(outputs, author['outputs'], {'questions'} if questions else (), result.get('summary', ''))}, author['role'])
+        return state
+
+    async def _discuss(self, ctx, state, channel, action):
+        role = state['author']['role']
+        try:
+            await ctx.store.task_status(ctx.variables.get('task_id'), 'waiting_input', f'{role} is replying', expected=('waiting_input',))
+            agent = ctx.get_agent_for_role(role)
+            thread = await ctx.acquire_thread(agent, (ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {}).get('thread_key', f"graph:{self.author['id']}"), cwd=ctx.variables.get('cwd'))
+            await ctx.persist_step_thread(agent, thread)
+            message = ('The developer is reviewing your result at ' + state['step']['label'] +
+                '. Do not edit repository files, run commands that change files, or approve anything. '
+                'Answer the latest message. If asked to change the result, return the complete revised outputs. '
+                'Return only JSON {"reply": string, "outputs": object|null} using output keys ' + json.dumps(self.author['outputs']) +
+                '. Current revision, questions, answers, discussion and latest message:\n' + json.dumps({
+                    'outputs': state['revisions'][-1]['outputs'], 'questions': state['questions'],
+                    'answers': state['answers'], 'discussion': state['messages'], 'latest_message': state['messages'][-1]['text']}))
+            reply = await discussion_turn(ctx, agent, thread, message)
+            changed = reply.get('outputs')
+            if changed is not None and (not isinstance(changed, dict) or set(changed) - set(self.author['outputs'])):
+                raise ValueError('The author returned invalid revised outputs')
+            revised = changed is not None and {**state['revisions'][-1]['outputs'], **changed} != state['revisions'][-1]['outputs']
+            if revised:
+                outputs = {**state['revisions'][-1]['outputs'], **changed}
+                if 'questions' in changed:
+                    questions = normalise_questions({'outputs': outputs})
+                    existing = {q['text']: q['id'] for q in state['questions']}
+                    next_id = state.get('question_sequence', max((int(q['id'][1:]) for q in state['questions']), default=0))
+                    for question in questions:
+                        if question['text'] in existing:
+                            question['id'] = existing[question['text']]
+                        else:
+                            next_id += 1
+                            question['id'] = f'q{next_id}'
+                    state['questions'] = questions
+                    state['question_sequence'] = next_id
+                append_revision(state, {'outputs': outputs, 'markdown': result_markdown(outputs, self.author['outputs'], {'questions'}, state['summary'])}, role)
+            state['messages'].append({'role': 'assistant', 'text': reply['reply'], 'at': datetime.now(timezone.utc).isoformat(), **({'revision': state['revision']} if revised else {})})
+        except Exception as exc:
+            state['error'] = str(exc)
+        else:
+            state['error'] = None
+        state['status'] = 'waiting'
+        await ctx.store.task_status(ctx.variables.get('task_id'), 'waiting_input', 'Approval needed', expected=('waiting_input',))
+        await channel.persist()
+
+    async def _review(self, ctx, results, prompt, options):
+        state = self._review_state(ctx, results)
+        options = [*options, state]
+        channel = ReviewChannel(ctx, self.step_id, state, options)
+        await channel.persist()
+        await self._mark_waiting(ctx, True)
+        ask = asyncio.create_task(self._ask(ctx, [prompt], kind='review', timeout=None, options=options, channel=channel))
+        queued = None
+        try:
+            while not ask.done():
+                queued = asyncio.create_task(channel.queue.get())
+                done, _ = await asyncio.wait({ask, queued}, return_when=asyncio.FIRST_COMPLETED)
+                if ask in done:
+                    break
+                await self._discuss(ctx, state, channel, queued.result())
+            answer = await ask
+        finally:
+            for task in (ask, queued):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (ask, queued) if task), return_exceptions=True)
+        await self._mark_waiting(ctx, False)
+        if answer is None:
+            return StepResult(False, error='Timed out waiting for human input')
+        if isinstance(answer, dict):
+            status, message = answer['decision'], answer.get('message', '')
+            state['answers'].update({a['id']: a['answer'] for a in answer.get('answers', [])})
+        else:
+            status = 'approved' if answer.strip().lower().rstrip('.!') in APPROVALS else 'changes_requested'
+            message = answer
+        summary = approval_summary(status, message, state)
+        if status == 'approved' and state['revision'] > 1:
+            results[self.author['id']]['outputs'] = {k: v for k, v in state['revisions'][-1]['outputs'].items() if k != PLAN_SUMMARY_KEY}
+        results[self.step_id] = {'status': status, 'summary': summary,
+            'outputs': {'decision': status, 'approved_revision': state['revision'] if status == 'approved' else None,
+                'answers': [{'question': q['text'], 'answer': state['answers'].get(q['id'], '')} for q in state['questions']],
+                'discussion': state['messages']}, 'findings': [], 'artifacts': {}, 'questions': [], 'next': None, 'legacy': False}
+        visits = dict(ctx.variables.get('_graph_visits') or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        ctx.variables.get('_graph_approvals', {}).pop(self.step_id, None)
+        return StepResult(True, output={'_graph': results, '_graph_visits': visits,
+            '_graph_approvals': ctx.variables.get('_graph_approvals', {}), f'{self.step_id}_summary': summary}, next_step=self.table.get(status) or '__end__')
+
 
 def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset(),
                   preamble: list[Step] | None = None) -> Workflow:
@@ -618,6 +811,15 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
 
     def build(node: Node, caller: str | None = None) -> GraphNodeStep:
+        author = None
+        context_nodes = []
+        if node.kind == 'human' and 'changes_requested' in statuses(graph, node):
+            candidates = [routes(graph, node).get('changes_requested')] + [e.source for e in graph.edges if e.relation == 'review' and e.target == node.id] + inputs(graph, node.id)
+            author_node = next((graph.node(nid) for nid in candidates if nid and graph.node(nid) and graph.node(nid).kind == 'agent'), None)
+            if author_node:
+                author = {'id': author_node.id, 'label': author_node.label or author_node.id, 'role': author_node.profile, 'outputs': author_node.outputs}
+                referenced = {m.group(1).split('.')[0] for m in _TEMPLATE.finditer(node.instructions)} | set(inputs(graph, node.id))
+                context_nodes = [{'id': n.id, 'label': n.label or n.id, 'role': n.profile} for n in graph.nodes if n.kind == 'agent' and n.id != author_node.id and n.id in referenced]
         return GraphNodeStep(
             node.id, name=node.label or node.id, graph=graph.name,
             node={k: v for k, v in vars(node).items() if k != "position"},
@@ -626,7 +828,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             upstream=[] if caller else inputs(graph, node.id),
             relations=relation_notes(graph, node.id),
             advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
-            caller=caller,
+            caller=caller, author=author, context_nodes=context_nodes,
             reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             summarize=not caller and node.id in sources,
         )

@@ -1,6 +1,7 @@
 import { Disclosure } from './ui/Disclosure';
 import { PlanReader } from './PlanReader';
-import { planSummaries } from '../planSections';
+import { ReviewContent } from './ReviewContent';
+import { planSummaries, reviewState } from '../planSections';
 import { useOperation } from '../useOperation';
 import type { AttachmentSubmission } from '../types';
 import { RadioGroup, RadioGroupItem } from './ui/primitives/radio-group';
@@ -23,8 +24,9 @@ type Question = { id: string; question?: string; header?: string; options?: { la
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
 }
-export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, headingId, approvalHint, position }: { position?: { index: number; total: number }; headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void }) {
-  const draftKey = `input-response:${input.request_id}`;
+export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, onRefresh, headingId, approvalHint, position }: { position?: { index: number; total: number }; headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void; onRefresh?: () => void }) {
+  const state = reviewState(input.options);
+  const draftKey = state ? `review:${state.id}` : `input-response:${input.request_id}`;
   const operation = useOperation<AttachmentSubmission & { response: unknown }>(`question:${input.request_id}`, 'question');
   const attachments = useAttachments(`${draftKey}:attachments`, attachmentContext, operation.unresolved);
   const [draft] = useState<{ response?: string; answers?: Record<string, string>; identity?: string }>(() => { try { return JSON.parse(sessionStorage.getItem(draftKey) || '{}'); } catch { return {}; } });
@@ -55,9 +57,10 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   const question = review ? null : questionPrompt(input.prompt);
   const answerHint = question && question.parts > 1 ? `Answer each part, for example:\n${Array.from({ length: question.parts }, (_, i) => `${i + 1}. …`).join('\n')}` : undefined;
   async function send(replay = false, decision?: string) {
-    if (lock.current || accepted || disabled || (!replay && (inactive || operation.unresolved || !(ready || decision) || !attachments.ready))) return;
+    if (lock.current || accepted || disabled || state?.status === 'replying' || (!replay && (inactive || operation.unresolved || !(ready || decision) || !attachments.ready))) return;
+    if (state && !replay && decision === 'changes_requested' && !response.trim()) return;
     lock.current = true; setPending(true); setError('');
-    const responseValue = items.length ? { answers: Object.fromEntries(items.map(q => [q.id, { answers: [answers[q.id]] }])) } : decision ?? response;
+    const responseValue = state ? { decision: decision || 'changes_requested', message: response, answers: state.questions.map(q => ({ id: q.id, answer: answers[q.id] ?? state.answers[q.id] ?? '' })), revision: state.revision, approval_id: state.id } : items.length ? { answers: Object.fromEntries(items.map(q => [q.id, { answers: [answers[q.id]] }])) } : decision ?? response;
     let attempt;
     try {
       attempt = replay ? operation.current : operation.prepare({ response: responseValue, ...attachments.payload }, 0, undefined, draftIdentity.current);
@@ -72,11 +75,34 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
       try { sessionStorage.removeItem(draftKey); } catch { setDurable(false); }
       onResolved?.();
     } catch (reason) {
+      if (state && reason instanceof ApiError && [400, 404, 409].includes(reason.status)) {
+        if (attempt) operation.settle(attempt, 'rejected', undefined, reason.message);
+        setError(reason.message); onRefresh?.(); return;
+      }
       const warning = reason instanceof ApiError && reason.status === 409 ? 'This request expired or was answered elsewhere. Your response is retained. Check the saved response before dismissing it.' : `${String(reason)}. Acceptance is unconfirmed; your exact response is saved.`;
       if (attempt) { operation.settle(attempt, 'uncertain', undefined, warning); return; }
       setError(warning);
     } finally { lock.current = false; setPending(false); }
   }
+  if (state) return <ApprovalPanel className="pending-input structured-review" aria-busy={pending || state.status === 'replying'} headingId={headingId} position={position} resolved={accepted}
+    title={`Review: ${state.step.label}`} meta={`Revision ${state.revision} · ${state.author.role} · ${state.status === 'replying' ? 'Replying' : 'Waiting for you'}`}>
+    {disabled && <Notice tone="info" title="Task state is stale.">Refresh the task before sending. Your response stays editable.</Notice>}
+    {inactive && <Notice tone="info" title="This request is no longer active.">It expired or was answered elsewhere. Your response is kept for reference.</Notice>}
+    <ReviewContent state={state} requestId={input.request_id} answers={answers} setAnswer={(id, value) => { edited(); setAnswers(previous => ({ ...previous, [id]: value })); }} disabled={disabled || inactive || accepted || pending || operation.unresolved} refresh={onRefresh} />
+    <form onSubmit={event => { event.preventDefault(); void send(false, 'changes_requested'); }}>
+      <FieldSet disabled={pending || accepted || inactive || disabled || state.status === 'replying' || operation.unresolved}>
+        <label>Changes you want (optional)<Textarea value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>
+        {attachmentContext && <AttachmentPicker controller={attachments} disabled={pending || accepted || inactive || operation.unresolved} />}
+        <div className="approval-panel-actions"><Button type="button" variant="primary" disabled={!attachments.ready} onClick={() => void send(false, 'approved')}>Approve revision {state.revision}</Button><Button type="submit" variant="secondary" disabled={!response.trim() || !attachments.ready}>Request changes</Button></div>
+        {approvalHint && <p className="muted">{approvalHint}</p>}
+      </FieldSet>
+    </form>
+    {operation.unresolved && <Button disabled={pending || disabled} onClick={() => void send(true)}>Check saved response</Button>}
+    {(!durable || !operation.durable) && <Notice tone="waiting" title="Storage is unavailable.">Your response is kept only while this page stays open.</Notice>}
+    {inactive && <Button onClick={onDismiss}>Dismiss saved response</Button>}
+    {operation.unresolved && operation.current?.warning && <Notice tone="danger">{operation.current.warning}</Notice>}
+    {error && !accepted && <Notice tone="waiting">{error}</Notice>}
+  </ApprovalPanel>;
   return <ApprovalPanel className="pending-input" aria-busy={pending} headingId={headingId} position={position} resolved={accepted}
     asker={question?.asker ? `${question.asker} is asking` : undefined}
     title={review ? 'Review plan' : input.kind === 'approval' ? 'Approval needed' : question?.asker ? `${question.asker} needs your input` : 'Questions'}

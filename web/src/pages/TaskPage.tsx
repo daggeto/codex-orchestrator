@@ -55,7 +55,7 @@ function TaskContent({ taskId }: { taskId: string }) {
     // A live request supersedes expired ones; keep stale drafts only while nothing newer is asked.
     const active = data.pending_input;
     setRetained(previous => active.length
-      ? active.map(input => previous.find(old => old.request_id === input.request_id) || input)
+      ? active
       : previous);
   }, [data]);
   useEffect(() => { try { sessionStorage.setItem(envelopeKey, JSON.stringify(retained)); } catch { setEnvelopeDurable(false); } }, [envelopeKey, retained]);
@@ -116,7 +116,7 @@ function TaskContent({ taskId }: { taskId: string }) {
     {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
       <h2 className="visually-hidden">Needs your attention</h2>
     {!envelopeDurable && <Notice tone="waiting" title="Question recovery is held only in memory.">Keep this page open.</Notice>}
-    {inputs.slice(0, 1).map(input => <PendingInput position={{ index: 0, total: inputs.length + (planWaiting ? 1 : 0) }} headingId="task-input" approvalHint={reviewHint(data)} key={input.request_id} input={input} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
+    {inputs.slice(0, 1).map(input => <PendingInput position={{ index: 0, total: inputs.length + (planWaiting ? 1 : 0) }} headingId="task-input" approvalHint={reviewHint(data)} key={input.request_id} input={input} onRefresh={refresh} messages={data.messages} attachmentContext={{ workspaceId: task.workspace_id, taskId }} disabled={!!error || !!pending} inactive={!pending_input.some(active => active.request_id === input.request_id)} onDismiss={() => { focusSummary(); setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); }} onResolved={() => { setDismissed(previous => [...previous, input.request_id]); setRetained(previous => previous.filter(item => item.request_id !== input.request_id)); focusSummary(); refresh(); }} />)}
 
       {planWaiting && !inputs.length && <>
         <PlanApproval headingId="plan-approval" key={`${taskId}:${data.plan_approval!.id}`} taskId={taskId} plan={data.plan_approval!} disabled={!!error || closed || !!pending} refresh={() => { refresh(); navigation.refresh(); }} /></>}

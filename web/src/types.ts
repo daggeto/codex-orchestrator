@@ -232,3 +232,14 @@ export interface TaskPreset {
   prompt?: string; workflow?: string; branch?: string; checkout?: 'new' | 'existing';
   githubPr?: GitHubPrSelection; draftKey?: string; publish?: boolean;
 }
+
+export interface ReviewMessage { role: 'developer' | 'assistant'; text: string; at: string; revision?: number }
+export interface ReviewState {
+  type: 'review_state'; id: string; step: { id: string; label: string };
+  author: { step: string; label: string; role: string }; context: string; instructions: string;
+  summary: string; other_summaries: { id: string; label: string; role: string; summary: string }[];
+  questions: { id: string; text: string }[]; answers: Record<string, string>;
+  revision: number; revisions: { revision: number; author: string; markdown: string; outputs: Record<string, unknown> }[];
+  messages: ReviewMessage[]; status: 'waiting' | 'replying'; error?: string | null;
+  actions: Record<string, unknown>; supporting: { id: string; label: string; role: string; markdown: string }[];
+}

@@ -8,6 +8,7 @@
 @import './styles/nova.css';
 @custom-variant dark (&:is(.dark *));
 
+:root { --floating-clearance: 72px; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--background); color: var(--foreground); }
 button, input, select, textarea { font: inherit; }
@@ -37,7 +38,7 @@ p.error[role=alert], div.error[role=alert] { padding: var(--space-2) var(--space
 .connecting, .reconnecting { color: var(--warning); }
 
 .app-shell { display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 100dvh; }
-.app-body { min-width: 0; }
+.app-body { min-width: 0; height: calc(100dvh - var(--floating-clearance)); overflow-y: auto; }
 .desktop-sidebar { background: var(--card); border-right: 1px solid var(--border); }
 .shell-toolbar { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 20px 32px 0; }
 .shell-context { color: var(--muted-foreground); font-size: 12px; }
@@ -118,7 +119,7 @@ p.error[role=alert], div.error[role=alert] { padding: var(--space-2) var(--space
 .workflow-timeline li:last-child { padding-bottom: 0; }
 .workflow-timeline small { display: block; margin-top: 8px; }
 .step-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.pending-prompt { max-height: min(60vh, 640px); overflow: auto; margin: 12px 0 16px; padding: 16px 20px; background: var(--background); border: 1px solid var(--border); border-radius: 10px; font-size: 0.95rem; }
+.pending-prompt { margin: 12px 0 16px; padding: 16px 20px; background: var(--background); border: 1px solid var(--border); border-radius: 10px; font-size: 0.95rem; }
 .pending-prompt .message-content { line-height: 1.6; max-width: 75ch; }
 .pending-prompt .message-content :is(h1, h2, h3, h4) { color: inherit; font-size: 1rem; margin: 1.2em 0 0.4em; }
 .pending-prompt .message-content > :first-child { margin-top: 0; }
@@ -746,9 +747,13 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .terminal-statusbar code { overflow: hidden; text-overflow: ellipsis; }
 .terminal-menu { max-width: 360px; }
 .terminal-toggle svg { width: 14px; height: 14px; }
+/* A narrow main column cannot fit the floating controls beside the terminal. */
+@media (max-width: 1200px) {
+  .app-shell.terminal-open .usage-widget, .app-shell.terminal-open .feedback-float { display: none; }
+  .app-shell.terminal-open .app-body { height: 100dvh; }
+}
 @media (max-width: 999px) {
   .app-shell[data-slot=sidebar-wrapper].terminal-open { grid-template-columns: 1fr; }
-  .app-shell.terminal-open .usage-widget, .app-shell.terminal-open .feedback-float { display: none; }
   .terminal-panel { position: fixed; inset: 0; z-index: 45; height: 100dvh; }
   .terminal-resizer { display: none; }
 }
@@ -781,7 +786,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .approval-panel-meta { margin: 2px 0 0; font-size: 12px; color: var(--fg-muted); }
 .approval-panel > * { margin-block: 0; }
 .approval-panel > * + * { margin-top: var(--space-3); }
-.approval-panel .pending-prompt, .approval-panel .review-reader, .approval-panel .plan-document { max-width: 75ch; max-height: 60vh; overflow-y: auto; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
+.approval-panel .pending-prompt, .approval-panel .review-reader, .approval-panel .plan-document { max-width: 75ch; padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); }
 .approval-panel-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 .approval-panel-actions .button.primary { order: 1; }
 .approval-panel pre, .approval-panel table { display: block; max-width: 100%; overflow-x: auto; }
@@ -885,7 +890,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .task-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-5); align-items: start; margin-top: var(--space-4); }
 .task-main { display: grid; gap: var(--space-4); min-width: 0; max-width: var(--reading-max); }
 .task-main > * { margin-block: 0; }
-.task-side { display: grid; gap: var(--space-4); min-width: 0; position: sticky; top: 64px; max-height: calc(100dvh - 80px); overflow-y: auto; }
+.task-side { display: grid; gap: var(--space-4); min-width: 0; position: sticky; top: 64px; max-height: calc(100dvh - 80px - var(--floating-clearance)); overflow-y: auto; }
 .task-side > .card { margin: 0; padding: var(--space-4); }
 .task-side h2 { margin: 0 0 var(--space-3); font-size: 15px; line-height: 22px; font-weight: 600; }
 .task-details dl { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2) var(--space-3); margin: 0; font-size: 13px; line-height: 18px; }
@@ -965,3 +970,10 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 @media (min-width: 1280px) {
   .workspace-hub { grid-template-columns: minmax(0, 1fr) 320px; }
 }
+
+/* Leave the floating controls their own strip below page and sidebar content. */
+#page-content, .repository-content { padding-bottom: var(--floating-clearance); }
+.structured-review .review-section { min-width: 0; margin-top: var(--space-4); }
+.structured-review .review-section h3 { margin: 0 0 var(--space-3); }
+.structured-review .chat-transcript { max-height: none; overflow: visible; }
+.structured-review .approval-panel-actions .button.primary { order: initial; }
