@@ -720,21 +720,32 @@ class GraphNodeStep(Step):
             await ctx.store.task_status(ctx.variables.get('task_id'), 'waiting_input', f'{role} is replying', expected=('waiting_input',))
             agent = ctx.get_agent_for_role(role)
             thread = await ctx.acquire_thread(agent, (ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {}).get('thread_key', f"graph:{self.author['id']}"), cwd=ctx.variables.get('cwd'))
-            await ctx.persist_step_thread(agent, thread)
+            # acquire_thread persists the checkpoint mapping. Keep the durable
+            # thread history linked to the author execution, not this human node.
             message = ('The developer is reviewing your result at ' + state['step']['label'] +
                 '. Do not edit repository files, run commands that change files, or approve anything. '
                 'Answer the latest message. If asked to change the result, return the complete revised outputs. '
                 'Return only JSON {"reply": string, "outputs": object|null} using output keys ' + json.dumps(self.author['outputs']) +
+                '. You may also include plan_summary with an updated plain-language summary; it is presentation metadata only' +
                 '. Current revision, questions, answers, discussion and latest message:\n' + json.dumps({
                     'outputs': state['revisions'][-1]['outputs'], 'questions': state['questions'],
                     'answers': state['answers'], 'discussion': state['messages'], 'latest_message': state['messages'][-1]['text']}))
             reply = await discussion_turn(ctx, agent, thread, message)
             changed = reply.get('outputs')
+            summary = None
+            if isinstance(changed, dict):
+                changed = dict(changed)
+                summary = changed.pop(PLAN_SUMMARY_KEY, None)
+                if summary is not None and (not isinstance(summary, str) or not summary.strip()):
+                    raise ValueError('The author returned an invalid summary')
             if changed is not None and (not isinstance(changed, dict) or set(changed) - set(self.author['outputs'])):
                 raise ValueError('The author returned invalid revised outputs')
-            revised = changed is not None and {**state['revisions'][-1]['outputs'], **changed} != state['revisions'][-1]['outputs']
+            revised = changed is not None and ({**state['revisions'][-1]['outputs'], **changed} != state['revisions'][-1]['outputs']
+                or summary is not None and summary != state['summary'])
             if revised:
                 outputs = {**state['revisions'][-1]['outputs'], **changed}
+                if summary is not None:
+                    state['summary'] = summary
                 if 'questions' in changed:
                     questions = normalise_questions({'outputs': outputs})
                     existing = {q['text']: q['id'] for q in state['questions']}

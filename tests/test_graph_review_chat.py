@@ -84,6 +84,7 @@ class ReviewCycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state['messages'][-1]['revision'], 2)
         self.assertEqual(state['status'], 'waiting')
         ctx.acquire_thread.assert_awaited_once_with(agent, 'graph:plan', cwd=None)
+        ctx.persist_step_thread.assert_not_awaited()
         self.assertIn('Do not edit repository files', agent.send_message.call_args.args[1])
 
     async def test_revised_questions_keep_existing_answer_identity(self):
@@ -98,6 +99,36 @@ class ReviewCycleTests(unittest.IsolatedAsyncioTestCase):
             await review._discuss(ctx, state, ReviewChannel(ctx, 'approval', state, [state]), {})
         self.assertEqual(state['questions'], [{'id': 'q2', 'text': 'Which size?'}, {'id': 'q1', 'text': 'Which colour?'}])
         self.assertEqual(state['answers']['q1'], 'Blue')
+
+    async def test_revision_updates_summary_without_forwarding_metadata(self):
+        ctx, agent, results = context()
+        agent.send_message.return_value.full_text = json.dumps({'reply': 'Revised.', 'outputs': {
+            'direction': 'New direction', 'plan_summary': 'A revised direction.'}})
+        review = step()
+        state = review._review_state(ctx, results)
+        state['messages'].append({'role': 'developer', 'text': 'Revise'})
+        with patch('orchestrator.workflows.plan_approval.task_snapshot', AsyncMock(return_value='same')):
+            await review._discuss(ctx, state, ReviewChannel(ctx, 'approval', state, [state]), {})
+        self.assertIsNone(state['error'])
+        self.assertEqual(state['summary'], 'A revised direction.')
+        self.assertEqual(state['revision'], 2)
+        self.assertEqual(state['revisions'][-1]['outputs']['direction'], 'New direction')
+        self.assertNotIn('plan_summary', state['revisions'][-1]['outputs'])
+        self.assertNotIn('A revised direction.', state['revisions'][-1]['markdown'])
+
+    async def test_summary_only_revision_is_revision_bound(self):
+        ctx, agent, results = context()
+        agent.send_message.return_value.full_text = json.dumps({'reply': 'Clarified.',
+            'outputs': {'plan_summary': 'Clearer summary.'}})
+        review = step()
+        state = review._review_state(ctx, results)
+        original = copy.deepcopy(state['revisions'][-1]['outputs'])
+        state['messages'].append({'role': 'developer', 'text': 'Clarify the summary'})
+        with patch('orchestrator.workflows.plan_approval.task_snapshot', AsyncMock(return_value='same')):
+            await review._discuss(ctx, state, ReviewChannel(ctx, 'approval', state, [state]), {})
+        self.assertEqual(state['revision'], 2)
+        self.assertEqual(state['summary'], 'Clearer summary.')
+        self.assertEqual(state['revisions'][-1]['outputs'], original)
 
     async def test_reply_without_revision(self):
         ctx, agent, results = context()
@@ -218,6 +249,63 @@ class ReviewActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.channel.queue.qsize(), 1)
         with self.assertRaises(Conflict):
             await self.service.review_action('request', {**self.data, 'message': 'Different'})
+
+    async def test_failed_action_save_rolls_back_before_same_key_retry(self):
+        for kind in ('chat', 'answers'):
+            with self.subTest(kind=kind):
+                await self.asyncSetUp()
+                data = {**self.data, 'action': kind}
+                if kind == 'answers':
+                    data['answers'] = [{'id': 'q1', 'answer': 'Blue'}]
+                before = copy.deepcopy(self.state)
+                self.channel.ctx.persist.side_effect = [OSError('Save failed'), None, None]
+                with self.assertRaisesRegex(OSError, 'Save failed'):
+                    await self.service.review_action('request', data)
+                self.assertEqual(self.state, before)
+                self.assertIs(self.channel.options[-1], self.state)
+                self.assertIs(self.channel.ctx.variables['_graph_approvals']['approval'], self.state)
+                self.assertTrue(self.channel.queue.empty())
+                self.service._review_revision(self.state, data)
+                await self.service.review_action('request', data)
+                await self.service.review_action('request', dict(data))
+                self.assertEqual(self.channel.queue.qsize(), 1)
+                self.assertEqual(len(self.state['messages']), 1)
+
+    async def test_options_failure_compensates_saved_checkpoint(self):
+        saved = []
+        async def checkpoint():
+            saved.append(copy.deepcopy(self.state))
+        self.channel.ctx.persist.side_effect = checkpoint
+        self.channel.ctx.store.update_input_options.side_effect = [OSError('Options failed'), None, None]
+        before = copy.deepcopy(self.state)
+        with self.assertRaisesRegex(OSError, 'Options failed'):
+            await self.service.review_action('request', self.data)
+        self.assertEqual(saved[0]['status'], 'replying')
+        self.assertEqual(saved[-1], before)
+        self.assertEqual(self.state, before)
+        self.assertTrue(self.channel.queue.empty())
+        await self.service.review_action('request', self.data)
+        self.assertEqual(self.channel.queue.qsize(), 1)
+
+    async def test_cancellation_restores_unqueued_action(self):
+        before = copy.deepcopy(self.state)
+        self.channel.ctx.persist.side_effect = [asyncio.CancelledError(), None]
+        with self.assertRaises(asyncio.CancelledError):
+            await self.service.review_action('request', self.data)
+        self.assertEqual(self.state, before)
+        self.assertTrue(self.channel.queue.empty())
+
+    async def test_persistent_save_failure_does_not_poison_live_approval(self):
+        before = copy.deepcopy(self.state)
+        self.channel.ctx.persist.side_effect = OSError('Storage unavailable')
+        with self.assertRaisesRegex(OSError, 'Storage unavailable'):
+            await self.service.review_action('request', self.data)
+        self.assertEqual(self.state, before)
+        self.assertTrue(self.channel.queue.empty())
+        self.service._review_revision(self.state, self.data)
+        self.channel.ctx.persist.side_effect = None
+        await self.service.review_action('request', self.data)
+        self.assertEqual(self.channel.queue.qsize(), 1)
 
     async def test_stale_and_replying_actions_preserve_state(self):
         self.state['revision'] = 2

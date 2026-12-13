@@ -32,7 +32,6 @@ export function ReviewContent({ state, requestId, answers, setAnswer, disabled, 
     <section className="review-section" aria-labelledby={`${id}-summary`}><h3 id={`${id}-summary`}>Summary · {author}</h3>
       <MessageContent text={state.summary || 'No plain-language summary was recorded.'} headingBase={4} />
     </section>
-    {state.other_summaries.filter(item => item.summary).map(item => <section className="review-section" key={item.id} aria-labelledby={`${id}-summary-${item.id}`}><h3 id={`${id}-summary-${item.id}`}>Summary · {item.label} ({item.role})</h3><MessageContent text={item.summary} headingBase={4} /></section>)}
     {state.questions.length > 0 && <section className="review-section" aria-labelledby={`${id}-questions`}><h3 id={`${id}-questions`}>Questions from {author}</h3>
       <form onSubmit={async event => { event.preventDefault(); try { await send({ action: 'answers', answers: state.questions.map(q => ({ id: q.id, answer: answers[q.id] ?? state.answers[q.id] ?? '' })) }); chatHeading.current?.focus(); } catch { /* The action notice retains the error. */ } }}>
         <FieldSet disabled={blocked || action.operation.unresolved}>
@@ -64,7 +63,10 @@ export function ReviewContent({ state, requestId, answers, setAnswer, disabled, 
         <PlanReader markdown={latest.markdown} />
       </Disclosure>
       {state.revisions.length > 1 && <RevisionHistory revisions={state.revisions.slice(0, -1)} title={`Earlier revisions (${state.revisions.length - 1})`} />}
-      {state.supporting.length > 0 && <Disclosure title="Other results used by this step">{state.supporting.map(item => <section key={item.id} aria-labelledby={`${id}-support-${item.id}`}><h4 id={`${id}-support-${item.id}`}>{item.label} ({item.role})</h4><PlanReader markdown={item.markdown} /></section>)}</Disclosure>}
+      {(state.supporting.length > 0 || state.other_summaries.some(item => item.summary)) && <Disclosure title="Other results used by this step">
+        {state.other_summaries.filter(item => item.summary).map(item => <section key={`summary:${item.id}`} aria-labelledby={`${id}-summary-${item.id}`}><h4 id={`${id}-summary-${item.id}`}>Summary · {item.label} ({item.role})</h4><MessageContent text={item.summary} headingBase={5} /></section>)}
+        {state.supporting.map(item => <section key={item.id} aria-labelledby={`${id}-support-${item.id}`}><h4 id={`${id}-support-${item.id}`}>{item.label} ({item.role})</h4><PlanReader markdown={item.markdown} /></section>)}
+      </Disclosure>}
     </section>
   </>;
 }

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from dataclasses import asdict
 import hashlib
 import json
@@ -701,11 +702,27 @@ class TaskService:
                     raise ValueError('At least one answer is required')
                 message = 'Answers to your questions:\n' + '\n'.join(
                     f"{i}. {q['text']}\nAnswer: {answers[q['id']]}" for i, q in enumerate(state['questions'], 1) if answers.get(q['id'], '').strip())
+            previous = copy.deepcopy(state)
             state['answers'].update(answers)
             state['messages'].append({'role': 'developer', 'text': message, 'at': now()})
             state.update(status='replying', error=None)
             state['actions'][key] = data
-            await channel.persist()
+            try:
+                await channel.persist()
+            except BaseException:
+                # Keep the shared object used by the graph loop, checkpoint and
+                # input options, but remove every trace of this unqueued action.
+                state.clear()
+                state.update(previous)
+                try:
+                    # persist() saves checkpoint then options. Compensate when
+                    # only the second write failed, including cancellation.
+                    await channel.persist()
+                except Exception:
+                    # Storage may still be unavailable. The live state is
+                    # restored and a retry must not find an accepted identity.
+                    pass
+                raise
             channel.queue.put_nowait(data)
 
     async def resolve_input(self, request_id, response, attachment_ids=None, draft_id=None):

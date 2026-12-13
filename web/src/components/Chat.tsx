@@ -74,7 +74,7 @@ export function Chat({ assistantLabel = 'Agent', attachmentLocked = false, accep
           event.preventDefault();
           if (!blocked && !attachmentLocked) void attachments.select(files);
         }}
-        placeholder={placeholder} readOnly={disabled} aria-disabled={disabled || undefined} disabled={attachments.submitted} aria-invalid={empty || undefined} aria-describedby={empty ? `${id}-empty` : !emptyError && hint ? `${id}-hint` : undefined} required={!emptyError && !attachments.files.length} />
+        placeholder={placeholder} disabled={attachments.submitted} aria-invalid={empty || undefined} aria-describedby={empty ? `${id}-empty` : !emptyError && hint ? `${id}-hint` : undefined} required={!emptyError && !attachments.files.length} />
       {empty && <p id={`${id}-empty`} className="error" role="alert">{emptyError}</p>}
       {attachmentContext && <AttachmentPicker controller={attachments} disabled={blocked || attachmentLocked} />}
       {afterPrompt}
