@@ -174,7 +174,7 @@ class FeedbackAnalysisStep(Step):
 
 
 def feedback_analysis_workflow():
-    return apply_feedback_models(Workflow(name='feedback-analysis', description='Read-only feedback assessment; questions and brief return to Feedback Loop',
+    return apply_feedback_models(Workflow(name='feedback-analysis', internal=True, description='Read-only feedback assessment; questions and brief return to Feedback Loop',
                     steps=[FeedbackAnalysisStep('analyse', name='Understand feedback')]))
 
 

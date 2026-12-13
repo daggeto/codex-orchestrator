@@ -9,6 +9,7 @@ import { Menu } from '@base-ui/react/menu';
 import type { ComponentProps } from 'react';
 import { useNavigation } from '../navigation';
 import { Chip, ChipStatic } from './ui/Chip';
+import { WorkflowChip } from './WorkflowChip';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from './ui/primitives/collapsible';
 import { Field } from './ui/primitives/field';
 import { Tooltip, TooltipTrigger, TooltipContent } from './ui/primitives/tooltip';
@@ -161,14 +162,10 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted, af
       <Chip name="Checkout" leading="in" value={`${repoName} › ${checkoutLabel}`} disabled={operation.unresolved || recovering}>
         {([['auto', 'Isolate when needed'], ['always', 'New worktree'], ['never', 'Use main']] as const).map(([value, label]) => <Menu.Item key={value} className="shell-menu-item" onClick={() => { setIsolation(value); setContinueBranch(false); }}>{label}</Menu.Item>)}
       </Chip>}
-    <Chip name="Workflow" leading={kind === 'workflow' ? 'using' : undefined} value={workflows.error && kind === 'workflow' ? 'Workflows unavailable · Retry' : kind === 'agent' ? 'Single agent' : workflows.loading ? 'Loading…' : workflow}
-      triggerRef={usingRef} tone={workflows.error && kind === 'workflow' ? 'danger' : undefined} disabled={operation.unresolved || recovering}>
-      {workflows.error && <Menu.Item className="shell-menu-item" onClick={workflows.refresh}>Retry</Menu.Item>}
-      {workflows.data?.workflows.map(item => <Menu.Item key={item.name} className="shell-menu-item" onClick={() => { setWorkflow(item.name); setKind('workflow'); setValidation(''); }}>
-        {item.name}<small className="chip-description">{item.description}{item.required_roles.length > 0 && <> · Team: {item.required_roles.join(', ')}</>}</small>
-      </Menu.Item>)}
-      <Menu.Separator className="shell-menu-separator" /><Menu.Item className="shell-menu-item" onClick={() => { setKind('agent'); setValidation(''); }}>Single agent</Menu.Item>
-    </Chip>
+    <WorkflowChip workflows={workflows.data?.workflows} loading={workflows.loading} error={workflows.error}
+      onRetry={workflows.refresh} kind={kind} workflow={workflow} triggerRef={usingRef} disabled={operation.unresolved || recovering}
+      onSelectWorkflow={name => { setWorkflow(name); setKind('workflow'); setValidation(''); }}
+      onSelectAgent={() => { setKind('agent'); setValidation(''); }} />
     {kind === 'agent' ? <Chip name="Role" leading="role" value={roles.error ? 'Roles unavailable · Retry' : roles.loading ? 'Loading…' : role || 'Default Codex'} triggerRef={roleRef} tone={roles.error ? 'danger' : undefined} disabled={operation.unresolved || recovering}>
       {roles.error && <Menu.Item className="shell-menu-item" onClick={roles.refresh}>Retry</Menu.Item>}
       <Menu.Item className="shell-menu-item" onClick={() => selectRole('')}>Default Codex</Menu.Item>

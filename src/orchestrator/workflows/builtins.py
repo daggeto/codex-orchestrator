@@ -503,6 +503,23 @@ def backend_feature_workflow():
 
 from orchestrator.workflows.feedback import feedback_analysis_workflow
 
+WORKFLOW_GROUPS: dict[str, str] = {
+    "small-change": "Build",
+    "ui-small": "Build",
+    "backend-feature": "Build",
+    "bugfix": "Build",
+    "feature-lite": "Build",
+    "feature": "Build",
+    "review": "Review and ship",
+    "pr-completion": "Review and ship",
+    "research": "Explore and plan",
+    "scope-options": "Explore and plan",
+    "prototype": "Explore and plan",
+    "backend-prototype": "Explore and plan",
+    "design-system": "Design",
+    "feedback": "Feedback",
+}
+
 BUILTIN_WORKFLOWS: dict[str, Workflow] = {
     "feedback-analysis": feedback_analysis_workflow(),
     "small-change": small_change_workflow(),
@@ -539,3 +556,6 @@ BUILTIN_WORKFLOWS['scope-options'] = Workflow(
         SaveScopeOptions(step_id='save-options', name='Save recovery options')],
     role_overrides={'planner': {'sandbox': 'read-only', 'approval_policy': 'never'}},
 )
+
+for name, workflow in BUILTIN_WORKFLOWS.items():
+    workflow.group = WORKFLOW_GROUPS.get(name, "")

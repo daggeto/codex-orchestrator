@@ -214,6 +214,8 @@ class Workflow:
     role_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Profiles of nodes that read the task's design folder ({{design_file}}).
     design_roles: list[str] = field(default_factory=list)
+    internal: bool = False
+    group: str = ""
 
     @property
     def design_input(self) -> bool:
