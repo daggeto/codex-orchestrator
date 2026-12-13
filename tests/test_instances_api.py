@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -61,7 +62,7 @@ class InstancesApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_start_reaches_validation_with_task_lock_and_lease(self):
         status, result = await self.request('POST', '/api/workspaces/wt/instance')
         self.assertEqual(400, status)
-        self.assertEqual('Test instances currently support Orchestrator worktrees only.', result['error'])
+        self.assertEqual('setup_missing', result['kind'])
         self.assertFalse(self.service.starting)
 
     async def test_start_rejects_inactive_worktree_with_task_lock(self):
@@ -75,7 +76,7 @@ class InstancesApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_stop_returns_with_task_lock_and_lease(self):
         status, result = await self.request('DELETE', '/api/workspaces/wt/instance')
         self.assertEqual(200, status)
-        self.assertEqual({'state': 'stopped'}, result)
+        self.assertEqual('stopped', result['state'])
 
     async def test_duplicate_start_does_not_queue_or_block_other_worktrees(self):
         self.service.starting.add('wt')
@@ -86,10 +87,10 @@ class InstancesApiTests(unittest.IsolatedAsyncioTestCase):
             result['error'])
         status, result = await self.request('POST', '/api/workspaces/wt2/instance')
         self.assertEqual(400, status)
-        self.assertEqual('Test instances currently support Orchestrator worktrees only.', result['error'])
+        self.assertEqual('setup_missing', result['kind'])
         status, result = await self.request('DELETE', '/api/workspaces/wt/instance')
         self.assertEqual(200, status)
-        self.assertEqual({'state': 'stopped'}, result)
+        self.assertEqual('stopped', result['state'])
 
     async def test_removal_refuses_running_instance_and_stop_ignores_task_lock(self):
         process = await asyncio.create_subprocess_exec(
@@ -104,5 +105,20 @@ class InstancesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('Stop the test instance before removing this worktree.', result['error'])
         status, result = await self.request('DELETE', '/api/workspaces/wt/instance')
         self.assertEqual(200, status)
-        self.assertEqual({'state': 'stopped'}, result)
+        self.assertEqual('stopped', result['state'])
         self.assertIsNotNone(process.returncode)
+
+    async def test_get_never_waits_for_docker(self):
+        blocked = asyncio.Event()
+        async def hanging_config(*args, **kwargs):
+            await blocked.wait()
+        root = Path(self.temp.name) / 'wt'
+        folder = root / '.orch/dev'
+        folder.mkdir(parents=True)
+        (folder / 'compose.yaml').write_text('services: {}')
+        with patch('orchestrator.dev_setup.compose_config', hanging_config), patch.object(self.service.probe, 'check', hanging_config):
+            status, result = await asyncio.wait_for(self.request('GET', '/api/workspaces/wt/instance'), 1)
+            self.assertEqual(200, status)
+            self.assertEqual('docker', result['runner'])
+            self.assertEqual('checking', result['setup']['state'])
+            self.assertEqual([], result['services'])

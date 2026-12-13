@@ -15,6 +15,9 @@ import time
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 from orchestrator.tasks import Conflict
+from orchestrator.dev_setup import DockerProbe, SetupStatus, InstanceError, active_worktree
+from orchestrator.docker_runner import DockerRunner
+from orchestrator.ports import PortReservations
 
 
 def free_port():
@@ -51,24 +54,51 @@ async def node_runtime():
 
 
 class Instances:
-    def __init__(self, orch):
+    def __init__(self, orch, reservations=None, docker=None):
         self.orch = orch
         self.items = {}
         self.starting = set()
         self.lock = asyncio.Lock()
+        self.reservations = reservations if reservations is not None else PortReservations()
+        self.probe = DockerProbe()
+        self.setup = SetupStatus(self.probe)
+        self.docker = docker or DockerRunner(self)
+
+    @staticmethod
+    def runner_for(root):
+        return 'native' if (root / 'src/orchestrator/cli.py').is_file() else 'docker'
+
+    def holds(self, wid):
+        item = self.items.get(wid)
+        return bool(item and (item.get('runner') != 'docker' or item['phase'] != 'failed' or item['leftovers']))
+
+    async def describe(self, wid, refresh=False):
+        workspace = await self.orch.store.workspace_record(wid)
+        if not workspace:
+            raise LookupError('Workspace not found')
+        root = Path(workspace['path']).resolve()
+        defaults = {'services': [], 'failure': None, 'url': None} if self.runner_for(root) == 'docker' else {}
+        return {**defaults, **self.status(wid), 'runner': self.runner_for(root),
+                'setup': self.setup.get(root, refresh), 'docker': self.probe.refresh(refresh)}
 
     def status(self, wid):
         item = self.items.get(wid)
         if not item:
             return {'state': 'stopped'}
+        if item.get('runner') == 'docker':
+            return self.docker.status(item)
         alive = all(process.returncode is None for process in item['processes'])
         state = ('running' if item['ready'] else 'starting') if alive else 'failed'
-        return {'state': state, 'url': item['url'] if state == 'running' else None,
+        return {'runner': 'native', 'state': state, 'url': item['url'] if state == 'running' else None,
                 'data_dir': str(item['directory'] / 'data'), 'log_path': str(item['directory'] / 'instance.log')}
 
     async def stop(self, wid):
         item = self.items.get(wid)
         if not item:
+            return
+        if item.get('runner') == 'docker':
+            await self.docker.stop(item)
+            self.items.pop(wid, None)
             return
         # These process groups were created by this server, never recovered by PID.
         for process in reversed(item['processes']):
@@ -96,10 +126,16 @@ class Instances:
         if workspace['kind'] != 'worktree' or workspace['status'] != 'active':
             raise ValueError('Choose an active worktree to start a test instance.')
         root = Path(workspace['path']).resolve()
+        if self.runner_for(root) == 'docker':
+            async with self.lock:
+                root = await active_worktree(self.orch, wid)
+                await self.stop(wid)
+                return await self.docker.start(wid, root)
+        return await self.start_native(wid, root)
+
+    async def start_native(self, wid, root):
         frontend = root / 'web'
         vite = frontend / 'node_modules/vite/bin/vite.js'
-        if not (root / 'src/orchestrator/cli.py').is_file():
-            raise ValueError('Test instances currently support Orchestrator worktrees only.')
         if not vite.is_file():
             raise ValueError(f'Install frontend dependencies in {root} with make web-install, then retry.')
         node = await node_runtime()
@@ -186,22 +222,29 @@ class Instances:
             raise
 
 
-async def instance(request):
+async def _instance(request):
     service = request.app['test_instances']
     wid = request.match_info['workspace_id']
     if request.method == 'GET':
-        return web.json_response(service.status(wid))
+        return web.json_response(await service.describe(wid, request.query.get('refresh') == '1'))
     if request.method == 'DELETE':
         async with service.lock:
             await service.stop(wid)
         return web.json_response(service.status(wid))
-    if wid in service.starting:
+    if wid in service.starting or service.status(wid)['state'] in ('building', 'starting'):
         raise Conflict('A test instance is already starting for this worktree. Wait for it to finish, then refresh.')
     service.starting.add(wid)
     try:
         return web.json_response(await service.start(wid))
     finally:
         service.starting.discard(wid)
+
+
+async def instance(request):
+    try:
+        return await _instance(request)
+    except InstanceError as exc:
+        return web.json_response({'error': str(exc), 'kind': exc.kind, 'details': exc.details}, status=exc.status)
 
 
 def register(app):
@@ -213,6 +256,10 @@ def register(app):
 
     async def cleanup(app):
         async with service.lock:
-            for wid in list(service.items):
-                await service.stop(wid)
+            results = await asyncio.gather(*(asyncio.wait_for(service.stop(wid), 150) for wid in list(service.items)), return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    app.logger.error('Test instance cleanup failed: %s', result)
+        await service.setup.close()
+        await service.probe.close()
     app.on_shutdown.append(cleanup)

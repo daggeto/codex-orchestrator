@@ -55,6 +55,11 @@ orch agent spawn implementer
 
 Roles are defined in `roles/*.toml`. Edit model, sandbox, approval_policy freely.
 
+The `dev-environment` profile runs the Docker setup side chat with Claude and
+read-only Read/Grep/Glob tools. It proposes files under `.orch/dev/` for the user
+to apply and appears through the normal Agents profile loader. It is not a
+workflow node and does not change existing workflow roles.
+
 ## Sending Messages
 
 ```bash
@@ -144,6 +149,39 @@ When running with `orch start`, the API is available at `http://127.0.0.1:8420`.
 | GET | /api/hitl/pending | Pending approvals/escalations |
 | POST | /api/hitl/approvals/{id} | Resolve approval |
 | GET | /api/events?pattern=* | SSE event stream |
+
+### Checkout test environments
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET / POST / DELETE | `/api/workspaces/{id}/instance` | Describe, start or stop a checkout instance. GET `?refresh=1` schedules Docker discovery and setup validation. |
+| GET / PUT | `/api/workspaces/{id}/dev-setup` | List setup files or apply a complete file proposal. |
+| GET / PUT | `/api/workspaces/{id}/dev-setup/files/{path}` | Read or save one setup file. |
+| POST | `/api/workspaces/{id}/dev-setup/chat` | Read-only infra chat; `include_log: true` attaches the latest instance log tail. |
+
+Setup file and chat routes require an active worktree. Paths are relative to
+`.orch/dev/`, at most three levels deep, with no traversal or escaping symlinks.
+Limits are 40 files, 256000 bytes per file and 1000000 bytes total. Saves retain
+invalid Compose text and return validation errors for editing. Apply validates
+all paths and sizes before writing any file. Chat proposals are validated
+without writing to the checkout.
+
+Other repositories use `.orch/dev/compose.yaml`; Orchestrator worktrees keep the
+native Python/Vite runner. Docker Desktop, OrbStack or Colima and the Compose
+plugin are required. Use repository-root build context `../..` and a Dockerfile
+path such as `.orch/dev/Dockerfile`. Servers bind `0.0.0.0` in containers. Orch
+ignores fixed host ports and reserves a distinct loopback port per published TCP
+container port. Set `orch.open: "true"` to choose the primary service (otherwise
+first by name), and `orch.health` for readiness (default `/`). Do not use
+`container_name`, host networking or external resources. Named volumes and
+networks are scoped to the instance project.
+
+Each start removes old containers and volumes. Seed fresh data on startup and
+avoid persistent host data mounts. Stop and shutdown remove the project's
+containers and volumes, then free its ports. A cleanup failure retains the
+reservations until removal succeeds. Keep secrets in a Git-ignored env file,
+referenced with `required: false`; never commit values. See README's Test
+instances section for the editor and agent flow.
 
 ### SSE Events
 
@@ -240,6 +278,16 @@ api_port = 8420
 health_check_interval = 10.0
 default_model = "gpt-5.4"
 ```
+
+### Test instance environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ORCH_DOCKER_BINARY` | Docker on PATH or common install paths | Select the Docker CLI. |
+| `ORCH_INSTANCE_BUILD_TIMEOUT` | `1200` seconds | Docker image build deadline. |
+| `ORCH_INSTANCE_START_TIMEOUT` | `300` seconds | Compose up deadline. |
+| `ORCH_INSTANCE_READY_TIMEOUT` | `300` seconds | Primary HTTP service readiness deadline. |
+| `ORCH_NODE_BINARY` | PATH/nvm discovery | Native Orchestrator Vite Node candidate. |
 
 ### Role config (`roles/architect.toml`)
 
