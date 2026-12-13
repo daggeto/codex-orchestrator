@@ -68,9 +68,12 @@ Every create or change is a `design-system` workflow task in its own worktree:
 5. **Advisory review.** `feature-ux-designer` starts from the check output and judges
    what a script cannot: specific, consistent rules, visible focus, drift from the
    reference and generic AI styling.
-6. **Acceptance.** Preview the unmerged version from the **Preview** link on the
-   design system page, reply `approved` or describe fixes, then merge the worktree.
-   Fixes go to the architect, who hands component rework to the writer.
+6. **Acceptance.** Open the unmerged version from the worktree page's **Preview
+   design system** link, or the design system page's **Preview** link while the
+   task runs. Expand a component with `preview.html` to see it rendered, or use
+   **Open preview** for a full tab. Previews run sandboxed. Reply `approved` or
+   describe fixes, then merge the worktree. Fixes go to the architect, who hands
+   component rework to the writer.
 
 ## Planned components
 

@@ -25,6 +25,7 @@ import logging
 import re
 from collections import deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any
 
 from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_limit_error, node_fallback
@@ -699,7 +700,7 @@ class GraphNodeStep(Step):
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
 
-    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | None:
+    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | dict | None:
         service = getattr(ctx.registry, "task_service", None)
         if not service:
             return None
@@ -711,7 +712,8 @@ class GraphNodeStep(Step):
             prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
         try:
             return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind,
-                                               execution_id=_execution.get(), timeout=timeout, options=options, **({"channel": channel} if channel else {}))
+                                               execution_id=_execution.get(), timeout=timeout, options=options,
+                                               **({'channel': channel} if channel is not None else {}))
         except TimeoutError:
             return None
 

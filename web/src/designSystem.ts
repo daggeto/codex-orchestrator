@@ -1,5 +1,5 @@
 import { post } from './api';
-import type { DesignToken } from './types';
+import type { DesignSystemResponse, DesignToken } from './types';
 
 export type DesignSystemMode = 'extract' | 'scratch' | 'update';
 
@@ -8,6 +8,12 @@ export const designSystemPath = (repositoryId: string, workspaceId?: string) =>
 
 export const designSystemApi = (repositoryId: string, workspaceId?: string | null) =>
   `/api/repositories/${encodeURIComponent(repositoryId)}/design-system${workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : ''}`;
+
+export const designSystemFileUrl = (repositoryId: string, workspaceId: string, path: string) =>
+  `/api/repositories/${encodeURIComponent(repositoryId)}/design-system/workspaces/${encodeURIComponent(workspaceId)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
+
+export const showsDesignSystemAction = (kind: string | undefined, response?: DesignSystemResponse): boolean =>
+  kind === 'worktree' && !!response?.available && !!response?.files_available && !!response?.design_system;
 
 const FIRST_LINE: Record<DesignSystemMode, string> = {
   extract: 'Design system from the code (Mode: extract)',

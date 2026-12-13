@@ -1,8 +1,9 @@
 import { useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import type { FormEvent, ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useAppearance } from '../appearance';
-import { designSystemApi, designSystemPath, isColor, plannedComponentsRequest, startDesignSystemTask, tokenValue } from '../designSystem';
+import { designSystemApi, designSystemFileUrl, designSystemPath, isColor, plannedComponentsRequest, startDesignSystemTask, tokenValue } from '../designSystem';
 import type { DesignSystemMode } from '../designSystem';
 import { useNavigation } from '../navigation';
 import { useResource } from '../useResource';
@@ -18,7 +19,7 @@ import { buttonVariants } from '../components/ui/primitives/button';
 import { Checkbox } from '../components/ui/primitives/checkbox';
 import { RadioGroup, RadioGroupItem } from '../components/ui/primitives/radio-group';
 import { Textarea } from '../components/ui/primitives/textarea';
-import type { DesignSystem, DesignToken, DesignSystemResponse } from '../types';
+import type { DesignSystem, DesignSystemComponent, DesignToken, DesignSystemResponse } from '../types';
 
 const TOKEN_GROUPS = [['spacing', 'Spacing'], ['radius', 'Radius'], ['shadow', 'Shadow'], ['size', 'Size']] as const;
 
@@ -36,6 +37,7 @@ export function DesignSystemPage() {
     return <ResourceState error={!!failure}>{failure || (navigation.data && !repository ? 'Repository not found' : 'Loading design system…')}</ResourceState>;
   }
   const system = data.design_system;
+  const frameWorkspace = previewId || main?.workspace_id;
   const previewTask = previewId ? data.tasks.find(task => task.workspace_id === previewId) : undefined;
   return <>
     <PageHeader eyebrow={<Link to={`/repositories/${encodeURIComponent(repositoryId)}`}>{repository.name}</Link>}
@@ -55,7 +57,7 @@ export function DesignSystemPage() {
       </li>)}
     </ul></Card>}
     <div className="task-layout"><div className="task-main">
-      {system ? <DesignSystemContent system={system} planned={<PlannedComponents workspaceId={data.preview ? undefined : main?.workspace_id} planned={system.planned || []} />} /> : !data.preview && main && <CreateDesignSystem workspaceId={main.workspace_id} />}
+      {system ? <DesignSystemContent repositoryId={repositoryId} frameWorkspace={frameWorkspace} system={system} planned={<PlannedComponents workspaceId={data.preview ? undefined : main?.workspace_id} planned={system.planned || []} />} /> : !data.preview && main && <CreateDesignSystem workspaceId={main.workspace_id} />}
       {!system && data.preview && <ResourceState>This worktree has no design system yet.</ResourceState>}
       {!main && !system && <ResourceState>The repository's main checkout isn't registered, so a design system can't be created here.</ResourceState>}
     </div><aside className="task-side">
@@ -166,7 +168,7 @@ function PlannedComponents({ workspaceId, planned }: { workspaceId?: string; pla
   </Card>;
 }
 
-function DesignSystemContent({ system, planned }: { system: DesignSystem; planned?: ReactNode }) {
+function DesignSystemContent({ system, planned, repositoryId, frameWorkspace }: { system: DesignSystem; planned?: ReactNode; repositoryId: string; frameWorkspace?: string }) {
   const { tokens } = system;
   const themes = tokens.themes?.length ? tokens.themes : [{ id: 'default', name: 'Value' }];
   return <>
@@ -176,11 +178,7 @@ function DesignSystemContent({ system, planned }: { system: DesignSystem; planne
     </Card>)}
     {system.components.length > 0 && <Card id="components">
       <h2>Components</h2>
-      {system.components.map(component => <details key={component.name} className="design-system-component">
-        <summary>{component.name}</summary>
-        <p className="resource-path"><code>{component.path}</code></p>
-        <MessageContent text={component.markdown} />
-      </details>)}
+      {system.components.map(component => <ComponentDetails key={`${frameWorkspace}:${component.name}`} component={component} repositoryId={repositoryId} frameWorkspace={frameWorkspace} />)}
     </Card>}
     {planned}
     {(tokens.color?.length || tokens.type?.length) ? <Card id="tokens">
@@ -215,6 +213,25 @@ function DesignSystemContent({ system, planned }: { system: DesignSystem; planne
       </section>)}
     </Card> : null}
   </>;
+}
+
+function ComponentDetails({ component, repositoryId, frameWorkspace }: {
+  component: DesignSystemComponent; repositoryId: string; frameWorkspace?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const src = component.preview && component.preview_path && frameWorkspace
+    ? designSystemFileUrl(repositoryId, frameWorkspace, component.preview_path) : undefined;
+  return <details className="design-system-component" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{component.name}</summary>
+    <div className="design-system-component-head">
+      <p className="resource-path"><code>{component.path}</code></p>
+      {src && <a className="pull-request-link" href={src} target="_blank" rel="noopener noreferrer">
+        <ExternalLink aria-hidden="true" />Open preview<span className="visually-hidden"> for {component.name}, opens in a new tab</span>
+      </a>}
+    </div>
+    {open && src && <iframe className="design-system-preview" src={src} sandbox="allow-scripts" loading="lazy" title={`${component.name} preview`} />}
+    <MessageContent text={component.markdown} />
+  </details>;
 }
 
 function TokenValue({ token, theme, all }: { token: DesignToken; theme: string; all?: boolean }) {

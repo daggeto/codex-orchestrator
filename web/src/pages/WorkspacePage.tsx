@@ -1,5 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { WorkspaceDesignSystem } from '../components/WorkspaceDesignSystem';
+import { designSystemApi } from '../designSystem';
 import { TaskComposer } from '../components/TaskComposer';
 import { TaskRow } from '../components/TaskRow';
 import { PullRequestList } from '../components/PullRequestList';
@@ -23,7 +25,7 @@ import { Notice } from '../components/ui/Notice';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Disclosure } from '../components/ui/Disclosure';
 import { Separator } from '../components/ui/primitives/separator';
-import type { WorkspaceRecord } from '../types';
+import type { DesignSystemResponse, WorkspaceRecord } from '../types';
 
 export function WorkspacePage() {
   const { workspaceId } = useParams();
@@ -34,6 +36,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   const merge = useWorkspaceMerge(workspaceId);
   const { data, error } = useResource<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`);
   const workspace = data?.workspace;
+  const designSystem = useResource<DesignSystemResponse>(workspace?.kind === 'worktree' ? designSystemApi(workspace.repository_id, workspaceId) : null, 15000);
   const navigation = useNavigation();
   const tasks = useWorkspaceTasks(workspace);
   const instance = useWorktreeInstance(workspaceId, workspace?.kind === 'worktree' && workspace.status !== 'archived');
@@ -77,6 +80,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
       {workspace.kind === 'worktree' && <><Separator /><section><h2>Changes</h2><p className="muted">{dirty.known ? `${dirty.count} uncommitted files` : 'No change summary available.'}</p>{dirty.paths.slice(0, 3).map((path, index) => <p key={`${index}:${path}`}><code>{path}</code></p>)}{dirty.count > 0 && <Button variant="ghost" onClick={showDetails}>Show all {dirty.count} files</Button>}</section></>}
       {workspace.status !== 'archived' && <><Separator /><PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch || undefined} title="Pull requests" /></>}
       {workspace.kind === 'worktree' && workspace.status !== 'archived' && <><Separator /><section><h2>Test instance</h2><WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} resource={instance} /></section></>}
+      <WorkspaceDesignSystem kind={workspace.kind} repositoryId={workspace.repository_id} workspaceId={workspaceId} response={designSystem.data} />
       {workspace.kind === 'worktree' && <><Separator />{worktreeLinks}</>}
       <Separator /><Disclosure title="Git details" open={gitOpen} onOpenChange={setGitOpen} contentRef={gitContent}><GitDetails workspace={workspace} merge={merge} stale={!!error} /></Disclosure>
     </aside></div>

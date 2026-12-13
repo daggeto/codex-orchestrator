@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 from orchestrator.tasks import Conflict, TaskService
 from orchestrator.workflows.graph import (
-    GraphNodeStep, ReviewChannel, compile_graph, parse_graph, instruction_context, normalise_questions,
+    GraphNodeStep, ReviewChannel, compile_graph, parse_graph, instruction_context, normalise_questions, supporting_results, approval_summary,
 )
 from orchestrator.workflows.plan_approval import discussion_turn, parse_discussion_reply
 
@@ -62,6 +62,32 @@ class ReviewHelpersTests(unittest.TestCase):
         self.assertEqual(context_line, 'Review this.')
         self.assertEqual(instructions, 'Review this.\n\nCheckout: /task')
         self.assertNotIn('Agent text', instructions)
+
+    def test_multiline_questions_keep_their_body(self):
+        question = 'Which command?\n```sh\nmake help\n```'
+        self.assertEqual(normalise_questions({'questions': [question, 'No open questions.']}),
+                         [{'id': 'q1', 'text': question}])
+
+    def test_instruction_context_removes_result_paragraph_labels(self):
+        self.assertEqual(instruction_context('Review this.\nKeep the scope.\n\nDirection: {{plan.outputs.direction}}',
+            {}, {'plan': {'outputs': {'direction': 'Agent text'}}}),
+            ('Review this.\nKeep the scope.', 'Review this.\nKeep the scope.'))
+
+    def test_supporting_results_select_references_and_fall_back_to_summary(self):
+        nodes = [{'id': 'plan'}, {'id': 'advice'}]
+        results = {'plan': {'outputs': {'direction': 'Chosen', 'private': 'Other'}},
+                   'advice': {'summary': 'Summary only'}}
+        self.assertEqual(supporting_results(nodes, '{{plan.outputs.direction}}', results),
+                         [{'id': 'plan', 'markdown': '## Direction\n\nChosen'},
+                          {'id': 'advice', 'markdown': 'Summary only'}])
+
+    def test_changes_requested_summary_preserves_author_context(self):
+        state = {'revision': 2, 'author': {'label': 'Direction', 'role': 'architect'},
+                 'questions': [{'id': 'q1', 'text': 'Which colour?'}], 'answers': {'q1': 'Blue'},
+                 'messages': [{'role': 'developer', 'text': 'Keep the layout'}]}
+        self.assertEqual(approval_summary('changes_requested', 'Revise the colours.', state),
+            'Revise the colours.\n\nAnswers to Direction (architect):\n1. Which colour?\nAnswer: Blue'
+            '\n\nDiscussion with Direction (architect):\nYou: Keep the layout')
 
     def test_discussion_parser(self):
         self.assertEqual(parse_discussion_reply('Text\n```json\n{"reply":"Yes", "outputs":null}\n```')['reply'], 'Yes')
