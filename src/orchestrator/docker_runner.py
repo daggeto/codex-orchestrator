@@ -35,6 +35,33 @@ def timeout(name, default):
         return default
 
 
+def compose_snapshot(value):
+    """Quote resolved values for the second Compose interpolation pass.
+
+    JSON config output contains resolved strings, including literal dollars in
+    commands and environment values. They must survive loading the snapshot.
+    Compose interpolates values, not mapping keys.
+    """
+    if isinstance(value, str):
+        return value.replace('$', '$$')
+    if isinstance(value, list):
+        return [compose_snapshot(entry) for entry in value]
+    if isinstance(value, dict):
+        return {key: compose_snapshot(entry) for key, entry in value.items()}
+    return value
+
+
+def failed_container(rows, published):
+    """Completed jobs are valid; published services must stay alive."""
+    for row in rows:
+        state = str(row.get('State', '')).lower()
+        if state in ('exited', 'dead') and (
+            state == 'dead' or row.get('Service') in published or str(row.get('ExitCode')) != '0'
+        ):
+            return row
+    return None
+
+
 class DockerRunner:
     def __init__(self, instances, binary=docker_binary, probe=None):
         self.instances, self.binary = instances, binary
@@ -94,9 +121,11 @@ class DockerRunner:
             health = next(row['health'] for row in services if row['primary'])
             item['health'] = {'service': primary['name'], 'path': health,
                              'timeout_seconds': timeout('ORCH_INSTANCE_READY_TIMEOUT', 300)}
-            primary['url'] += health
             generated = directory / 'compose.generated.json'
-            generated.write_text(json.dumps(config))
+            # Resolved env_file values can contain secrets. Keep the snapshot
+            # private as well as its parent directory (mkdtemp creates 0700).
+            with open(generated, 'x', opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+                json.dump(compose_snapshot(config), stream)
             item['command'] = [self.binary(), 'compose', '-p', project, '--project-directory', str(root / DEV_DIR), '-f', str(generated)]
             self.instances.items[wid] = item
             item['task'] = asyncio.create_task(self.run(wid, item))
@@ -180,6 +209,7 @@ class DockerRunner:
                 return
             await self.command(item, ['logs', '-f', '--no-color'], follow=True)
             primary = next(row for row in item['services'] if row['primary'])
+            published = {row['name'] for row in item['services']}
             deadline = time.monotonic() + item['health']['timeout_seconds']
             next_ps = 0
             async with ClientSession(timeout=ClientTimeout(total=2)) as session:
@@ -193,13 +223,13 @@ class DockerRunner:
                                 rows = rows if isinstance(rows, list) else [rows]
                             except ValueError:
                                 rows = [json.loads(line) for line in out.splitlines() if line.strip()]
-                            exited = next((row for row in rows if str(row.get('State', '')).lower() in ('exited', 'dead')), None)
+                            exited = failed_container(rows, published)
                             if exited:
                                 await self.fail(wid, item, 'start', f"The {exited.get('Service', 'app')} container exited during start.")
                                 return
                         next_ps = time.monotonic() + 5
                     try:
-                        async with session.get(primary['url']) as response:
+                        async with session.get(primary['url'] + item['health']['path']) as response:
                             if response.status < 500:
                                 item['phase'] = 'running'
                                 return

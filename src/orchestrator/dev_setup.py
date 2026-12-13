@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import tempfile
 import time
 
@@ -110,9 +111,14 @@ def write_file(checkout, raw, content):
         raise ValueError('File content must be a string of at most 256000 bytes.')
     path = resolve_in(checkout, raw)
     path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        mode = 0o644
     fd, temporary = tempfile.mkstemp(prefix='.save-', dir=path.parent)
     try:
         with os.fdopen(fd, 'w') as stream:
+            os.fchmod(stream.fileno(), mode)
             stream.write(content)
         os.replace(temporary, path)
     finally:
@@ -233,8 +239,9 @@ def services_from_config(config):
 
 
 class SetupStatus:
-    def __init__(self, probe):
+    def __init__(self, probe, *, retry_after=15, clock=time.monotonic):
         self.probe, self.cache, self.tasks = probe, {}, {}
+        self.retry_after, self.clock = retry_after, clock
 
     def get(self, checkout, refresh=False):
         key = str(checkout)
@@ -246,9 +253,15 @@ class SetupStatus:
         except (ValueError, OSError) as exc:
             return {'state': 'invalid', 'path': path, 'reason': str(exc)}
         previous = self.cache.get(key)
-        if refresh or not previous or previous[0] != fingerprint or previous[1]['state'] == 'unchecked':
+        unchanged = previous is not None and previous[0] == fingerprint
+        retry = unchanged and previous[1]['state'] == 'unchecked' and self.clock() - previous[2] >= self.retry_after
+        if refresh or not unchanged or retry:
             if key not in self.tasks or self.tasks[key].done():
                 self.tasks[key] = asyncio.create_task(self.validate(checkout, fingerprint))
+            # An unavailable validator is a stable outcome, not endless loading.
+            # Keep it visible during timed retries; explicit refresh shows checking.
+            if unchanged and previous[1]['state'] == 'unchecked' and not refresh:
+                return previous[1]
             return {'state': 'checking', 'path': path, 'reason': None}
         return previous[1]
 
@@ -261,7 +274,7 @@ class SetupStatus:
             result.update(ok=False, errors=str(exc))
         value = {'state': 'unchecked' if result['unavailable'] else 'ready' if result['ok'] else 'invalid',
                  'reason': result['errors'], 'path': str(Path(checkout) / DEV_DIR / COMPOSE)}
-        self.cache[str(checkout)] = (fingerprint, value)
+        self.cache[str(checkout)] = (fingerprint, value, self.clock())
 
     async def close(self):
         for task in self.tasks.values():

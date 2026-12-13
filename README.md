@@ -728,7 +728,16 @@ resource names are removed so projects cannot share them. Use labels
 `orch.open: "true"` on the primary service and `orch.health: "/health"` for an
 optional HTTP readiness path (default `/`). Without `orch.open`, the first
 published service by name is primary. Always mark the primary when several
-services publish ports. All published service URLs appear in the rail.
+services publish ports. All published service URLs appear in the rail. Open test
+app opens the primary service root; `orch.health` is used only for readiness.
+Successful one-off migration or seed containers may exit with code 0; services
+that publish ports must keep running.
+
+Orch runs a generated snapshot of the resolved Compose config so fixed host
+ports cannot survive a multi-file merge. Literal dollar signs are escaped for
+Compose's second interpolation pass. Resolved environment values can appear in
+that snapshot, which is stored with mode `0600` in the private temporary instance
+directory. The snapshot is never committed to the checkout.
 
 Each Docker start removes previous containers and volumes and recreates them.
 Seed or migrate fresh data at startup. Use project-owned volumes for mutable

@@ -1,6 +1,7 @@
 """Compose lifecycle contracts with a fake CLI and no Docker daemon."""
 import asyncio
 import json
+import stat
 from pathlib import Path
 import sys
 import tempfile
@@ -12,7 +13,7 @@ from aiohttp import web
 
 from orchestrator.api.instances import Instances, register
 from orchestrator.dev_setup import InstanceError
-from orchestrator.docker_runner import DockerRunner
+from orchestrator.docker_runner import DockerRunner, failed_container
 from orchestrator.ports import PortReservations
 
 
@@ -32,10 +33,13 @@ class ReadyResponse:
 
 
 class ReadySession(ReadyResponse):
+    urls = []
+
     def __init__(self, **kwargs):
         pass
 
     def get(self, url):
+        self.urls.append(url)
         return ReadyResponse()
 
 
@@ -46,10 +50,17 @@ class DockerRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(self.scratch.name)
         self.calls = self.root / 'calls.jsonl'
         self.scenario = self.root / 'scenario'
+        self.containers = self.root / 'containers.json'
+        ReadySession.urls.clear()
         self.config = {'services': {
             'api': {'image': 'api', 'container_name': 'fixed-api', 'ports': [{'target': 8000, 'published': '8000'}]},
             'web': {'image': 'web', 'ports': [{'target': 3000}], 'labels': {'orch.open': 'true', 'orch.health': '/health'}}},
             'volumes': {'data': {'name': 'fixed-volume'}}}
+        self.config['services']['migrate'] = {'image': 'api', 'command': ['migrate']}
+        self.config['services']['web']['depends_on'] = {'migrate': {'condition': 'service_completed_successfully'}}
+        self.config['services']['web']['command'] = ['sh', '-c', 'echo "$HOME"']
+        # Mimic resolved env_file values, including literal dollars.
+        self.config['services']['web']['environment'] = {'TOKEN': 'prefix$HOME$$suffix'}
         self.binary = self.root / 'docker'
         self.binary.write_text(f'''#!{sys.executable}
 import json, sys, time
@@ -68,7 +79,8 @@ elif 'down' in args and scenario == 'cleanup-fail':
 elif 'up' in args and scenario == 'start-fail':
     sys.exit(1)
 elif 'ps' in args:
-    print('[{{"Service": "web", "State": "exited"}}]' if scenario == 'exited' else '[]')
+    containers = Path({str(self.containers)!r})
+    print(containers.read_text() if containers.exists() else ('[{{"Service": "web", "State": "exited"}}]' if scenario == 'exited' else '[]'))
 elif 'logs' in args:
     print('container log tail', flush=True)
     if '-f' in args:
@@ -112,13 +124,20 @@ elif 'logs' in args:
         item = self.service.items[self.wid]
         status = self.service.status(self.wid)
         self.assertEqual(2, len({row['port'] for row in status['services']}))
-        self.assertIn('/health', status['url'])
+        primary = next(row for row in status['services'] if row['primary'])
+        self.assertEqual(f"http://127.0.0.1:{primary['port']}", status['url'])
+        self.assertEqual(status['url'], primary['url'])
+        self.assertEqual([status['url'] + '/health'], ReadySession.urls)
         self.assertEqual('web', next(row['name'] for row in status['services'] if row['primary']))
         config = json.loads((item['directory'] / 'compose.generated.json').read_text())
         self.assertNotIn('container_name', config['services']['api'])
         self.assertNotIn('name', config['volumes']['data'])
         for service in config['services'].values():
-            self.assertEqual('127.0.0.1', service['ports'][0]['host_ip'])
+            for port in service['ports']:
+                self.assertEqual('127.0.0.1', port['host_ip'])
+        self.assertEqual(['sh', '-c', 'echo "$$HOME"'], config['services']['web']['command'])
+        self.assertEqual('prefix$$HOME$$$$suffix', config['services']['web']['environment']['TOKEN'])
+        self.assertEqual(0o600, stat.S_IMODE((item['directory'] / 'compose.generated.json').stat().st_mode))
         self.assertTrue(self.service.reservations._handles)
         await self.service.stop(self.wid)
         self.assertFalse(self.service.reservations._handles)
@@ -218,3 +237,47 @@ elif 'logs' in args:
         self.assertEqual('readiness', status['failure']['kind'])
         self.assertIn('/health', status['failure']['message'])
         self.assertFalse(self.service.reservations._handles)
+
+    async def test_successful_migration_job_allows_readiness(self):
+        rows = [{'Service': 'migrate', 'State': 'exited', 'ExitCode': 0},
+                {'Service': 'web', 'State': 'running', 'ExitCode': 0}]
+        # Exercise Compose's NDJSON output as well as a delayed HTTP response.
+        self.containers.write_text('\n'.join(json.dumps(row) for row in rows))
+        class DelayedSession(ReadySession):
+            attempts = 0
+            def get(self, url):
+                response = super().get(url)
+                self.attempts += 1
+                response.status = 503 if self.attempts == 1 else 200
+                return response
+        with patch('orchestrator.docker_runner.ClientSession', DelayedSession):
+            await self.start_ready(self.wid)
+        self.assertEqual(2, len(ReadySession.urls))
+        self.assertTrue(self.service.reservations._handles)
+
+    async def test_failed_job_and_stopped_published_service_are_cleaned(self):
+        for row in ({'Service': 'migrate', 'State': 'exited', 'ExitCode': 1},
+                    {'Service': 'web', 'State': 'exited', 'ExitCode': 0}):
+            with self.subTest(row=row):
+                self.containers.write_text(json.dumps([row]))
+                await self.service.start(self.wid)
+                await asyncio.wait_for(self.service.items[self.wid]['task'], 10)
+                status = self.service.status(self.wid)
+                self.assertEqual('failed', status['state'])
+                self.assertEqual('start', status['failure']['kind'])
+                self.assertIn(row['Service'], status['failure']['message'])
+                self.assertFalse(self.service.reservations._handles)
+                await self.service.stop(self.wid)
+
+    def test_exit_classification_handles_missing_codes_and_multiple_services(self):
+        cases = [
+            ({'Service': 'migrate', 'State': 'exited', 'ExitCode': '0'}, False),
+            ({'Service': 'migrate', 'State': 'exited', 'ExitCode': 2}, True),
+            ({'Service': 'api', 'State': 'exited', 'ExitCode': 0}, True),
+            ({'Service': 'web', 'State': 'running', 'ExitCode': 0}, False),
+            ({'Service': 'migrate', 'State': 'dead', 'ExitCode': 0}, True),
+            ({'Service': 'migrate', 'State': 'exited'}, True),
+        ]
+        for row, fails in cases:
+            with self.subTest(row=row):
+                self.assertEqual(fails, failed_container([row], {'api', 'web'}) is not None)

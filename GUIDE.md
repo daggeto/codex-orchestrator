@@ -174,7 +174,11 @@ ignores fixed host ports and reserves a distinct loopback port per published TCP
 container port. Set `orch.open: "true"` to choose the primary service (otherwise
 first by name), and `orch.health` for readiness (default `/`). Do not use
 `container_name`, host networking or external resources. Named volumes and
-networks are scoped to the instance project.
+networks are scoped to the instance project. Open test app opens the primary
+service root; the health path is only probed for readiness. Successful one-off
+migration/seed jobs may exit with code 0. Published services must remain running.
+The generated resolved Compose snapshot escapes literal dollars and is private
+(mode `0600`) because it can contain resolved environment values.
 
 Each start removes old containers and volumes. Seed fresh data on startup and
 avoid persistent host data mounts. Stop and shutdown remove the project's
