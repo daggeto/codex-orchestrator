@@ -54,6 +54,9 @@ export interface WorkflowDefinition {
   publication_policy: 'none' | 'optional' | 'required';
   /** True when the workflow's UX agent can read a design folder (design/<slug>/). */
   design_input?: boolean;
+  /** Internal workflows are hidden from the composer. */
+  internal?: boolean;
+  group?: string;
 }
 /** A design folder in the checkout. `error` explains why an invalid one cannot be picked. */
 export interface DesignFile { path: string; label: string; name: string; screens: number; updated: string; error?: string }

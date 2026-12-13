@@ -14,6 +14,7 @@ from typing import Any
 from aiohttp import web
 
 from orchestrator.core import Orchestrator
+from orchestrator.workflows.builtins import WORKFLOW_GROUPS
 from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, design, usage, terminal, github
 from urllib.parse import urlsplit
 
@@ -395,6 +396,8 @@ async def list_workflows(request: web.Request) -> web.Response:
             "required_roles": wf.required_roles,
             "publication_policy": wf.publication_policy,
             "design_input": wf.design_input,
+            "internal": wf.internal,
+            "group": wf.group or WORKFLOW_GROUPS.get(name, ""),
         })
     return _json({"workflows": wfs})
 

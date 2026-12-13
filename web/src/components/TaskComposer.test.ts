@@ -4,6 +4,7 @@ import { Menu } from '@base-ui/react/menu';
 import { buildTaskPayload, TaskComposer } from './TaskComposer';
 import { Chat } from './Chat';
 import { Chip } from './ui/Chip';
+import { WorkflowChip } from './WorkflowChip';
 import type { WorkspaceRecord } from '../types';
 
 const harness = vi.hoisted(() => ({ slots: [] as unknown[], cursor: 0 }));
@@ -68,14 +69,18 @@ function elements(node: ReactNode): Element[] {
 function render() { harness.cursor = 0; return TaskComposer({ workspace: { ...workspace, kind: 'main' } }); }
 function chips() {
   const chat = elements(render()).find(element => element.type === Chat)!;
-  return elements(chat.props.afterPrompt).filter(element => element.type === Chip);
+  return elements(chat.props.afterPrompt).filter(element => element.type === Chip || element.type === WorkflowChip);
 }
 beforeEach(() => { harness.slots = []; harness.cursor = 0; });
 it('switches to single agent through the workflow chip', () => {
-  const using = chips().find(element => element.props.name === 'Workflow')!;
-  elements(using.props.children).find(element => element.type === Menu.Item && element.props.children === 'Single agent')!.props.onClick();
-  expect(chips().find(element => element.props.name === 'Workflow')!.props.value).toBe('Single agent');
+  chips().find(element => element.type === WorkflowChip)!.props.onSelectAgent();
+  expect(chips().find(element => element.type === WorkflowChip)!.props.kind).toBe('agent');
   expect(chips().some(element => element.props.name === 'Role')).toBe(true);
+});
+it('selects a workflow after single-agent mode', () => {
+  chips().find(element => element.type === WorkflowChip)!.props.onSelectAgent();
+  chips().find(element => element.type === WorkflowChip)!.props.onSelectWorkflow('feature');
+  expect(chips().find(element => element.type === WorkflowChip)!.props).toMatchObject({ workflow: 'feature', kind: 'workflow' });
 });
 it('changes checkout isolation with a chip item', () => {
   const checkout = chips().find(element => element.props.name === 'Checkout')!;
