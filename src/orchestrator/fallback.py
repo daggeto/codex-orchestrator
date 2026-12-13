@@ -10,15 +10,31 @@ object, or turns it off with ``null``.
 import hashlib
 import json
 import re
+import time
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from orchestrator.roles.loader import RoleConfig
 
+# "hit your (5-hour |weekly )?limit" covers Claude's plan limits; "at capacity"
+# is a provider overload that another provider can absorb.
 LIMIT_PATTERNS = re.compile(
-    r"usage limit|rate[ _-]?limit|\b429\b|quota|hit your limit|limit reached|too many requests|insufficient (credits|quota)|out of credits",
+    r"usage limit|rate[ _-]?limit|\b429\b|quota|hit your (?:[\w-]+ )?limit|limit reached|too many requests"
+    r"|insufficient (credits|quota)|out of credits|at capacity",
     re.I,
 )
+
+# How long a limited backend is skipped when the message names no reset time.
+DEFAULT_COOLDOWN_SECONDS = 60 * 60
+MAX_COOLDOWN_SECONDS = 24 * 60 * 60
+RESET_TIME = re.compile(
+    r"(?:resets|try again at)\s+(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)(?:\s*\(([\w/+-]+)\))?", re.I)
+
+# backend -> monotonic deadline. In memory only: a restart clears it, and the
+# next limit error sets it again.
+_cooldowns: dict[str, float] = {}
 
 DEFAULT_FALLBACK = {
     "claude": {"provider": "codex", "model": "gpt-6.1-sol"},
@@ -31,6 +47,46 @@ INHERIT = "agent"
 
 def is_limit_error(*texts: str) -> bool:
     return any(LIMIT_PATTERNS.search(text) for text in texts if text)
+
+
+def limit_reset_seconds(text: str, now: datetime | None = None) -> int:
+    """Seconds until the reset time a limit message names, or the default.
+
+    Understands "resets 1:20pm (Europe/Vilnius)" and "try again at 2:39 PM".
+    A time without a zone is read as local time.
+    """
+    match = RESET_TIME.search(text or "")
+    if not match:
+        return DEFAULT_COOLDOWN_SECONDS
+    hour, minute = int(match.group(1)) % 12, int(match.group(2) or 0)
+    if match.group(3).lower().startswith("p"):
+        hour += 12
+    zone = None
+    if match.group(4):
+        try:
+            zone = ZoneInfo(match.group(4))
+        except (ZoneInfoNotFoundError, ValueError):
+            zone = None
+    current = (now or datetime.now(timezone.utc)).astimezone(zone)
+    reset = current.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if reset <= current:
+        reset += timedelta(days=1)
+    return min(int((reset - current).total_seconds()) + 60, MAX_COOLDOWN_SECONDS)
+
+
+def mark_limited(backend: str, message: str = "") -> None:
+    """Skip ``backend`` in new graph steps until its limit resets."""
+    _cooldowns[backend] = time.monotonic() + limit_reset_seconds(message)
+
+
+def is_cooling(backend: str) -> bool:
+    deadline = _cooldowns.get(backend)
+    if deadline is None:
+        return False
+    if time.monotonic() >= deadline:
+        _cooldowns.pop(backend, None)
+        return False
+    return True
 
 
 def fallback_role(base: RoleConfig, fb: dict) -> RoleConfig:

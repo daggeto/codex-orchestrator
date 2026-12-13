@@ -15,7 +15,7 @@ from aiohttp import web
 
 from orchestrator.core import Orchestrator
 from orchestrator.workflows.builtins import WORKFLOW_GROUPS
-from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, design, usage, terminal, github
+from orchestrator.api import projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, profiles, workflow_defs, builder, design, usage, terminal, github, service
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ def create_app(orch: Orchestrator) -> web.Application:
     usage.register(app)
     terminal.register(app)
     github.register(app)
+    service.register(app)
     app.router.add_get('/api/filesystem/directories', filesystem.directories)
     app.router.add_get("/health", health)
     app.router.add_get("/api/session", session_info)

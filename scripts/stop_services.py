@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -11,9 +12,12 @@ import signal
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 
 ROOT = Path(__file__).resolve().parents[1]
+DRAIN_POLL_SECONDS = 3
 
 
 def probe(argv: list[str]) -> str:
@@ -50,15 +54,72 @@ def port_number(value: str) -> int:
     return number
 
 
+def drain_request(port: int, method: str) -> dict | None:
+    """Call the API's drain endpoint; None when this service has no drain support."""
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/service/drain", method=method,
+                                     data=b"" if method != "GET" else None)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.loads(response.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (404, 405):
+            return None
+        raise RuntimeError(f"Drain request failed with HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        return None
+
+
+def describe(entry: dict) -> str:
+    title = entry.get("title") or entry.get("task_id") or "task"
+    return f"{title} ({entry.get('workflow') or 'task'}: {entry.get('step')})"
+
+
+def drain(port: int, timeout: int) -> None:
+    """Pause new work and wait until no agent turn is running."""
+    status = drain_request(port, "POST")
+    if status is None:
+        print("This API cannot drain; stopping running work now.", flush=True)
+        return
+    deadline = time.monotonic() + timeout
+    shown: list[str] = []
+    try:
+        while status.get("active"):
+            lines = [describe(entry) for entry in status["active"]]
+            if lines != shown:
+                print("Waiting for running agent work to finish (new work is paused):", flush=True)
+                for line in lines:
+                    print(f"  - {line}", flush=True)
+                shown = lines
+            if time.monotonic() >= deadline:
+                drain_request(port, "DELETE")
+                raise RuntimeError(
+                    f"Agent work still running after {timeout // 60} min: {'; '.join(lines)}. "
+                    "The service keeps running. Use make stop ARGS='--now' to stop anyway.")
+            time.sleep(DRAIN_POLL_SECONDS)
+            status = drain_request(port, "GET") or {}
+    except KeyboardInterrupt:
+        drain_request(port, "DELETE")
+        raise RuntimeError("Stop cancelled; the service keeps running and accepts new work again.") from None
+    waiting = status.get("waiting_for_you") or []
+    if waiting:
+        print(f"{len(waiting)} task(s) waiting for your answer will ask again after the restart.", flush=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=port_number, default=8420)
     parser.add_argument("--web-port", type=port_number, default=5173)
     parser.add_argument("--preview-port", type=port_number, default=4173)
     parser.add_argument("--timeout", type=int, default=30, help="shutdown wait in seconds (default: 30)")
+    parser.add_argument("--now", action="store_true",
+                        help="stop immediately, interrupting running agent turns")
+    parser.add_argument("--drain-timeout", type=int, default=900,
+                        help="seconds to wait for running agent turns before giving up (default: 900)")
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("--timeout must be positive")
+    if args.drain_timeout <= 0:
+        parser.error("--drain-timeout must be positive")
     for tool in ("lsof", "ps"):
         if not shutil.which(tool):
             raise RuntimeError(f"{tool} is required to identify service processes")
@@ -78,6 +139,9 @@ def main() -> int:
                 refused = True
                 continue
             services[pid] = (started, label)
+
+    if not args.now and any(label == "API" for _, label in services.values()):
+        drain(args.api_port, args.drain_timeout)
 
     pending = {}
     for pid, (started, label) in services.items():

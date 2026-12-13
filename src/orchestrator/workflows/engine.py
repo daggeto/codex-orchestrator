@@ -374,6 +374,10 @@ def continuation_checkpoint(workflow, record):
     return checkpoint
 
 
+# Run phase for a workflow that a service drain stopped at a step boundary.
+PAUSED_FOR_RESTART = "paused_for_restart"
+
+
 class WorkflowEngine:
     """Executes workflows using the agent registry."""
 
@@ -382,6 +386,10 @@ class WorkflowEngine:
         self._store = store
         self._bus = bus
         self._active_runs: dict[str, WorkflowContext] = {}
+        # While draining, runs finish their current step and pause before the
+        # next one, so a restart interrupts no agent turn.
+        self.draining = False
+        self.running_steps: dict[str, dict[str, Any]] = {}
 
     async def run(
         self,
@@ -474,6 +482,13 @@ class WorkflowEngine:
             iterations = checkpoint["iteration"]
 
             while current_idx < len(workflow.steps) and iterations < iteration_limit:
+                if self.draining:
+                    # The checkpoint already points at this step; nothing ran yet.
+                    paused = True
+                    pause_reason = PAUSED_FOR_RESTART
+                    logger.info("Workflow %s: paused before %s for a service restart",
+                                rid[:8], workflow.steps[current_idx].step_id)
+                    break
                 iterations += 1
                 step = workflow.steps[current_idx]
 
@@ -486,10 +501,16 @@ class WorkflowEngine:
                 record.state.update(current_step=step.step_id, iteration=iterations)
                 await ctx.save_owned_run(record)
                 mr_status_before = ctx.variables.get('mr_status')
+                self.running_steps[rid] = {
+                    "run_id": rid, "task_id": ctx.variables.get("task_id"), "workflow": workflow.name,
+                    "step_id": step.step_id, "started_at": datetime.now(timezone.utc).isoformat(),
+                }
                 try:
                     result = await ctx.execute_step(step)
                 except Exception as exc:
                     result = StepResult(False, error=str(exc))
+                finally:
+                    self.running_steps.pop(rid, None)
                 if result.success and result.next_step and result.next_step != '__end__' and workflow.get_step(result.next_step) is None:
                     result = StepResult(False, output=result.output, error=f"Branch target '{result.next_step}' not found")
                 if not result.success and not result.pause_reason:

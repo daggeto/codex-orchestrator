@@ -11,6 +11,7 @@ from pathlib import Path
 import uuid
 
 from orchestrator.processes import owner_alive, process_identity
+from orchestrator.workflows.engine import PAUSED_FOR_RESTART
 from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
 from orchestrator.workflows.merge_request import _run, resolve_publication_identity
 from orchestrator.roles.loader import RoleConfig
@@ -65,6 +66,10 @@ class TaskService:
         self.owner_pid = os.getpid()
         self.owner_started = process_identity(self.owner_pid)
 
+    def refuse_while_draining(self):
+        if self.orch.engine.draining:
+            raise Conflict('The orchestrator is restarting. Try again once it is back.')
+
     def schedule(self, task_id, operation):
         job = asyncio.create_task(operation)
         self.running[task_id] = job
@@ -110,6 +115,7 @@ class TaskService:
     async def submit(self, workspace_id, prompt, kind='workflow', settings=None, isolation='auto', idempotency_key=None, attachment_ids=None, draft_id=None, copy_from_task_id=None, omit_unavailable=False):
         from orchestrator.attachments import AttachmentService, identities
         attachment_ids = identities([] if attachment_ids is None else attachment_ids)
+        self.refuse_while_draining()
         settings = dict(settings or {})
         if any(key.startswith('legacy_') for key in settings):
             raise ValueError('Legacy sessions use saved-agent commands')
@@ -459,6 +465,12 @@ class TaskService:
                 await self.store.write('UPDATE workflow_runs SET task_id=? WHERE run_id=?', (task_id, run.run_id))
                 result = await self.orch.engine.run(self.orch.workflows[settings['workflow']], variables, run.run_id, accepted=True, continuing=continuation is not None)
                 saved_run = await self.store.get_workflow_run(run.run_id)
+                if saved_run.state.get('phase') == PAUSED_FOR_RESTART:
+                    # A drain stopped the run between steps; Continue resumes it.
+                    await self.store.task_status(task_id, 'interrupted', 'Paused for a service restart; continue when it is back',
+                                                 expected=('active', 'waiting_input'))
+                    await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
+                    return
                 if saved_run.state.get('phase') in {'waiting_for_plan_approval', 'waiting_for_scope_decision'}:
                     await self.store.task_status(task_id, 'waiting_input', 'Scope decision needed' if saved_run.state.get('phase') == 'waiting_for_scope_decision' else 'Plan approval needed')
                     await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
@@ -535,6 +547,7 @@ class TaskService:
             raise ValueError('Invalid message idempotency key')
         fingerprint = hashlib.sha256(json.dumps([message.strip(), ids]).encode()).hexdigest()
         async with self.accept_lock:
+            self.refuse_while_draining()
             if idempotency_key:
                 old = await self.store.one('SELECT * FROM task_messages WHERE task_id=? AND idempotency_key=?', (task_id, idempotency_key))
                 if old:

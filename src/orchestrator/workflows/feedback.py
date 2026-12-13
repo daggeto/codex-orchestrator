@@ -161,11 +161,23 @@ class FeedbackAnalysisStep(Step):
         result = await agent.send_message(thread, AgentInput(prompt))
         if not result.ok:
             return StepResult(False, error=result.error or 'Feedback analysis failed')
-        try:
-            analysis = validate_analysis(trailing_json(result.full_text))
+        def parse(text):
+            analysis = validate_analysis(trailing_json(text))
             validate_routing(analysis.get('routing'))
+            return analysis
+        try:
+            analysis = parse(result.full_text)
         except (ValueError, TypeError) as exc:
-            return StepResult(False, error=f'Invalid feedback analysis: {exc}')
+            # One repair turn on the same thread; the analysis itself is kept.
+            repair = await agent.send_message(thread, AgentInput(
+                f'Your last reply could not be used: {exc}. Reply again with only the final JSON analysis '
+                'object, in the exact format requested, and no other text.'))
+            if not repair.ok:
+                return StepResult(False, error=f'Invalid feedback analysis: {exc}')
+            try:
+                analysis = parse(repair.full_text)
+            except (ValueError, TypeError) as again:
+                return StepResult(False, error=f'Invalid feedback analysis: {again}')
         changed = await ctx.store.write("UPDATE feedback SET analysis_json=? WHERE feedback_id=? AND revision=? AND status='analysing'",
                                         (json.dumps(analysis), fid, revision))
         if not changed:

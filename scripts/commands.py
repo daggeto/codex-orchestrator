@@ -66,11 +66,18 @@ COMMANDS = (
     Command("stop", "Stop this checkout's API and web services.", "python", ("scripts/stop_services.py",),
             "Finds listeners on API port 8420, Vite dev port 5173, and preview port 4173. "
             "Verifies each process command and working directory belong to this checkout before sending Ctrl+C (SIGINT). "
-            "Works after a service terminal closes; stopping the API interrupts active tasks and shuts down its agents. "
-            "Waits up to 30 seconds for processes to exit, without force killing. Already stopped services are a no-op. "
+            "Before stopping the API it drains: new tasks, messages and continuations are refused, running workflow steps and chat turns finish, "
+            "and workflows pause before their next step. It lists what it waits for and waits up to 15 minutes (--drain-timeout seconds). "
+            "Paused tasks show as interrupted ('Paused for a service restart') and resume from the next step with Continue; "
+            "steps waiting for your answer do not block the drain and ask again after the restart. "
+            "If work is still running at the timeout, the drain ends, the service keeps running and nothing is stopped; Ctrl+C while waiting does the same. "
+            "--now skips the drain and interrupts active tasks immediately, as before. "
+            "Works after a service terminal closes. Waits up to 30 seconds for processes to exit, without force killing. "
+            "Already stopped services are a no-op. "
             "Requires lsof and ps. Use --api-port, --web-port, or --preview-port for custom ports, "
             "and --timeout for a different shutdown wait in seconds. Services using --no-api cannot be discovered by port.",
-            ("make stop", 'make stop ARGS="--api-port 8421 --web-port 5174"')),
+            ("make stop", "make stop ARGS='--now'", "make stop ARGS='--drain-timeout 1800'",
+             'make stop ARGS="--api-port 8421 --web-port 5174"')),
     Command("task", "Submit a task to the running service without prompts.", "orch", ("task",),
             "Requires a quoted DESCRIPTION inside ARGS. Connects to the service started by make start; "
             "starts task-owned workflow agents, waits for the result, and prints the run ID. "

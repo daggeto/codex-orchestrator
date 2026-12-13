@@ -164,6 +164,12 @@ class PrepareWorktreeStep(Step):
         try:
             root = await _run(str(ctx.variables.get("cwd") or Path.cwd()),
                               "git", "rev-parse", "--show-toplevel")
+            try:
+                await _run(root, "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+            except (OSError, RuntimeError, ValueError):
+                return StepResult(success=False, error=(
+                    "This repository has no commits yet, so there is nothing to branch a task worktree from. "
+                    "Make an initial commit, then continue."))
             return StepResult(success=True, output=await prepare_worktree(ctx, root, "HEAD"))
         except (OSError, RuntimeError, ValueError) as exc:
             return StepResult(success=False, error=f"Cannot prepare task worktree: {exc}")

@@ -208,6 +208,8 @@ async def accept_continuation(request):
 
 async def _accept_continuation(request):
     orch = request.app["orch"]
+    if orch.engine.draining:
+        return web.json_response({"error": "The orchestrator is restarting. Continue once it is back."}, status=409)
     try:
         body = await request.json()
         token = body.get("request_id") if isinstance(body, dict) else None

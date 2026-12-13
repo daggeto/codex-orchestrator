@@ -34,6 +34,23 @@ from orchestrator.roles.loader import RoleConfig
 logger = logging.getLogger(__name__)
 
 
+def codex_request_usage(usage: dict) -> dict[str, int]:
+    """Tokens of the one model request a ``tokenUsage`` update describes.
+
+    ``last`` is the latest request. ``total`` covers the whole thread, so it
+    is never added per turn. Reasoning tokens are part of ``outputTokens``.
+    """
+    last = usage.get("last") or {}
+    if not last:
+        return {}
+    return {
+        "input_tokens": int(last.get("inputTokens") or 0),
+        "output_tokens": int(last.get("outputTokens") or 0),
+        "cached_tokens": int(last.get("cachedInputTokens") or 0),
+        "total_tokens": int(last.get("totalTokens") or 0),
+    }
+
+
 class CodexAgent(Agent):
     """
     Agent backed by a `codex app-server --listen ws://...` process.
@@ -596,6 +613,7 @@ class CodexAgent(Agent):
         files_changed: list[str] = []
         commands_run: list[str] = []
         token_usage: dict[str, int] = {}
+        usage_events = 0
         error: str | None = None
         completed = False
         final_text: str | None = None
@@ -619,19 +637,21 @@ class CodexAgent(Agent):
                     commands_run.append(cmd if isinstance(cmd, str) else " ".join(cmd))
             if event.event_type == EventType.ERROR:
                 detail = event.params.get("error", event.params)
-                error = detail.get("message", "Unknown error") if isinstance(detail, dict) else str(detail)
-            # Capture token usage from thread/tokenUsage/updated events
+                message = detail.get("message", "Unknown error") if isinstance(detail, dict) else str(detail)
+                if event.params.get("willRetry"):
+                    # Codex retries by itself (e.g. "Reconnecting... 2/5"); the turn
+                    # fails only if turn/completed later reports it.
+                    logger.info("Codex will retry on thread %s: %s", thread_id, message)
+                else:
+                    error = message
+            # Each thread/tokenUsage/updated event reports one model request in
+            # "last"; a turn makes many requests, so sum them.
             if event.method in ("thread/tokenUsage/updated", EventType.THREAD_TOKEN_USAGE):
-                usage = event.params.get("tokenUsage", {})
-                # "last" is this turn; "total" is the whole thread so far.
-                total = usage.get("last") or usage.get("total", {})
-                if total:
-                    token_usage = {
-                        "input_tokens": total.get("inputTokens", 0),
-                        "output_tokens": total.get("outputTokens", 0) + total.get("outputTokensDetails", {}).get("reasoningTokens", 0),
-                        "cached_tokens": total.get("cachedInputTokens", 0),
-                        "total_tokens": total.get("totalTokens", 0),
-                    }
+                request = codex_request_usage(event.params.get("tokenUsage", {}))
+                if request:
+                    usage_events += 1
+                    for key, value in request.items():
+                        token_usage[key] = token_usage.get(key, 0) + value
             # Also capture from turn/completed
             if event.is_turn_completed:
                 completed = True
@@ -639,7 +659,7 @@ class CodexAgent(Agent):
                 if turn_data.get("status") in {"failed", "interrupted"}:
                     detail = turn_data.get("error") or {}
                     error = detail.get("message") or f"Turn {turn_data['status']}"
-                if "tokenUsage" in turn_data:
+                if "tokenUsage" in turn_data and not usage_events:
                     tu = turn_data["tokenUsage"].get("last") or turn_data["tokenUsage"].get("total", {})
                     if tu:
                         token_usage = {

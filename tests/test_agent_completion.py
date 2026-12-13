@@ -32,6 +32,29 @@ class AgentCompletionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result.ok)
         self.assertEqual(result.error, 'Usage limit exceeded')
 
+    async def test_retried_reconnect_does_not_fail_completed_turn(self):
+        agent = self.agent([
+            StreamEvent('error', {'error': {'message': 'Reconnecting... 2/5'}, 'willRetry': True}),
+            StreamEvent('item/completed', {'item': {'type': 'agentMessage',
+                        'phase': 'final_answer', 'text': 'Done'}}),
+            StreamEvent('turn/completed', {'turn': {'status': 'completed'}}),
+        ])
+        result = await agent.send_message('thread', 'Implement')
+        self.assertTrue(result.ok)
+        self.assertEqual(result.full_text, 'Done')
+
+    async def test_turn_tokens_sum_every_model_request(self):
+        def usage(inp, cached, out):
+            return StreamEvent('thread/tokenUsage/updated', {'tokenUsage': {
+                'last': {'inputTokens': inp, 'cachedInputTokens': cached, 'outputTokens': out,
+                         'totalTokens': inp + out},
+                'total': {'inputTokens': 999999, 'outputTokens': 999999, 'totalTokens': 1999998}}})
+        agent = self.agent([usage(100, 50, 10), usage(200, 150, 20), usage(300, 250, 30),
+                            StreamEvent('turn/completed', {'turn': {'status': 'completed'}})])
+        result = await agent.send_message('thread', 'Implement')
+        self.assertEqual({k: result.token_usage[k] for k in ('input_tokens', 'cached_tokens', 'output_tokens', 'total_tokens')},
+                         {'input_tokens': 600, 'cached_tokens': 450, 'output_tokens': 60, 'total_tokens': 660})
+
     async def test_failed_completion_is_not_success(self):
         agent = self.agent([StreamEvent('turn/completed', {
             'turn': {'status': 'failed', 'error': {'message': 'Backend failed'}}})])

@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_limit_error, node_fallback
+from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_cooling, is_limit_error, mark_limited, node_fallback
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
@@ -570,7 +570,8 @@ class GraphNodeStep(Step):
         using_fallback = False
         primary_error = None
         fb = node_fallback(self.node.get("fallback", INHERIT), primary.role)
-        if fb and primary.role.backend in ctx.variables.get("_limited_backends", []):
+        if fb and (primary.role.backend in ctx.variables.get("_limited_backends", [])
+                   or is_cooling(primary.role.backend)):
             agent = await self._fallback_agent(ctx, primary, fb)
             using_fallback = True
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
@@ -614,6 +615,7 @@ class GraphNodeStep(Step):
                     limited = ctx.variables.setdefault("_limited_backends", [])
                     if primary.role.backend not in limited:
                         limited.append(primary.role.backend)
+                    mark_limited(primary.role.backend, primary_error)
                     entry = usage_entry(self.step_id, label, agent, spent)
                     if entry:
                         entries.append(entry)
