@@ -16,9 +16,10 @@ normal ``Workflow`` so checkpoints, recovery and the task UI are reused.
 
 from __future__ import annotations
 
-import uuid
-import copy
 import asyncio
+import copy
+import uuid
+from datetime import datetime, timezone
 import json
 import logging
 import re
@@ -423,6 +424,77 @@ def component_choice_options(upstream: list[str], results: dict[str, Any]) -> li
     return options
 
 
+def instruction_context(template, variables, results):
+    paragraphs = re.split(r'\n\s*\n', template.strip())
+    def contains_result(text):
+        return any('.' in match.group(1) for match in _TEMPLATE.finditer(text))
+    clean = [paragraph for paragraph in paragraphs if not contains_result(paragraph)]
+    context = render_template(paragraphs[0], variables, {}) if paragraphs and not contains_result(paragraphs[0]) else ''
+    return context, render_template('\n\n'.join(clean), variables, {})
+
+
+def normalise_questions(result):
+    questions = []
+    def add(value):
+        if isinstance(value, list):
+            for item in value:
+                add(item)
+        elif isinstance(value, str):
+            for item in re.split(r'(?m)^\s*(?:\d+[.)]|[-*])\s+', value):
+                text = item.strip()
+                if text.lower().rstrip('.') not in {'', 'none', 'n/a', 'no questions', 'no open questions'} and text not in questions:
+                    questions.append(text)
+    add(result.get('questions') or [])
+    add((result.get('outputs') or {}).get('questions') or [])
+    return [{'id': f'q{i}', 'text': text} for i, text in enumerate(questions, 1)]
+
+
+def result_markdown(outputs, declared, skip=(), summary=''):
+    return '\n\n'.join('## ' + key.replace('_', ' ').capitalize() + '\n\n' +
+        (outputs[key] if isinstance(outputs[key], str) else json.dumps(outputs[key], indent=2))
+        for key in declared if key in outputs and key not in {PLAN_SUMMARY_KEY, *skip}) or summary
+
+
+def supporting_results(nodes, template, results):
+    supporting = []
+    for node in nodes:
+        result = results.get(node['id'], {})
+        outputs = result.get('outputs') or {}
+        keys = re.findall(r'\{\{\s*' + re.escape(node['id']) + r'\.outputs\.([\w-]+)\s*\}\}', template)
+        markdown = result_markdown(outputs, keys, summary=result.get('summary', ''))
+        if markdown:
+            supporting.append({**node, 'markdown': markdown})
+    return supporting
+
+
+def approval_summary(decision, message, state):
+    blocks = [f"Approved revision {state['revision']}." if decision == 'approved' else message]
+    if decision == 'approved' and message.strip():
+        blocks.append(message)
+    author = state['author']
+    label = f"{author['label']} ({author['role']})"
+    answers = [f"{i}. {q['text']}\nAnswer: {state['answers'][q['id']]}" for i, q in enumerate(state['questions'], 1) if state['answers'].get(q['id'], '').strip()]
+    if answers:
+        blocks.append('Answers to ' + label + ':\n' + '\n'.join(answers))
+    if state['messages']:
+        blocks.append('Discussion with ' + label + ':\n' + '\n'.join(
+            ('You' if m['role'] == 'developer' else author['role']) + ': ' + m['text'] for m in state['messages']))
+    return '\n\n'.join(blocks)
+
+
+class ReviewChannel:
+    def __init__(self, ctx, step_id, state, options):
+        self.ctx, self.step_id, self.state, self.options = ctx, step_id, state, options
+        self.queue = asyncio.Queue()
+        self.request_id = None
+
+    async def persist(self):
+        self.ctx.variables.setdefault('_graph_approvals', {})[self.step_id] = self.state
+        await self.ctx.persist()
+        if self.request_id:
+            await self.ctx.store.update_input_options(self.request_id, self.options)
+
+
 class GraphNodeStep(Step):
     """Run one graph node through the envelope protocol and route on its status."""
 
@@ -610,7 +682,8 @@ class GraphNodeStep(Step):
                 return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=f"Invalid task worktree: {exc}")
             data["artifacts"] = {**data.get("artifacts", {}), "commit": head}
         authors = dict(ctx.variables.get('_graph_authors') or {})
-        authors[self.step_id] = {'role': getattr(agent.role, 'name', self.role), 'thread_key': thread_key}
+        authors[self.step_id] = {'role': getattr(agent.role, 'name', self.role),
+                                 'thread_key': thread_key}
         results[self.step_id] = data
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
@@ -626,7 +699,7 @@ class GraphNodeStep(Step):
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
 
-    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None) -> str | None:
+    async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | None:
         service = getattr(ctx.registry, "task_service", None)
         if not service:
             return None
@@ -638,7 +711,7 @@ class GraphNodeStep(Step):
             prompt = f"**{label} needs input**\n\n" + "\n\n".join(f"### Question {i}\n\n{q}" for i, q in enumerate(questions, 1))
         try:
             return await service.request_input(ctx.variables.get("task_id"), prompt, kind=kind,
-                                               execution_id=_execution.get(), timeout=timeout, options=options)
+                                               execution_id=_execution.get(), timeout=timeout, options=options, **({"channel": channel} if channel else {}))
         except TimeoutError:
             return None
 
@@ -679,7 +752,7 @@ class GraphNodeStep(Step):
             return StepResult(False, error="Timed out waiting for human input")
         status = "done"
         if reviewing:
-            approved = answer.strip().lower().rstrip(".!") in APPROVALS
+            approved = is_approval(answer)
             status = "approved" if approved else "changes_requested"
         results[self.step_id] = {"status": status, "summary": answer, "outputs": {}, "findings": [],
                                  "artifacts": {}, "questions": [], "next": None, "legacy": False}
@@ -797,7 +870,7 @@ class GraphNodeStep(Step):
             status, message = answer['decision'], answer.get('message', '')
             state['answers'].update({a['id']: a['answer'] for a in answer.get('answers', [])})
         else:
-            status = 'approved' if answer.strip().lower().rstrip('.!') in APPROVALS else 'changes_requested'
+            status = 'approved' if is_approval(answer) else 'changes_requested'
             message = answer
         summary = approval_summary(status, message, state)
         if status == 'approved' and state['revision'] > 1:
@@ -853,7 +926,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     steps += [build(graph.node(nid)) for nid in order]
     from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, references_design_file
     design_roles = sorted({n.profile for n in graph.nodes if n.profile and references_design_file([n.instructions])})
-    initial_variables = {"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_graph_authors": {}, "_graph_approvals": {}, "_limited_backends": [], "_fallbacks": []}
+    initial_variables = {"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_limited_backends": [], "_fallbacks": []}
     if design_roles:
         # Runs started without a design file render "none" instead of the raw placeholder.
         initial_variables[DESIGN_FILE_VARIABLE] = NO_DESIGN_FILE

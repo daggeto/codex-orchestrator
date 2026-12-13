@@ -68,8 +68,14 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
       for (const file of files) if (file.local) localFiles.current.set(file.attachment_id, file.local);
       attachments.clear();
     }
-    const next: DesignMessage[] = [...messages.filter(item => !item.error), message];
-    setMessages(next); setText(''); setBusy(true);
+    setText('');
+    await send([...messages.filter(item => !item.error), message]);
+  }
+
+  // Sends the conversation and appends the reply. Messages are saved before the
+  // reply arrives, so a reload mid-request leaves a trailing user message.
+  async function send(next: DesignMessage[]) {
+    setMessages(next); setBusy(true);
     try {
       const reply = await post<DesignInterviewReply>(`/api/workspaces/${encodeURIComponent(workspaceId)}/design-interview`, {
         slug: brief && slug !== brief.slug ? slug : undefined,
@@ -103,6 +109,9 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
   }
 
   if (!workspace) return <ResourceState error={!!error}>{error || (data ? 'Workspace not found' : 'Loading workspace…')}</ResourceState>;
+  // A trailing user message with no request in flight means the page was
+  // reloaded or left before the interviewer replied.
+  const interrupted = !busy && messages.at(-1)?.role === 'user';
   const sendDisabled = busy || !attachments.ready || !(text.trim() || attachments.files.length);
   return <>
     <PageHeader eyebrow={<Link to={`/workspaces/${encodeURIComponent(workspaceId)}`}>{workspaceLabel(workspace)}</Link>} title="Design brief"
@@ -124,6 +133,10 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
               </li>)}</ul>}
             </> : <MessageContent text={item.content} />}
           </div>)}
+          {interrupted && <div className="assistant-message is-assistant is-error" role="status">
+            <p>The reply to your last message was lost because the page reloaded before it arrived.</p>
+            <Button onClick={() => void send(messages)}>Resend</Button>
+          </div>}
           {busy && <div className="assistant-message is-assistant is-thinking"><LoaderCircle size={14} className="spin" aria-hidden /> Reading the code and thinking…</div>}
         </div>
         <form className="assistant-composer" onSubmit={event => { event.preventDefault(); void ask(text); }}
