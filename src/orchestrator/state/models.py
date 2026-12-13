@@ -142,6 +142,10 @@ class OwnershipStore:
             await self.task_status(task_id, 'waiting_input', 'Approval needed' if kind in {'review', 'approval'} else 'Waiting for your input',
                                    expected=('queued', 'active', 'waiting_input'))
 
+    async def update_input_options(self, request_id, options):
+        return await self.write("UPDATE input_requests SET options_json=?,updated_at=? WHERE request_id=? AND status='pending'",
+                                (json.dumps(options), now(), request_id))
+
     async def resolve_input(self, request_id, response):
         return await self.write("UPDATE input_requests SET status='resolved',response_json=?,updated_at=? WHERE request_id=? AND status='pending'",
                                 (json.dumps(response), now(), request_id)) == 1

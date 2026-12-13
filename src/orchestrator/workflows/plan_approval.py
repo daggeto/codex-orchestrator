@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from orchestrator.workflows.steps import Step, StepResult, task_snapshot
@@ -141,13 +142,7 @@ class PlanApprovalStep(Step):
                         + '\nDiscussion:\n' + json.dumps(state['messages'])
                         + (protocol('architecture_mapping') if ctx.variables.get('_ux_policy_version') else '')
                         + PLAN_READING_FORMAT + '\nKeep the required JSON response envelope; apply the plan reading format inside its markdown string only.')
-                    before = snapshot
-                    response = await agent.send_message(thread, message)
-                    if not response.ok:
-                        raise ValueError(response.error or 'Plan discussion failed')
-                    if await task_snapshot(ctx, require_clean=False) != before:
-                        raise ValueError('Checkout changed during plan discussion')
-                    result = json.loads(response.full_text)
+                    result = await discussion_turn(ctx, agent, thread, message)
                     if not isinstance(result.get('reply'), str) or not (result.get('markdown') is None or isinstance(result['markdown'], str) and result['markdown'].strip()):
                         raise ValueError('Plan author returned an invalid response; saved draft retained')
                     state['snapshot'] = snapshot
@@ -160,13 +155,42 @@ class PlanApprovalStep(Step):
         return StepResult(True, {'plan_approval': state, '_plan_action': None}, pause_reason='waiting_for_plan_approval')
 
 
-def revise(state, markdown, author):
+def append_revision(state, payload, author, field='markdown'):
     state['revision'] = state.get('revision', 0) + 1
-    state['markdown'] = markdown
+    state[field] = payload[field]
     state.pop('ux_plan_id', None)
     state.pop('approved_revision', None)
-    state.setdefault('revisions', []).append({'revision': state['revision'], 'markdown': markdown,
+    state.setdefault('revisions', []).append({**payload, 'revision': state['revision'],
         'author': author, 'at': datetime.now(timezone.utc).isoformat()})
+
+
+def revise(state, markdown, author):
+    append_revision(state, {'markdown': markdown}, author)
+
+
+def parse_discussion_reply(text):
+    candidates = [text] + list(reversed(re.findall(r'```json\s*([\s\S]*?)```', text)))
+    start, end = text.find('{'), text.rfind('}')
+    if start >= 0 and end > start:
+        candidates.append(text[start:end + 1])
+    for candidate in candidates:
+        try:
+            result = json.loads(candidate)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(result, dict) and isinstance(result.get('reply'), str):
+            return result
+    raise ValueError('The author returned an invalid discussion response; saved draft retained')
+
+
+async def discussion_turn(ctx, agent, thread, message):
+    before = await task_snapshot(ctx, require_clean=False)
+    response = await agent.send_message(thread, message)
+    if await task_snapshot(ctx, require_clean=False) != before:
+        raise ValueError('Checkout changed during the discussion')
+    if not response.ok:
+        raise ValueError(response.error or 'Discussion failed')
+    return parse_discussion_reply(response.full_text)
 
 
 async def action(request):

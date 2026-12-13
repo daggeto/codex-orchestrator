@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 from dataclasses import asdict
 import hashlib
 import json
@@ -18,7 +19,9 @@ from orchestrator.state.store import WorkflowRunRecord
 
 
 class Conflict(RuntimeError):
-    pass
+    def __init__(self, message, *, details=None):
+        super().__init__(message)
+        self.details = details
 
 
 BRIEF_LIMIT = 40_000
@@ -56,6 +59,7 @@ class TaskService:
         self.running = {}
         self.accept_lock = asyncio.Lock()
         self.input_waiters = {}
+        self.review_channels = {}
         self.input_handlers = {}
         self.cancelling = set()
         self.owner_pid = os.getpid()
@@ -607,7 +611,7 @@ class TaskService:
             finally:
                 self.cancelling.discard(task_id)
 
-    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600):
+    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600, channel=None):
         if task_id:
             task = await self.store.task(task_id)
             if task_id in self.cancelling or not task or task['status'] in TERMINAL:
@@ -617,6 +621,9 @@ class TaskService:
         rid = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()
         self.input_waiters[rid] = future
+        if channel is not None:
+            channel.request_id = rid
+            self.review_channels[rid] = channel
         try:
             await self.store.create_input(rid, task_id, prompt, kind, agent_id, execution_id, options)
             if task_id:
@@ -626,10 +633,97 @@ class TaskService:
             return await asyncio.wait_for(future, timeout)
         finally:
             self.input_waiters.pop(rid, None)
+            self.review_channels.pop(rid, None)
             self.input_handlers.get(task_id, set()).discard(handler)
             await self.store.write("UPDATE input_requests SET status='expired',updated_at=? WHERE request_id=? AND status='pending'", (now(), rid))
             if task_id:
                 await self.store.task_status(task_id, 'active', 'Continuing after input', expected=('waiting_input',))
+
+    @staticmethod
+    def _review_answers(state, answers):
+        if not isinstance(answers, list):
+            raise ValueError('answers must be a list')
+        known = {q['id'] for q in state['questions']}
+        parsed = {}
+        for answer in answers:
+            if not isinstance(answer, dict) or answer.get('id') not in known or not isinstance(answer.get('answer'), str):
+                raise ValueError('Each answer must name an open question and contain text')
+            if answer['id'] in parsed:
+                raise ValueError('A question can only be answered once')
+            parsed[answer['id']] = answer['answer']
+        return parsed
+
+    @staticmethod
+    def _review_revision(state, data):
+        if data.get('approval_id') != state['id']:
+            raise Conflict('This approval is no longer active. Your draft is kept.')
+        if state['status'] == 'replying':
+            raise Conflict(f"{state['author']['role']} is still replying. Your draft is kept.")
+        if type(data.get('revision')) is not int:
+            raise ValueError('A revision is required')
+        if data['revision'] != state['revision']:
+            raise Conflict(f"The result changed from revision {data['revision']} to {state['revision']}. Your draft is kept.", details={'revision': state['revision']})
+
+    async def review_action(self, request_id, data):
+        if not isinstance(data, dict) or data.get('action') not in {'chat', 'answers'}:
+            raise ValueError('A chat or answers action is required')
+        key = data.get('idempotency_key')
+        if not isinstance(key, str) or not 1 <= len(key) <= 128:
+            raise ValueError('An idempotency key is required')
+        async with self.accept_lock:
+            channel = self.review_channels.get(request_id)
+            request = await self.store.one('SELECT * FROM input_requests WHERE request_id=?', (request_id,))
+            waiter = self.input_waiters.get(request_id)
+            if channel is None or not request or request['status'] != 'pending' or waiter is None or waiter.done():
+                raise Conflict('This approval is no longer active. Your draft is kept.')
+            state = channel.state
+            if data.get('approval_id') != state['id']:
+                raise Conflict('This approval is no longer active. Your draft is kept.')
+            prior = state['actions'].get(key)
+            if prior is not None:
+                if prior != data:
+                    raise Conflict('Action identity already used for different content')
+                return
+            task = await self.store.task(request['task_id'])
+            if not task or task['status'] != 'waiting_input' or task['archived_at']:
+                raise Conflict('This approval is no longer active. Your draft is kept.')
+            workspace = await self.store.workspace_record(task['workspace_id'])
+            if not workspace or workspace['status'] != 'active':
+                raise Conflict('Workspace is merging or unavailable')
+            self._review_revision(state, data)
+            answers = {}
+            if data['action'] == 'chat':
+                message = data.get('message')
+                if not isinstance(message, str) or not message.strip():
+                    raise ValueError('A message is required')
+            else:
+                answers = self._review_answers(state, data.get('answers'))
+                if not any(value.strip() for value in answers.values()):
+                    raise ValueError('At least one answer is required')
+                message = 'Answers to your questions:\n' + '\n'.join(
+                    f"{i}. {q['text']}\nAnswer: {answers[q['id']]}" for i, q in enumerate(state['questions'], 1) if answers.get(q['id'], '').strip())
+            previous = copy.deepcopy(state)
+            state['answers'].update(answers)
+            state['messages'].append({'role': 'developer', 'text': message, 'at': now()})
+            state.update(status='replying', error=None)
+            state['actions'][key] = data
+            try:
+                await channel.persist()
+            except BaseException:
+                # Keep the shared object used by the graph loop, checkpoint and
+                # input options, but remove every trace of this unqueued action.
+                state.clear()
+                state.update(previous)
+                try:
+                    # persist() saves checkpoint then options. Compensate when
+                    # only the second write failed, including cancellation.
+                    await channel.persist()
+                except Exception:
+                    # Storage may still be unavailable. The live state is
+                    # restored and a retry must not find an accepted identity.
+                    pass
+                raise
+            channel.queue.put_nowait(data)
 
     async def resolve_input(self, request_id, response, attachment_ids=None, draft_id=None):
         from orchestrator.attachments import AttachmentService, identities
@@ -654,6 +748,23 @@ class TaskService:
                     value = answer.get('answers', []) if isinstance(answer, dict) else []
                     if not isinstance(value, list) or not value or not all(isinstance(a, str) and a.strip() for a in value):
                         raise ValueError('Every question requires an answer')
+            elif request['kind'] == 'review':
+                channel = self.review_channels.get(request_id)
+                if isinstance(response, dict):
+                    if channel is None:
+                        raise Conflict('This approval is no longer active. Your draft is kept.')
+                    self._review_revision(channel.state, response)
+                    if response.get('decision') not in {'approved', 'changes_requested'} or not isinstance(response.get('message'), str):
+                        raise ValueError('An approval decision and message are required')
+                    if response['decision'] == 'changes_requested' and not response['message'].strip():
+                        raise ValueError('Describe the changes you want')
+                    self._review_answers(channel.state, response.get('answers', []))
+                elif not isinstance(response, str) or not response.strip():
+                    raise ValueError('A response is required')
+                elif channel and channel.state['status'] == 'replying':
+                    raise Conflict(f"{channel.state['author']['role']} is still replying. Your draft is kept.")
+                elif channel and channel.state['revision'] > 1:
+                    raise Conflict('The result changed. Approve the latest revision explicitly. Your draft is kept.', details={'revision': channel.state['revision']})
             elif request['kind'] == 'approval':
                 if response not in ('approved', 'rejected'):
                     raise ValueError('An approval decision is required')
@@ -674,8 +785,11 @@ class TaskService:
                     if previous['fingerprint'] != fingerprint:
                         raise Conflict('Input request was already answered with different content')
                     return
+                text = response if isinstance(response, str) else json.dumps(response)
+                if request['kind'] == 'review' and isinstance(response, dict):
+                    text = f"Approved revision {response['revision']}" if response['decision'] == 'approved' else response['message']
                 await self._insert_message(db, mid, task['task_id'], 'input_response',
-                    response if isinstance(response, str) else json.dumps(response), None, fingerprint, request_id, response)
+                    text, None, fingerprint, request_id, response)
                 await AttachmentService.active(db, task['workspace_id'], task['task_id'])
                 if ids:
                     await self.orch.attachments.bind(db, task['task_id'], mid, task['workspace_id'], draft_id, ids)

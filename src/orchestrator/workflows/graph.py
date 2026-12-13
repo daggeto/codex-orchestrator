@@ -16,6 +16,9 @@ normal ``Workflow`` so checkpoints, recovery and the task UI are reused.
 
 from __future__ import annotations
 
+import uuid
+import copy
+import asyncio
 import json
 import logging
 import re
@@ -27,7 +30,7 @@ from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_lim
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
-from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT
+from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT, append_revision, discussion_turn
 from orchestrator.workflows.engine import Workflow
 from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
 
@@ -426,7 +429,7 @@ class GraphNodeStep(Step):
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
-                 reviews: list[str] | None = None, summarize: bool = False, **kwargs):
+                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -439,6 +442,7 @@ class GraphNodeStep(Step):
         self.caller = caller
         # Node ids whose results this node reviews; recovery uses it as the fresh-review route.
         self.reviews = reviews or []
+        self.author, self.context_nodes = author, context_nodes or []
         self.summarize = summarize
         self.thread_key = f"graph:{step_id}"
 
@@ -605,10 +609,12 @@ class GraphNodeStep(Step):
             except (OSError, RuntimeError, ValueError) as exc:
                 return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=f"Invalid task worktree: {exc}")
             data["artifacts"] = {**data.get("artifacts", {}), "commit": head}
+        authors = dict(ctx.variables.get('_graph_authors') or {})
+        authors[self.step_id] = {'role': getattr(agent.role, 'name', self.role), 'thread_key': thread_key}
         results[self.step_id] = data
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
-        output = with_usage({"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary})
+        output = with_usage({"_graph": results, "_graph_authors": authors, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary})
         if self.summarize:
             output["_graph_summaries"] = summaries
         if self.caller:
@@ -663,6 +669,8 @@ class GraphNodeStep(Step):
                    if nid in results and nid in saved] if reviewing else None
         if reviewing:
             options += component_choice_options(self.upstream, results)
+            if self.author:
+                return await self._review(ctx, results, prompt, options)
         await self._mark_waiting(ctx, True)
         # No agent turn is held open, so a person may answer whenever they return.
         answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None, options=options)
@@ -671,7 +679,7 @@ class GraphNodeStep(Step):
             return StepResult(False, error="Timed out waiting for human input")
         status = "done"
         if reviewing:
-            approved = is_approval(answer)
+            approved = answer.strip().lower().rstrip(".!") in APPROVALS
             status = "approved" if approved else "changes_requested"
         results[self.step_id] = {"status": status, "summary": answer, "outputs": {}, "findings": [],
                                  "artifacts": {}, "questions": [], "next": None, "legacy": False}
@@ -680,6 +688,129 @@ class GraphNodeStep(Step):
         target = self.table.get(status)
         return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": answer},
                           next_step=target or "__end__")
+
+    def _review_state(self, ctx, results):
+        author = {**self.author, **(ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {})}
+        visits = ctx.variables.get('_graph_visits') or {}
+        saved = ctx.variables.get('_graph_summaries') or {}
+        state = (ctx.variables.get('_graph_approvals') or {}).get(self.step_id)
+        if state and state['author_visit'] == visits.get(author['id'], 0) and state['step_visit'] == visits.get(self.step_id, 0):
+            if state['status'] == 'replying':
+                state.update(status='waiting', error=f"{author['role']} didn't reply before the service restarted. Your message is saved; send it again.")
+            return state
+        result = results.get(author['id'], {})
+        questions = normalise_questions(result)
+        outputs = copy.deepcopy(result.get('outputs') or {})
+        context, instructions = instruction_context(self.node.get('instructions', ''), ctx.variables, results)
+        state = {'type': 'review_state', 'id': uuid.uuid4().hex,
+            'step': {'id': self.step_id, 'label': self.node.get('label') or self.step_id},
+            'author': {'step': author['id'], 'label': author['label'], 'role': author['role']},
+            'author_visit': visits.get(author['id'], 0), 'step_visit': visits.get(self.step_id, 0),
+            'context': context, 'instructions': instructions,
+            'summary': saved.get(author['id'], {}).get('summary') or result.get('summary', ''),
+            'other_summaries': [{**node, 'summary': saved.get(node['id'], {}).get('summary') or results.get(node['id'], {}).get('summary', '')} for node in self.context_nodes],
+            'questions': questions, 'question_sequence': len(questions), 'answers': {}, 'revision': 0, 'revisions': [],
+            'messages': [], 'status': 'waiting', 'error': None, 'actions': {},
+            'supporting': supporting_results(self.context_nodes, self.node.get('instructions', ''), results)}
+        append_revision(state, {'outputs': outputs, 'markdown': result_markdown(outputs, author['outputs'], {'questions'} if questions else (), result.get('summary', ''))}, author['role'])
+        return state
+
+    async def _discuss(self, ctx, state, channel, action):
+        role = state['author']['role']
+        try:
+            await ctx.store.task_status(ctx.variables.get('task_id'), 'waiting_input', f'{role} is replying', expected=('waiting_input',))
+            agent = ctx.get_agent_for_role(role)
+            thread = await ctx.acquire_thread(agent, (ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {}).get('thread_key', f"graph:{self.author['id']}"), cwd=ctx.variables.get('cwd'))
+            # acquire_thread persists the checkpoint mapping. Keep the durable
+            # thread history linked to the author execution, not this human node.
+            message = ('The developer is reviewing your result at ' + state['step']['label'] +
+                '. Do not edit repository files, run commands that change files, or approve anything. '
+                'Answer the latest message. If asked to change the result, return the complete revised outputs. '
+                'Return only JSON {"reply": string, "outputs": object|null} using output keys ' + json.dumps(self.author['outputs']) +
+                '. You may also include plan_summary with an updated plain-language summary; it is presentation metadata only' +
+                '. Current revision, questions, answers, discussion and latest message:\n' + json.dumps({
+                    'outputs': state['revisions'][-1]['outputs'], 'questions': state['questions'],
+                    'answers': state['answers'], 'discussion': state['messages'], 'latest_message': state['messages'][-1]['text']}))
+            reply = await discussion_turn(ctx, agent, thread, message)
+            changed = reply.get('outputs')
+            summary = None
+            if isinstance(changed, dict):
+                changed = dict(changed)
+                summary = changed.pop(PLAN_SUMMARY_KEY, None)
+                if summary is not None and (not isinstance(summary, str) or not summary.strip()):
+                    raise ValueError('The author returned an invalid summary')
+            if changed is not None and (not isinstance(changed, dict) or set(changed) - set(self.author['outputs'])):
+                raise ValueError('The author returned invalid revised outputs')
+            revised = changed is not None and ({**state['revisions'][-1]['outputs'], **changed} != state['revisions'][-1]['outputs']
+                or summary is not None and summary != state['summary'])
+            if revised:
+                outputs = {**state['revisions'][-1]['outputs'], **changed}
+                if summary is not None:
+                    state['summary'] = summary
+                if 'questions' in changed:
+                    questions = normalise_questions({'outputs': outputs})
+                    existing = {q['text']: q['id'] for q in state['questions']}
+                    next_id = state.get('question_sequence', max((int(q['id'][1:]) for q in state['questions']), default=0))
+                    for question in questions:
+                        if question['text'] in existing:
+                            question['id'] = existing[question['text']]
+                        else:
+                            next_id += 1
+                            question['id'] = f'q{next_id}'
+                    state['questions'] = questions
+                    state['question_sequence'] = next_id
+                append_revision(state, {'outputs': outputs, 'markdown': result_markdown(outputs, self.author['outputs'], {'questions'}, state['summary'])}, role)
+            state['messages'].append({'role': 'assistant', 'text': reply['reply'], 'at': datetime.now(timezone.utc).isoformat(), **({'revision': state['revision']} if revised else {})})
+        except Exception as exc:
+            state['error'] = str(exc)
+        else:
+            state['error'] = None
+        state['status'] = 'waiting'
+        await ctx.store.task_status(ctx.variables.get('task_id'), 'waiting_input', 'Approval needed', expected=('waiting_input',))
+        await channel.persist()
+
+    async def _review(self, ctx, results, prompt, options):
+        state = self._review_state(ctx, results)
+        options = [*options, state]
+        channel = ReviewChannel(ctx, self.step_id, state, options)
+        await channel.persist()
+        await self._mark_waiting(ctx, True)
+        ask = asyncio.create_task(self._ask(ctx, [prompt], kind='review', timeout=None, options=options, channel=channel))
+        queued = None
+        try:
+            while not ask.done():
+                queued = asyncio.create_task(channel.queue.get())
+                done, _ = await asyncio.wait({ask, queued}, return_when=asyncio.FIRST_COMPLETED)
+                if ask in done:
+                    break
+                await self._discuss(ctx, state, channel, queued.result())
+            answer = await ask
+        finally:
+            for task in (ask, queued):
+                if task and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (ask, queued) if task), return_exceptions=True)
+        await self._mark_waiting(ctx, False)
+        if answer is None:
+            return StepResult(False, error='Timed out waiting for human input')
+        if isinstance(answer, dict):
+            status, message = answer['decision'], answer.get('message', '')
+            state['answers'].update({a['id']: a['answer'] for a in answer.get('answers', [])})
+        else:
+            status = 'approved' if answer.strip().lower().rstrip('.!') in APPROVALS else 'changes_requested'
+            message = answer
+        summary = approval_summary(status, message, state)
+        if status == 'approved' and state['revision'] > 1:
+            results[self.author['id']]['outputs'] = {k: v for k, v in state['revisions'][-1]['outputs'].items() if k != PLAN_SUMMARY_KEY}
+        results[self.step_id] = {'status': status, 'summary': summary,
+            'outputs': {'decision': status, 'approved_revision': state['revision'] if status == 'approved' else None,
+                'answers': [{'question': q['text'], 'answer': state['answers'].get(q['id'], '')} for q in state['questions']],
+                'discussion': state['messages']}, 'findings': [], 'artifacts': {}, 'questions': [], 'next': None, 'legacy': False}
+        visits = dict(ctx.variables.get('_graph_visits') or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        ctx.variables.get('_graph_approvals', {}).pop(self.step_id, None)
+        return StepResult(True, output={'_graph': results, '_graph_visits': visits,
+            '_graph_approvals': ctx.variables.get('_graph_approvals', {}), f'{self.step_id}_summary': summary}, next_step=self.table.get(status) or '__end__')
 
 
 def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset(),
@@ -692,6 +823,15 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
 
     def build(node: Node, caller: str | None = None) -> GraphNodeStep:
+        author = None
+        context_nodes = []
+        if node.kind == 'human' and 'changes_requested' in statuses(graph, node):
+            candidates = [routes(graph, node).get('changes_requested')] + [e.source for e in graph.edges if e.relation == 'review' and e.target == node.id] + inputs(graph, node.id)
+            author_node = next((graph.node(nid) for nid in candidates if nid and graph.node(nid) and graph.node(nid).kind == 'agent'), None)
+            if author_node:
+                author = {'id': author_node.id, 'label': author_node.label or author_node.id, 'role': author_node.profile, 'outputs': author_node.outputs}
+                referenced = {m.group(1).split('.')[0] for m in _TEMPLATE.finditer(node.instructions)} | set(inputs(graph, node.id))
+                context_nodes = [{'id': n.id, 'label': n.label or n.id, 'role': n.profile} for n in graph.nodes if n.kind == 'agent' and n.id != author_node.id and n.id in referenced]
         return GraphNodeStep(
             node.id, name=node.label or node.id, graph=graph.name,
             node={k: v for k, v in vars(node).items() if k != "position"},
@@ -700,7 +840,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             upstream=[] if caller else inputs(graph, node.id),
             relations=relation_notes(graph, node.id),
             advisors=[build(graph.node(a), node.id) for a in consults(graph, node.id)] if not caller else [],
-            caller=caller,
+            caller=caller, author=author, context_nodes=context_nodes,
             reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             summarize=not caller and node.id in sources,
         )
@@ -713,7 +853,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     steps += [build(graph.node(nid)) for nid in order]
     from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, references_design_file
     design_roles = sorted({n.profile for n in graph.nodes if n.profile and references_design_file([n.instructions])})
-    initial_variables = {"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_limited_backends": [], "_fallbacks": []}
+    initial_variables = {"_graph": {}, "_graph_visits": {}, "_graph_summaries": {}, "_graph_authors": {}, "_graph_approvals": {}, "_limited_backends": [], "_fallbacks": []}
     if design_roles:
         # Runs started without a design file render "none" instead of the raw placeholder.
         initial_variables[DESIGN_FILE_VARIABLE] = NO_DESIGN_FILE

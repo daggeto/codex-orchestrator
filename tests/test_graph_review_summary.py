@@ -32,7 +32,7 @@ def context(summary=True):
     ctx = SimpleNamespace(variables={}, get_agent_for_role=lambda role: agent,
                           acquire_thread=AsyncMock(return_value='thread'), persist_step_thread=AsyncMock(),
                           registry=SimpleNamespace(task_service=SimpleNamespace(request_input=AsyncMock(return_value='approve'))),
-                          run_id='run', store=SimpleNamespace(get_workflow_run=AsyncMock(return_value=None)))
+                          run_id='run', persist=AsyncMock(), store=SimpleNamespace(get_workflow_run=AsyncMock(return_value=None)))
     return ctx, agent
 
 
@@ -75,7 +75,11 @@ class GraphSummaryTests(unittest.IsolatedAsyncioTestCase):
                          downstream._context(plain, plain.variables['_graph']))
 
         self.assertEqual(request.kwargs['kind'], 'review')
-        self.assertEqual(request.kwargs['options'], [{'type': 'plan_summary', 'node': 'plan', 'label': 'Planning', 'summary': '## What changes for you\nA simpler task page.'}])
+        self.assertEqual(request.kwargs['options'][0], {'type': 'plan_summary', 'node': 'plan', 'label': 'Planning', 'summary': '## What changes for you\nA simpler task page.'})
+        review = request.kwargs['options'][1]
+        self.assertEqual(review['type'], 'review_state')
+        self.assertEqual(review['author'], {'step': 'plan', 'label': 'Planning', 'role': 'architect'})
+        self.assertEqual(review['revisions'][0]['outputs'], {'build_plan': '  Full technical plan\nwith exact bytes.\n'})
 
     async def test_missing_summary_is_optional_and_removes_stale_revision(self):
         workflow = compile_graph(graph(), {'architect': object(), 'implementer': object()})

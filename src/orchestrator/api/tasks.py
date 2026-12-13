@@ -183,6 +183,12 @@ async def resolve(request):
     return web.json_response({'status': 'resolved'})
 
 
+async def review_action(request):
+    data = await body(request)
+    await asyncio.shield(own_task(request.app, request.app['orch'].tasks.review_action(request.match_info['request_id'], data)))
+    return web.json_response({'status': 'accepted'}, status=202)
+
+
 async def events(request):
     store = request.app['orch'].store
     aid = request.match_info['agent_id']
@@ -229,4 +235,5 @@ def register(app):
     app.router.add_post('/api/tasks/{task_id}/scope-suggestions/{suggestion_id}/start', start_scope_task)
     app.router.add_get('/api/workspaces/{workspace_id}/tasks', history)
     app.router.add_post('/api/input-requests/{request_id}/resolve', resolve)
+    app.router.add_post('/api/input-requests/{request_id}/actions', review_action)
     app.router.add_get('/api/agents/{agent_id}/events', events)
