@@ -66,7 +66,7 @@ export interface DesignInterviewReply { reply: string; brief: DesignBrief | null
 export interface DesignToken { name: string; value?: string | Record<string, string>; usage?: string }
 export interface DesignTypeStyle { name: string; fontSize?: string; lineHeight?: string; fontWeight?: string | number; family?: string; group?: string; usage?: string }
 export interface DesignSystemDoc { id: string; title: string; path: string; markdown: string }
-export interface DesignSystemComponent { name: string; path: string; markdown: string; preview: boolean }
+export interface DesignSystemComponent { name: string; path: string; markdown: string; preview: boolean; preview_path?: string | null }
 export interface DesignSystem {
   title: string; path: string; manifest: string | null; error?: string;
   last_change: { by?: string; at?: string; via?: string; note?: string } | null;

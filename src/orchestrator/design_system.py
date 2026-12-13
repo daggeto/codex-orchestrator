@@ -128,6 +128,31 @@ def _tokens(data: Any) -> dict[str, Any]:
     }
 
 
+def _layout(found: Path) -> tuple[Path, list[Path], Path]:
+    if found.is_file():
+        project = found.parent
+        bases = [project, project.parent]
+    else:
+        project = found / "project" if (found / "project").is_dir() else found
+        bases = [project, found]
+    folder = project.parent if project.name == "project" else project
+    return project, bases, folder
+
+
+def design_system_folder(checkout: str | Path) -> Path | None:
+    """The only folder that preview files may be served from, or None."""
+    try:
+        root = Path(checkout)
+        found = find_design_system(root)
+        if found is None:
+            return None
+        _, _, folder = _layout(found)
+        resolved = folder.resolve()
+        return resolved if _inside(folder, root) and resolved != root.resolve() else None
+    except (OSError, ValueError):
+        return None
+
+
 def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
     """Everything the page, the card and the interviewer need, or None."""
     root = Path(checkout)
@@ -144,12 +169,7 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
                 error = f"{found.name} is not a JSON object"
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             error = f"{found.name} is not valid JSON: {exc}"
-        project = found.parent
-        bases = [project, project.parent]
-    else:
-        project = found / "project" if (found / "project").is_dir() else found
-        bases = [project, found]
-    folder = project.parent if project.name == "project" else project
+    project, bases, folder = _layout(found)
 
     docs_meta = manifest.get("docs") if isinstance(manifest.get("docs"), dict) else {}
     readme_path = _resolve(docs_meta["readme"], bases, root) if isinstance(docs_meta.get("readme"), str) else None
@@ -184,8 +204,11 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
         for path in sorted(components_dir.glob("*/README.md"))[:MAX_COMPONENTS]:
             text = _read(path, root)
             if text is not None:
+                preview = path.parent / "preview.html"
+                has_preview = preview.is_file() and _inside(preview, folder)
                 components.append({"name": path.parent.name, "path": str(path.relative_to(root)), "markdown": text,
-                                   "preview": (path.parent / "preview.html").is_file()})
+                                   "preview": has_preview,
+                                   "preview_path": preview.relative_to(folder).as_posix() if has_preview else None})
     written = {component["name"] for component in components}
     planned = [item for item in planned if item["name"] not in written]
 
