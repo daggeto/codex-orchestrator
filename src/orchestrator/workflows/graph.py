@@ -33,6 +33,33 @@ from orchestrator.workflows.steps import Step, StepResult, checkout_instructions
 
 logger = logging.getLogger(__name__)
 
+USAGE_KEYS = ("input_tokens", "output_tokens", "cached_tokens", "total_tokens", "duration_ms")
+
+
+def usage_entry(step_id: str, label: str, agent, turns: list[dict]) -> dict | None:
+    """One step's token use and cost, summed over its turns, for ``_usage``.
+
+    Claude reports its real cost; Codex reports tokens only, so its cost is an
+    estimate from the audit rate table and marked as such.
+    """
+    if not turns:
+        return None
+    from datetime import datetime, timezone
+    from orchestrator.audit import estimate_cost
+    entry: dict[str, Any] = {"step": step_id, "label": label, "backend": agent.role.backend,
+                             "model": agent.role.model, "turns": len(turns)}
+    for key in USAGE_KEYS:
+        entry[key] = sum(int(turn.get(key) or 0) for turn in turns)
+    reported = [turn["cost_usd"] for turn in turns if turn.get("cost_usd") is not None]
+    if len(reported) == len(turns):
+        entry["cost_usd"] = round(sum(reported), 6)
+    else:
+        entry["cost_usd"] = estimate_cost(agent.role.model, entry["input_tokens"], entry["output_tokens"], entry["cached_tokens"])
+        entry["cost_estimated"] = True
+    entry["at"] = datetime.now(timezone.utc).isoformat()
+    return entry
+
+
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RELATIONS = ("handoff", "review", "consult")
 KINDS = ("agent", "human")
@@ -48,6 +75,14 @@ MAX_QUESTION_ROUNDS = 3
 WAITING_FOR_HUMAN = "waiting_for_human"
 WAITING_FOR_HUMAN_PHASE = "waiting_for_human_input"
 _TEMPLATE = re.compile(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}")
+
+
+def _builtin(name: str) -> str | None:
+    """Template values every graph can use without a workflow variable."""
+    if name == "design_system_tool":
+        from orchestrator.design_system_tools import tool_command
+        return tool_command()
+    return None
 
 
 class GraphError(ValueError):
@@ -356,10 +391,33 @@ def render_template(template: str, variables: dict[str, Any], results: dict[str,
             value = variables.get("task_description", "")
         else:
             value = variables.get(path[0])
+            if value is None:
+                value = _builtin(path[0])
         if value is None:
             return match.group(0) if path[0] not in results else "(not available yet)"
         return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
     return _TEMPLATE.sub(lookup, template)
+
+
+def is_approval(answer: str) -> bool:
+    """A plain approval word, optionally followed by a component choices block from the approval panel."""
+    from orchestrator.design_system_tools import CHOICES_HEADING
+    head, _, rest = answer.strip().partition("\n")
+    if rest.strip() and not rest.strip().startswith(CHOICES_HEADING):
+        return False
+    return head.strip().lower().rstrip(".!") in APPROVALS
+
+
+def component_choice_options(upstream: list[str], results: dict[str, Any]) -> list[dict[str, Any]]:
+    """Approval panel data for an upstream step that marked components "now" or "later"."""
+    from orchestrator.design_system_tools import parse_component_marks
+    options = []
+    for nid in upstream:
+        outputs = (results.get(nid) or {}).get("outputs") or {}
+        components = parse_component_marks(str(outputs.get("components") or ""))
+        if components:
+            options.append({"type": "component_choice", "node": nid, "components": components})
+    return options
 
 
 class GraphNodeStep(Step):
@@ -460,8 +518,18 @@ class GraphNodeStep(Step):
 
         envelope, text, error = None, "", None
         pending, repairs, rounds = message, 0, 0
+        label = self.node.get("label") or self.step_id
+        spent: list[dict] = []
+        entries: list[dict] = []
+
+        def with_usage(output: dict) -> dict:
+            entry = usage_entry(self.step_id, label, agent, spent)
+            output["_usage"] = list(ctx.variables.get("_usage") or []) + entries + ([entry] if entry else [])
+            return output
+
         while True:
             turn = await agent.send_message(thread, self._turn(pending))
+            spent.append(turn.token_usage or {})
             text = turn.full_text
             if not turn.ok:
                 if fb and not using_fallback and is_limit_error(turn.error or "", text):
@@ -469,6 +537,10 @@ class GraphNodeStep(Step):
                     limited = ctx.variables.setdefault("_limited_backends", [])
                     if primary.role.backend not in limited:
                         limited.append(primary.role.backend)
+                    entry = usage_entry(self.step_id, label, agent, spent)
+                    if entry:
+                        entries.append(entry)
+                    spent = []
                     agent = await self._fallback_agent(ctx, primary, fb)
                     switch = {
                         "step": self.step_id,
@@ -491,7 +563,7 @@ class GraphNodeStep(Step):
                     failure = f"Fallback {agent.role.backend} failed: {failure}"
                     if primary_error:
                         failure = f"Primary {primary.role.backend} failed: {primary_error}; {failure}"
-                return StepResult(False, output={f"{self.step_id}_text": text}, error=failure)
+                return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=failure)
             try:
                 envelope = parse_envelope(text, allowed_statuses=self.allowed, outputs=declared)
             except EnvelopeError as exc:
@@ -511,7 +583,7 @@ class GraphNodeStep(Step):
                 continue
             break
         if error:
-            return StepResult(False, output={f"{self.step_id}_text": text}, error=error)
+            return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=error)
 
         if self.summarize:
             summaries = dict(ctx.variables.get("_graph_summaries") or {})
@@ -531,12 +603,12 @@ class GraphNodeStep(Step):
                 await _run(ctx.variables["task_worktree"], "git", "merge-base", "--is-ancestor",
                            ctx.variables["task_baseline"], head)
             except (OSError, RuntimeError, ValueError) as exc:
-                return StepResult(False, output={f"{self.step_id}_text": text}, error=f"Invalid task worktree: {exc}")
+                return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=f"Invalid task worktree: {exc}")
             data["artifacts"] = {**data.get("artifacts", {}), "commit": head}
         results[self.step_id] = data
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
-        output = {"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary}
+        output = with_usage({"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": envelope.summary})
         if self.summarize:
             output["_graph_summaries"] = summaries
         if self.caller:
@@ -589,6 +661,8 @@ class GraphNodeStep(Step):
         options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
                     'summary': saved[nid]['summary']} for nid in self.upstream
                    if nid in results and nid in saved] if reviewing else None
+        if reviewing:
+            options += component_choice_options(self.upstream, results)
         await self._mark_waiting(ctx, True)
         # No agent turn is held open, so a person may answer whenever they return.
         answer = await self._ask(ctx, [prompt], kind="review" if reviewing else "text", timeout=None, options=options)
@@ -597,7 +671,7 @@ class GraphNodeStep(Step):
             return StepResult(False, error="Timed out waiting for human input")
         status = "done"
         if reviewing:
-            approved = answer.strip().lower().rstrip(".!") in APPROVALS
+            approved = is_approval(answer)
             status = "approved" if approved else "changes_requested"
         results[self.step_id] = {"status": status, "summary": answer, "outputs": {}, "findings": [],
                                  "artifacts": {}, "questions": [], "next": None, "legacy": False}

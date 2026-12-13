@@ -623,7 +623,8 @@ class CodexAgent(Agent):
             # Capture token usage from thread/tokenUsage/updated events
             if event.method in ("thread/tokenUsage/updated", EventType.THREAD_TOKEN_USAGE):
                 usage = event.params.get("tokenUsage", {})
-                total = usage.get("total", {})
+                # "last" is this turn; "total" is the whole thread so far.
+                total = usage.get("last") or usage.get("total", {})
                 if total:
                     token_usage = {
                         "input_tokens": total.get("inputTokens", 0),
@@ -639,7 +640,7 @@ class CodexAgent(Agent):
                     detail = turn_data.get("error") or {}
                     error = detail.get("message") or f"Turn {turn_data['status']}"
                 if "tokenUsage" in turn_data:
-                    tu = turn_data["tokenUsage"].get("total", {})
+                    tu = turn_data["tokenUsage"].get("last") or turn_data["tokenUsage"].get("total", {})
                     if tu:
                         token_usage = {
                             "input_tokens": tu.get("inputTokens", 0),

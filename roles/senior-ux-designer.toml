@@ -20,7 +20,14 @@ system_prompt = """Reading budget:
 Scope:
 - Read UI code (pages, components, styles, client API types) and the API response shapes the UI renders.
 - Do not trace server internals, orchestration code or persistence beyond those response shapes.
-- Do not search the web; the repository and the supplied evidence are the sources."""
+- Do not search the web; the repository and the supplied evidence are the sources.
+
+Design system: when the repository has design-system/, follow its rules, tokens and
+component guidelines. If the feature needs a component that design-system/project/inventory.md
+lists as planned (no components/<Name>/ folder yet), design it from that inventory line, the
+tokens and the rules, and end the brief with "Design system follow-up: write guidelines for
+<Name>, ..." so the developer can start a design system update task for them from the Design
+system page. Never edit design-system/ yourself."""
 
 [role.features]
 # Codex memories and connector apps add context on every step and are not UX evidence.

@@ -123,6 +123,27 @@ def estimate_cost(model: str | None, input_tokens: int, output_tokens: int, cach
     return round(cost, 6)
 
 
+def summarize_usage(entries: list[dict] | None) -> dict:
+    """Totals per step and for the whole run from a workflow's ``_usage`` list."""
+    steps: dict[str, dict] = {}
+    total = {"turns": 0, "input_tokens": 0, "output_tokens": 0, "cached_tokens": 0,
+             "cost_usd": 0.0, "duration_ms": 0, "estimated": False}
+    for entry in entries or []:
+        row = steps.setdefault(entry.get("step", "?"), {
+            "label": entry.get("label"), "runs": 0, "models": [], **{k: 0 for k in total if k != "estimated"},
+            "cost_usd": 0.0, "estimated": False})
+        row["runs"] += 1
+        model = f"{entry.get('backend')}/{entry.get('model')}"
+        if model not in row["models"]:
+            row["models"].append(model)
+        for target in (row, total):
+            for key in ("turns", "input_tokens", "output_tokens", "cached_tokens", "duration_ms"):
+                target[key] += int(entry.get(key) or 0)
+            target["cost_usd"] = round(target["cost_usd"] + float(entry.get("cost_usd") or 0), 6)
+            target["estimated"] = target["estimated"] or bool(entry.get("cost_estimated"))
+    return {"steps": steps, "total": total}
+
+
 @dataclass
 class TurnRecord:
     agent_id: str

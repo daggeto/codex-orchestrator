@@ -25,17 +25,18 @@ design-system/
   project/design-system.json      {"v": 3, "layout": "files", "createdOnFiles": {"v": 1, "at": "<ISO time>"}, "title": "<Product> Design System", "namespace": "<PascalCase>", "libraries": [], "sections": {}, "groups": [], "assetGroups": {}, "blobs": {}, "docs": {"readme": "project/README.md", "sections": []}, "lastChange": {"by": "Claude", "at": "<ISO time>", "via": "Orchestrator design-system workflow", "note": "<one sentence>"}}
   project/README.md               the rules (below)
   project/patterns.md             page and layout patterns for this product's main screens
+  project/inventory.md            planned components with no folder yet, one line each: "- Name: what it is, the tokens and patterns it will use"
   project/changes.md              change log, newest first; for extracted systems, also how it differs from the current app
-  project/tokens.json             {"name", "version", "meta": {"source", "repo", "paths": {"tokens": [...], "components": [...]}, "synced"}, "color": {"themes": [{"id","name"}], "tokens": [{"name", "value": {"<theme id>": "#hex"}, "usage"}]}, "type": {"families": {"sans", "mono"}, "groups": [{"name", "family", "styles": [{"name", "fontSize", "lineHeight", "fontWeight", "usage"}]}]}, "spacing": {"tokens": [...]}, "radius": {"tokens": [...]}, "shadow": {"tokens": [...]}, "size": {"tokens": [...]}}
-  project/components/<Name>/README.md   one guideline per component: purpose, variants, sizes, states, what the consumer provides, do and don't, and the app component it maps to (path)
+  project/tokens.json             {"name", "version", "meta": {"source", "repo", "paths": {"tokens": [...], "components": [...]}, "synced"}, "color": {"themes": [{"id","name"}], "tokens": [{"name", "value": {"<theme id>": "#hex"}, "usage", "on": ["<surface token names this text, icon or border sits on>"]}]}, "type": {"families": {"sans", "mono"}, "groups": [{"name", "family", "styles": [{"name", "fontSize", "lineHeight", "fontWeight", "usage"}]}]}, "spacing": {"tokens": [...]}, "radius": {"tokens": [...]}, "shadow": {"tokens": [...]}, "size": {"tokens": [...]}}
+  project/components/<Name>/README.md   one guideline per built component, about 200 words: purpose, variants, sizes, states, what the consumer provides, do and don't, and the app component it maps to (path)
   project/components/<Name>/preview.html  a static preview using components/bundle.css and css/tokens.css only
   project/components/bundle.css   preview styles built only from token variables
-  css/tokens.css                  every token as a CSS custom property, per theme; generated from tokens.json
+  css/tokens.css                  every token as a CSS custom property, per theme; generated from tokens.json by the design system tool, never written by hand
 
-Every token has a usage line that says when to use it. Token names describe roles (surface, fg-muted, status-danger), never values (gray-700, blue).
+Every token has a usage line that says when to use it. Every text, icon, border and focus color lists the surfaces it sits "on", so the check can measure its contrast. Token names describe roles (surface, fg-muted, status-danger), never values (gray-700, blue).
 
 ## project/README.md sections
-An opening paragraph on what the product is and how it should feel; three to five numbered principles that settle most questions; Content fundamentals (voice, casing, labels, errors, dates); Visual foundations (color, type, spacing and density, layout, shape, states, motion); Iconography; Components (an index). Be concrete: name tokens and components, give numbers, say what to avoid.
+An opening paragraph on what the product is and how it should feel; three to five numbered principles that settle most questions; Content fundamentals (voice, casing, labels, errors, dates); Visual foundations (color, type, spacing and density, layout, shape, states, motion); Iconography; Components (an index of built components, pointing to project/inventory.md for planned ones). Be concrete: name tokens and components, give numbers, say what to avoid.
 
 ## Quality bar
 - Text and icon tokens reach 4.5:1 contrast on every surface they are meant for, in every theme. Focus rings are visible on every surface. Targets are at least 24px (44px on touch).
@@ -45,7 +46,7 @@ An opening paragraph on what the product is and how it should feel; three to fiv
 - Avoid generic AI styling: gradient washes, purple-to-blue palettes, glassmorphism, emoji icons, decorative blobs, cards inside cards, left-border accent cards, hero-metric tiles, tracked all-caps eyebrows, defaulting to Inter or a stock palette when the product has its own identity.
 
 ## Scope
-Edit only design-system/. Never change application code; list what the app would need to change as follow-ups. If the design-system README names a token generation command (for example make tokens), you may run that one command; otherwise write css/tokens.css yourself. Do not run tests, builds or installs. Commit your changes in the worktree."""
+Edit only design-system/. Never change application code; list what the app would need to change as follow-ups. Generate css/tokens.css with the design system tool command given in your step instructions, and run its check before you finish; fix every error it reports. Do not run other tests, builds or installs, and do not write helper scripts. Commit your changes in the worktree."""
 
 [role.features]
 

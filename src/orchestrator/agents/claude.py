@@ -28,6 +28,27 @@ logger = logging.getLogger(__name__)
 STREAM_LINE_LIMIT = 64 * 1024 * 1024
 
 
+def claude_usage(params: dict) -> dict:
+    """Token counts and cost from a Claude result line, in the audit's shape.
+
+    Claude reports uncached input, cache writes and cache reads separately;
+    input_tokens here is their sum so it matches Codex, and cached_tokens is the
+    cache reads.
+    """
+    usage = params.get("usage") or {}
+    fresh = int(usage.get("input_tokens") or 0)
+    written = int(usage.get("cache_creation_input_tokens") or 0)
+    read = int(usage.get("cache_read_input_tokens") or 0)
+    output = int(usage.get("output_tokens") or 0)
+    result: dict = {"input_tokens": fresh + written + read, "output_tokens": output,
+                    "cached_tokens": read, "total_tokens": fresh + written + read + output}
+    if params.get("duration_ms") is not None:
+        result["duration_ms"] = int(params["duration_ms"])
+    if params.get("cost_usd") is not None:
+        result["cost_usd"] = float(params["cost_usd"])
+    return result
+
+
 PERMISSION_MODES = {
     "read-only": "plan",
     "workspace-write": "acceptEdits",
@@ -220,7 +241,9 @@ class ClaudeSession:
                 params={
                     "threadId": self.thread_id,
                     "session_id": session_id,
-                    "cost_usd": data.get("cost_usd"),
+                    # Newer CLIs report total_cost_usd (subagents included); older ones cost_usd.
+                    "cost_usd": data.get("total_cost_usd", data.get("cost_usd")),
+                    "usage": data.get("usage") or {},
                     "duration_ms": data.get("duration_ms"),
                     "is_error": data.get("is_error", False),
                     "result": data.get("result", ""),
@@ -354,6 +377,7 @@ class ClaudeAgent(Agent):
         events: list[StreamEvent] = []
         error: str | None = None
         completed = False
+        token_usage: dict = {}
 
         async for event in self.stream_message(thread_id, message, model):
             events.append(event)
@@ -363,6 +387,8 @@ class ClaudeAgent(Agent):
                 error = event.params.get("message", "Unknown error")
             if event.is_turn_completed and event.params.get("is_error"):
                 error = event.params.get("result") or "Turn completed with error"
+            if event.is_turn_completed:
+                token_usage = claude_usage(event.params)
             completed = completed or event.is_turn_completed
 
         if not completed and not error:
@@ -372,6 +398,7 @@ class ClaudeAgent(Agent):
             thread_id=thread_id,
             full_text="".join(full_text_parts),
             events=events,
+            token_usage=token_usage,
             error=error,
         )
 

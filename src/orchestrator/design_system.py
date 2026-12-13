@@ -8,6 +8,7 @@ Design export layout this repository uses::
       project/design-system.json   manifest (v3, layout "files")
       project/README.md            rules: principles, content, visual foundations
       project/patterns.md, changes.md, ...
+      project/inventory.md         planned components without a guideline yet
       project/tokens.json          color (per theme), type, spacing, radius, shadow, size
       project/components/<Name>/README.md
       css/tokens.css               generated from tokens.json
@@ -23,6 +24,8 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+
+from orchestrator.design_system_tools import parse_inventory
 
 MANIFEST = "design-system.json"
 FOLDER = "design-system"
@@ -155,8 +158,12 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
     if readme_path:
         docs.append({"id": "rules", "title": "Rules", "path": str(readme_path.relative_to(root)), "markdown": _read(readme_path, root) or ""})
     # Change logs go last; they matter least when reading the rules.
+    planned: list[dict[str, str]] = []
     for path in sorted(project.glob("*.md"), key=lambda item: (item.stem.lower() == "changes", item.name)):
         if readme_path and path.resolve() == readme_path.resolve():
+            continue
+        if path.name == "inventory.md":
+            planned = parse_inventory(_read(path, root) or "")
             continue
         text = _read(path, root)
         if text is not None:
@@ -179,6 +186,8 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
             if text is not None:
                 components.append({"name": path.parent.name, "path": str(path.relative_to(root)), "markdown": text,
                                    "preview": (path.parent / "preview.html").is_file()})
+    written = {component["name"] for component in components}
+    planned = [item for item in planned if item["name"] not in written]
 
     readme = docs[0]["markdown"] if docs and docs[0]["id"] == "rules" else ""
     last = manifest.get("lastChange") if isinstance(manifest.get("lastChange"), dict) else None
@@ -192,8 +201,9 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
         "docs": docs,
         "tokens": tokens,
         "components": components,
+        "planned": planned,
         "counts": {"colors": len(tokens.get("color", [])), "type": len(tokens.get("type", [])),
-                   "components": len(components), "docs": len(docs)},
+                   "components": len(components), "planned": len(planned), "docs": len(docs)},
     }
     if error:
         result["error"] = error
@@ -232,6 +242,9 @@ def interviewer_context(system: dict[str, Any], limit: int = CONTEXT_CHARS) -> s
         components.append(f"- {component['name']}: {first}")
     if components:
         parts.append("### Components\n" + "\n".join(components))
+    planned = [f"- {item['name']}: {item['summary']}" for item in system.get("planned", [])]
+    if planned:
+        parts.append("### Planned components (no guideline yet; follow the tokens and rules)\n" + "\n".join(planned))
     text = "\n\n".join(parts)
     if len(text) > limit:
         text = text[:limit].rstrip() + "\n\n…(design system truncated; read the folder for the rest)"

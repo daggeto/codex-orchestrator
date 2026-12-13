@@ -72,9 +72,11 @@ export interface DesignSystem {
   last_change: { by?: string; at?: string; via?: string; note?: string } | null;
   summary: { text: string; principles: string[] };
   docs: DesignSystemDoc[]; components: DesignSystemComponent[];
+  /** Components listed in project/inventory.md that have no guideline folder yet. */
+  planned?: { name: string; summary: string }[];
   tokens: { themes?: { id: string; name?: string }[]; color?: DesignToken[]; families?: Record<string, string>; type?: DesignTypeStyle[];
     spacing?: DesignToken[]; radius?: DesignToken[]; shadow?: DesignToken[]; size?: DesignToken[] };
-  counts: { colors: number; type: number; components: number; docs: number };
+  counts: { colors: number; type: number; components: number; planned?: number; docs: number };
 }
 export interface DesignSystemTask { task_id: string; title: string; status: string; phase: string; workspace_id: string; created_at: string }
 export interface DesignSystemResponse {
@@ -113,6 +115,8 @@ export interface StepExecution {
   agent_id: string | null; thread_id: string | null; status: string; output: Record<string, unknown>;
 }
 export type PlanSummaryOption = { type: 'plan_summary'; node: string; label: string; summary: string };
+export type ComponentMark = 'now' | 'later';
+export type ComponentChoiceOption = { type: 'component_choice'; node: string; components: { name: string; mark: ComponentMark; summary: string }[] };
 export interface InputRequest {
   created_at?: string; agent_id?: string | null;
   request_id: string; kind: string; prompt: string; options: unknown[];

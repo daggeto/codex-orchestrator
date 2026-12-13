@@ -27,6 +27,13 @@ export async function startDesignSystemTask(workspaceId: string, mode: DesignSys
   });
 }
 
+/** The update request that writes guidelines for planned inventory components. */
+export function plannedComponentsRequest(names: string[]): string {
+  return `Write guidelines for planned components: ${names.join(', ')}\n\n`
+    + 'Write a component folder for each from its line in project/inventory.md, following the reference component, '
+    + 'and remove those lines from the inventory. Where the app already has the component, document the real one and cite its path.';
+}
+
 /** A token value for one theme; single values apply to every theme. */
 export function tokenValue(token: DesignToken, theme: string): string {
   const value = token.value;

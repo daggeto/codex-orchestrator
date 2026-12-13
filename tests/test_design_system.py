@@ -128,6 +128,18 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(validate_graph(graph, roles, set()), [])
         self.assertEqual(roles['design-system-architect'].sandbox, 'workspace-write')
+        self.assertEqual(roles['design-system-writer'].sandbox, 'workspace-write')
+        ids = [node['id'] for node in DESIGN_SYSTEM_GRAPH['nodes']]
+        self.assertEqual(ids, ['discover', 'direction-approval', 'build-foundation', 'build-components', 'review', 'acceptance'])
+        text = json.dumps(DESIGN_SYSTEM_GRAPH)
+        self.assertNotIn('{{build.', text)
+        self.assertIn('{{design_system_tool}} check design-system', text)
+
+    def test_design_system_tool_is_a_builtin_template_value(self):
+        from orchestrator.design_system_tools import tool_command
+        from orchestrator.workflows.graph import render_template
+        self.assertEqual(render_template('{{design_system_tool}} check', {}, {}), tool_command() + ' check')
+        self.assertTrue(tool_command().endswith('-m orchestrator.design_system_tools'))
 
 
 if __name__ == '__main__':

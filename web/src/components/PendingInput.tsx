@@ -19,6 +19,9 @@ import { ApprovalPanel } from './ui/ApprovalPanel';
 import { Notice } from './ui/Notice';
 import { MessageContent } from './MessageContent';
 import { questionPrompt } from '../questionPrompt';
+import { componentChoiceOption, defaultChoices, formatChoices } from '../componentChoices';
+import type { ComponentChoices } from '../componentChoices';
+import { ComponentChoicePicker } from './ComponentChoicePicker';
 type Question = { id: string; question?: string; header?: string; options?: { label: string; description?: string }[] };
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
@@ -27,18 +30,20 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   const draftKey = `input-response:${input.request_id}`;
   const operation = useOperation<AttachmentSubmission & { response: unknown }>(`question:${input.request_id}`, 'question');
   const attachments = useAttachments(`${draftKey}:attachments`, attachmentContext, operation.unresolved);
-  const [draft] = useState<{ response?: string; answers?: Record<string, string>; identity?: string }>(() => { try { return JSON.parse(sessionStorage.getItem(draftKey) || '{}'); } catch { return {}; } });
+  const [draft] = useState<{ response?: string; answers?: Record<string, string>; choices?: ComponentChoices; identity?: string }>(() => { try { return JSON.parse(sessionStorage.getItem(draftKey) || '{}'); } catch { return {}; } });
   const draftIdentity = useRef(draft?.identity || crypto.randomUUID());
   function edited() { draftIdentity.current = crypto.randomUUID(); }
   const [response, setResponse] = useState(draft?.response || '');
   const [answers, setAnswers] = useState<Record<string, string>>(draft?.answers || {});
+  const choiceOption = input.kind === 'review' ? componentChoiceOption(input.options) : undefined;
+  const [choices, setChoices] = useState<ComponentChoices>(() => choiceOption ? { ...defaultChoices(choiceOption), ...(draft?.choices || {}) } : {});
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [resolved, setResolved] = useState(false);
   const lock = useRef(false);
   const accepted = resolved || operation.current?.status === 'accepted';
   const [durable, setDurable] = useState(true);
-  useEffect(() => { try { if (!resolved) sessionStorage.setItem(draftKey, JSON.stringify({ response, answers, identity: draftIdentity.current })); } catch { setDurable(false); } }, [draftKey, response, answers, resolved]);
+  useEffect(() => { try { if (!resolved) sessionStorage.setItem(draftKey, JSON.stringify({ response, answers, choices, identity: draftIdentity.current })); } catch { setDurable(false); } }, [draftKey, response, answers, choices, resolved]);
   useEffect(() => {
     const attempt = operation.current;
     if (!attempt?.request || !operation.unresolved) return;
@@ -57,7 +62,10 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   async function send(replay = false, decision?: string) {
     if (lock.current || accepted || disabled || (!replay && (inactive || operation.unresolved || !(ready || decision) || !attachments.ready))) return;
     lock.current = true; setPending(true); setError('');
-    const responseValue = items.length ? { answers: Object.fromEntries(items.map(q => [q.id, { answers: [answers[q.id]] }])) } : decision ?? response;
+    const reply = decision ?? response;
+    // The choices block follows the approval word or the requested changes; the workflow treats it as final.
+    const responseValue = items.length ? { answers: Object.fromEntries(items.map(q => [q.id, { answers: [answers[q.id]] }])) }
+      : choiceOption ? `${reply.trim()}\n\n${formatChoices(choiceOption, choices)}` : reply;
     let attempt;
     try {
       attempt = replay ? operation.current : operation.prepare({ response: responseValue, ...attachments.payload }, 0, undefined, draftIdentity.current);
@@ -89,9 +97,10 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
     </FieldSet>) : <>{review ? <div className="review-reader">
       {summaries.length ? summaries.map(summary => <section key={summary.node} aria-label="Plain-language summary"><h3>{summaries.length === 1 ? 'Summary' : `Summary from ${summary.label}`}</h3><MessageContent text={summary.summary} headingBase={4} /></section>) : <p className="muted">No plain-language summary was recorded for this plan.</p>}
       <Disclosure title="Full technical plan" defaultOpen={!summaries.length}><PlanReader markdown={input.prompt} /></Disclosure>
-    </div> : <div className="pending-prompt"><MessageContent text={question?.markdown ?? input.prompt} /></div>}{input.kind === 'approval' ? <label>Decision<NativeSelect required value={response} onChange={event => { edited(); setResponse(event.target.value); }}><option value="">Choose…</option><option value="approved">Approve</option><option value="rejected">Reject</option></NativeSelect></label> : <label>{review ? 'Changes you want (optional)' : 'Your response'}<Textarea required={!review} placeholder={answerHint} rows={answerHint ? Math.min(8, (question?.parts || 0) + 2) : undefined} value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>}</>}
+    </div> : null}{choiceOption && <ComponentChoicePicker option={choiceOption} choices={choices} disabled={pending || accepted || inactive}
+      onChange={(name, choice) => { edited(); setChoices(previous => ({ ...previous, [name]: choice })); }} />}{review ? null : <div className="pending-prompt"><MessageContent text={question?.markdown ?? input.prompt} /></div>}{input.kind === 'approval' ? <label>Decision<NativeSelect required value={response} onChange={event => { edited(); setResponse(event.target.value); }}><option value="">Choose…</option><option value="approved">Approve</option><option value="rejected">Reject</option></NativeSelect></label> : <label>{review ? 'Changes you want (optional)' : 'Your response'}<Textarea required={!review} placeholder={answerHint} rows={answerHint ? Math.min(8, (question?.parts || 0) + 2) : undefined} value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>}</>}
     {attachmentContext && <AttachmentPicker controller={attachments} disabled={pending || accepted || inactive || operation.unresolved} />}
-    {review ? <div className="review-actions approval-panel-actions"><Button type="button" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !attachments.ready} onClick={() => void send(false, 'approve')}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Approve plan'}</Button><Button type="submit" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>Request changes</Button>{approvalHint && <p className="muted">{approvalHint}</p>}</div>
+    {review ? <div className="review-actions approval-panel-actions"><Button type="button" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !attachments.ready} onClick={() => void send(false, 'approve')}>{accepted ? 'Answered' : pending ? 'Sending…' : choiceOption ? 'Approve and build' : 'Approve plan'}</Button><Button type="submit" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>Request changes</Button>{approvalHint && <p className="muted">{approvalHint}</p>}</div>
     : <div className="approval-panel-actions"><Button type="submit" variant="primary" disabled={pending || accepted || inactive || disabled || operation.unresolved || !ready || !attachments.ready}>{accepted ? 'Answered' : pending ? 'Sending…' : 'Send response'}</Button></div>}</FieldSet>{operation.unresolved && <Button disabled={pending || disabled} onClick={() => void send(true)}>Check saved response</Button>}{(!durable || !operation.durable) && <Notice tone="waiting" title="Storage is unavailable.">Your response is kept only while this page stays open.</Notice>}{inactive && <Button onClick={onDismiss}>Dismiss saved response</Button>}{operation.unresolved && operation.current?.warning && <Notice tone="danger">{operation.current.warning}</Notice>}{error && !accepted && <Notice tone="danger">{error}</Notice>}
   </ApprovalPanel>;
 }

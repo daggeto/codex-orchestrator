@@ -27,7 +27,14 @@ advisory follow-up work for the developer; they never start another revision cyc
 
 Do not edit files, run checks or search the web. Source inspection does not prove
 visual acceptance, so name what the developer should check in the browser. If the
-change has no interface impact, say so in one sentence."""
+change has no interface impact, say so in one sentence.
+
+Design system: when the repository has design-system/, follow its rules, tokens and
+component guidelines. If the feature needs a component that design-system/project/inventory.md
+lists as planned (no components/<Name>/ folder yet), design it from that inventory line, the
+tokens and the rules, and end the brief with "Design system follow-up: write guidelines for
+<Name>, ..." so the developer can start a design system update task for them from the Design
+system page. Never edit design-system/ yourself."""
 
 [role.features]
 

@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useAppearance } from '../appearance';
-import { designSystemApi, designSystemPath, isColor, startDesignSystemTask, tokenValue } from '../designSystem';
+import { designSystemApi, designSystemPath, isColor, plannedComponentsRequest, startDesignSystemTask, tokenValue } from '../designSystem';
 import type { DesignSystemMode } from '../designSystem';
 import { useNavigation } from '../navigation';
 import { useResource } from '../useResource';
@@ -15,6 +15,7 @@ import { Notice } from '../components/ui/Notice';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import { buttonVariants } from '../components/ui/primitives/button';
+import { Checkbox } from '../components/ui/primitives/checkbox';
 import { RadioGroup, RadioGroupItem } from '../components/ui/primitives/radio-group';
 import { Textarea } from '../components/ui/primitives/textarea';
 import type { DesignSystem, DesignToken, DesignSystemResponse } from '../types';
@@ -54,7 +55,7 @@ export function DesignSystemPage() {
       </li>)}
     </ul></Card>}
     <div className="task-layout"><div className="task-main">
-      {system ? <DesignSystemContent system={system} /> : !data.preview && main && <CreateDesignSystem workspaceId={main.workspace_id} />}
+      {system ? <DesignSystemContent system={system} planned={<PlannedComponents workspaceId={data.preview ? undefined : main?.workspace_id} planned={system.planned || []} />} /> : !data.preview && main && <CreateDesignSystem workspaceId={main.workspace_id} />}
       {!system && data.preview && <ResourceState>This worktree has no design system yet.</ResourceState>}
       {!main && !system && <ResourceState>The repository's main checkout isn't registered, so a design system can't be created here.</ResourceState>}
     </div><aside className="task-side">
@@ -72,6 +73,7 @@ export function DesignSystemPage() {
         <ul className="design-system-toc">
           {system.docs.map(doc => <li key={doc.id}><a href={`#doc-${doc.id}`}>{doc.title}</a></li>)}
           {system.components.length > 0 && <li><a href="#components">Components</a></li>}
+          {!!system.planned?.length && <li><a href="#planned">Planned components</a></li>}
           {(system.tokens.color?.length || system.tokens.type?.length) ? <li><a href="#tokens">Tokens</a></li> : null}
         </ul>
       </Card>}
@@ -141,7 +143,30 @@ function ChangeRequest({ workspaceId }: { workspaceId: string }) {
   </Card>;
 }
 
-function DesignSystemContent({ system }: { system: DesignSystem }) {
+/** Inventory components without a guideline; selecting some starts an update task that writes them. */
+function PlannedComponents({ workspaceId, planned }: { workspaceId?: string; planned: { name: string; summary: string }[] }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const { busy, failure, start } = useStart(workspaceId || '');
+  if (!planned.length) return null;
+  const names = planned.map(item => item.name).filter(name => selected.includes(name));
+  return <Card id="planned">
+    <h2>Planned components</h2>
+    <p className="muted">These have a one-line plan in <code>project/inventory.md</code> but no guideline yet. Write them when a feature needs them; feature briefs name the ones they use.</p>
+    <form className="design-system-form" onSubmit={event => { event.preventDefault(); if (workspaceId && names.length) void start('update', plannedComponentsRequest(names)); }}>
+      <ul className="design-system-planned">
+        {planned.map(item => <li key={item.name}><label>
+          {workspaceId && <Checkbox checked={selected.includes(item.name)} disabled={busy}
+            onCheckedChange={checked => setSelected(previous => checked ? [...previous, item.name] : previous.filter(name => name !== item.name))} />}
+          <span><strong>{item.name}</strong><small>{item.summary}</small></span>
+        </label></li>)}
+      </ul>
+      {failure && <p role="alert" className="error">{failure}</p>}
+      {workspaceId && <Button type="submit" disabled={busy || !names.length}>{busy ? 'Starting…' : names.length ? `Write ${names.length} guideline${names.length === 1 ? '' : 's'}` : 'Select components to write'}</Button>}
+    </form>
+  </Card>;
+}
+
+function DesignSystemContent({ system, planned }: { system: DesignSystem; planned?: ReactNode }) {
   const { tokens } = system;
   const themes = tokens.themes?.length ? tokens.themes : [{ id: 'default', name: 'Value' }];
   return <>
@@ -157,6 +182,7 @@ function DesignSystemContent({ system }: { system: DesignSystem }) {
         <MessageContent text={component.markdown} />
       </details>)}
     </Card>}
+    {planned}
     {(tokens.color?.length || tokens.type?.length) ? <Card id="tokens">
       <h2>Tokens</h2>
       {!!tokens.color?.length && <section aria-labelledby="tokens-color"><h3 id="tokens-color">Color</h3>

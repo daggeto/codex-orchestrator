@@ -21,6 +21,7 @@ _DESIGN_FILE_MARKER = "workflow_design_file_inputs"
 # Seeded nodes whose prompts and outputs changed when design file mode was added.
 _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
 _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
+_DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 
 
 class Conflict(Exception):
@@ -166,6 +167,39 @@ class WorkflowDefService:
                 await self._revision(row["name"], version, data)
                 logger.info("Workflow %s now reads design folders instead of Pencil files", row["name"])
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_FOLDER_MARKER, now()))
+        await self.reload()
+
+    async def adopt_split_design_system_build(self) -> None:
+        """Once, replace an unedited stored design-system graph with the split-build seed.
+
+        The seed now builds the foundation with the architect and the remaining
+        components with a faster writer. Only a graph that still has the single
+        ``build`` node and was never edited (version 1) is replaced; edited graphs
+        are left alone. The previous definition stays in the revision history and
+        running tasks keep the workflow they started with."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_DESIGN_SYSTEM_SPLIT_MARKER,)):
+            return
+        from orchestrator.workflows.design_system import DESIGN_SYSTEM_GRAPH
+        name = DESIGN_SYSTEM_GRAPH["name"]
+        row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (name,))
+        ids = {node.get("id") for node in (row["definition"].get("nodes", []) if row else [])}
+        if row and "build" in ids and "build-foundation" not in ids:
+            if row["version"] != 1:
+                logger.info("Workflow %s was edited, so it keeps its single build step", name)
+            else:
+                graph, errors = self.check(DESIGN_SYSTEM_GRAPH)
+                if errors:
+                    # Retry on the next start, for example once the writer profile loads.
+                    logger.warning("Workflow %s kept its single build step: %s", name, errors)
+                    return
+                else:
+                    data, version = graph.to_dict(), row["version"] + 1
+                    await self.store.write(
+                        "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                        (json.dumps(data), version, now(), name))
+                    await self._revision(name, version, data)
+                    logger.info("Workflow %s now builds the foundation and components in separate steps", name)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_SYSTEM_SPLIT_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:

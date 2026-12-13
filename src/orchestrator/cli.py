@@ -249,7 +249,10 @@ def workflow_run(ctx, name, var, cwd, roles_dir):
 @click.argument("run_id")
 @click.pass_context
 def workflow_show(ctx, run_id):
-    """Show a saved run's phase and complete CI report without starting agents."""
+    """Show a saved run's phase, token use and cost per step, and CI report without starting agents.
+
+    RUN_ID may also be a task ID; its latest run is shown.
+    """
     asyncio.run(_workflow_show(ctx.obj, run_id))
 
 
@@ -259,8 +262,15 @@ async def _workflow_show(obj, run_id):
     try:
         record = await orch.store.get_workflow_run(run_id)
         if not record:
-            raise click.ClickException(f"Unknown workflow run: {run_id}")
-        v = record.state.get("final_variables") or record.state.get("variables", {})
+            row = await orch.store.one(
+                "SELECT run_id FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1", (run_id,))
+            record = await orch.store.get_workflow_run(row["run_id"]) if row else None
+            if record:
+                run_id = record.run_id
+        if not record:
+            raise click.ClickException(f"Unknown workflow run or task: {run_id}")
+        v = (record.state.get("final_variables") or record.state.get("variables")
+             or (record.state.get("checkpoint") or {}).get("variables") or {})
         click.echo(json.dumps({
             "run_id": run_id, "workflow": record.workflow_name, "status": record.status,
             "current_step": record.state.get("current_step"),
@@ -269,6 +279,19 @@ async def _workflow_show(obj, run_id):
                 "ci_repair_count", "review_revision_count", "completion_error",
             )},
         }, indent=2))
+        if v.get("_usage"):
+            from orchestrator.audit import summarize_usage
+            usage = summarize_usage(v["_usage"])
+            click.echo("\nUsage (tokens in / cached / out, cost):")
+            for step, row in usage["steps"].items():
+                mark = " (est.)" if row["estimated"] else ""
+                click.echo(f"  {step:<24} {row['runs']}x  {row['input_tokens']:>10,} / {row['cached_tokens']:>10,} / "
+                           f"{row['output_tokens']:>8,}  ${row['cost_usd']:.2f}{mark}  {row['duration_ms'] // 60000} min  "
+                           f"{', '.join(row['models'])}")
+            t = usage["total"]
+            click.echo(f"  {'total':<24}     {t['input_tokens']:>10,} / {t['cached_tokens']:>10,} / "
+                       f"{t['output_tokens']:>8,}  ${t['cost_usd']:.2f}{' (est.)' if t['estimated'] else ''}  "
+                       f"{t['duration_ms'] // 60000} min")
         if v.get("mr_ci_report"):
             click.echo(v["mr_ci_report"])
     finally:
