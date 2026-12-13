@@ -6,7 +6,7 @@ import { designSystemFileUrl } from '../designSystem';
 import type { DesignSystemResponse } from '../types';
 
 const response: DesignSystemResponse = {
-  available: true, tasks: [], preview: null,
+  available: true, files_available: true, tasks: [], preview: null,
   design_system: {
     title: 'System', path: 'design-system', manifest: null, last_change: null,
     summary: { text: '', principles: [] }, docs: [], components: [], tokens: {},
@@ -29,6 +29,7 @@ describe('worktree design system action', () => {
   it('renders no section or separator for main, unavailable, absent or loading systems', () => {
     expect(markup('main', response)).toBe('');
     expect(markup('worktree', { ...response, available: false })).toBe('');
+    expect(markup('worktree', { ...response, files_available: false })).toBe('');
     expect(markup('worktree', { ...response, design_system: null })).toBe('');
     expect(markup('worktree')).toBe('');
   });

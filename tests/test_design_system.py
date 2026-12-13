@@ -98,6 +98,19 @@ class DesignSystemTests(unittest.TestCase):
         (self.root / 'project/design-system.json').write_text('{}')
         self.assertIsNone(design_system_folder(self.root))
 
+    def test_checkout_root_system_keeps_docs_without_preview(self):
+        (self.root / 'design-system.json').write_text('{"title": "Root system"}')
+        (self.root / 'README.md').write_text('# Root rules')
+        component = self.root / 'components/Button'
+        component.mkdir(parents=True)
+        (component / 'README.md').write_text('# Button')
+        (component / 'preview.html').write_text('<button>Preview</button>')
+        system = load_design_system(self.root)
+        self.assertEqual(system['title'], 'Root system')
+        self.assertEqual(system['docs'][0]['markdown'], '# Root rules')
+        self.assertFalse(system['components'][0]['preview'])
+        self.assertIsNone(system['components'][0]['preview_path'])
+
     def test_summary_takes_paragraph_and_principles(self):
         summary = summarize(README)
         self.assertEqual(summary['text'], 'Calm control room for agents. It stays quiet until you are needed.')
@@ -231,11 +244,20 @@ class DesignSystemFilesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         data = await response.json()
         self.assertTrue(data['available'])
+        self.assertTrue(data['files_available'])
         self.assertEqual(data['preview']['workspace_id'], 'wt')
         self.assertEqual(data['design_system']['title'], 'Acme Design System')
 
-    async def test_presence_hides_root_system_and_missing_checkout(self):
-        for workspace in ('root-system', 'gone', 'other-wt'):
+    async def test_presence_preserves_root_system_docs_without_files(self):
+        response = await self.client.get('/api/repositories/repo/design-system?workspace_id=root-system')
+        self.assertEqual(response.status, 200)
+        data = await response.json()
+        self.assertIsNotNone(data['design_system'])
+        self.assertTrue(data['available'])
+        self.assertFalse(data['files_available'])
+
+    async def test_presence_hides_missing_checkout(self):
+        for workspace in ('gone', 'other-wt'):
             response = await self.client.get(f'/api/repositories/repo/design-system?workspace_id={workspace}')
             if workspace == 'other-wt':
                 self.assertEqual(response.status, 404)

@@ -13,7 +13,7 @@ export const designSystemFileUrl = (repositoryId: string, workspaceId: string, p
   `/api/repositories/${encodeURIComponent(repositoryId)}/design-system/workspaces/${encodeURIComponent(workspaceId)}/files/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 export const showsDesignSystemAction = (kind: string | undefined, response?: DesignSystemResponse): boolean =>
-  kind === 'worktree' && !!response?.available && !!response?.design_system;
+  kind === 'worktree' && !!response?.available && !!response?.files_available && !!response?.design_system;
 
 const FIRST_LINE: Record<DesignSystemMode, string> = {
   extract: 'Design system from the code (Mode: extract)',

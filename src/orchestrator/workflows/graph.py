@@ -424,84 +424,74 @@ def component_choice_options(upstream: list[str], results: dict[str, Any]) -> li
     return options
 
 
-def normalise_questions(result: dict[str, Any]) -> list[dict[str, str]]:
-    """Merge envelope and output questions into stable, numbered prompts."""
-    texts = []
-    for source in (result.get('questions'), (result.get('outputs') or {}).get('questions')):
-        values = source if isinstance(source, list) else [source]
-        for value in values:
-            if not isinstance(value, str):
-                continue
-            for line in value.splitlines():
-                text = re.sub(r'^\s*(?:[-*+]\s+|\d+[.)]\s*)', '', line).strip()
-                if not text or text.lower().rstrip('.!') in {'none', 'n/a', 'no questions'}:
-                    continue
-                if text not in texts:
-                    texts.append(text)
-    return [{'id': f'q{i}', 'text': text} for i, text in enumerate(texts, 1)]
+def instruction_context(template, variables, results):
+    paragraphs = re.split(r'\n\s*\n', template.strip())
+    def contains_result(text):
+        return any('.' in match.group(1) for match in _TEMPLATE.finditer(text))
+    clean = [paragraph for paragraph in paragraphs if not contains_result(paragraph)]
+    context = render_template(paragraphs[0], variables, {}) if paragraphs and not contains_result(paragraphs[0]) else ''
+    return context, render_template('\n\n'.join(clean), variables, {})
 
 
-def instruction_context(template: str, variables: dict[str, Any], results: dict[str, Any]) -> tuple[str, str]:
-    """Keep step instructions separate from the upstream results they embed."""
-    template = _TEMPLATE.sub(lambda match: '' if match.group(1).split('.')[0] in results else match.group(0), template)
-    rendered = render_template(template, variables, results)
-    instructions = '\n\n'.join(part.strip() for part in re.split(r'\n\s*\n', rendered) if part.strip())
-    return (instructions.split('\n', 1)[0] if instructions else '', instructions)
+def normalise_questions(result):
+    questions = []
+    def add(value):
+        if isinstance(value, list):
+            for item in value:
+                add(item)
+        elif isinstance(value, str):
+            for item in re.split(r'(?m)^\s*(?:\d+[.)]|[-*])\s+', value):
+                text = item.strip()
+                if text.lower().rstrip('.') not in {'', 'none', 'n/a', 'no questions', 'no open questions'} and text not in questions:
+                    questions.append(text)
+    add(result.get('questions') or [])
+    add((result.get('outputs') or {}).get('questions') or [])
+    return [{'id': f'q{i}', 'text': text} for i, text in enumerate(questions, 1)]
 
 
-def result_markdown(outputs, declared, exclude=(), fallback='') -> str:
-    """Present technical outputs without leaking presentation metadata."""
-    sections = []
-    for key in declared:
-        if key in exclude or key == PLAN_SUMMARY_KEY:
-            continue
-        value = outputs.get(key)
-        if value is None or value == '':
-            continue
-        text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
-        sections.append(f"## {key.replace('_', ' ').capitalize()}\n\n{text}")
-    return '\n\n'.join(sections) or fallback
+def result_markdown(outputs, declared, skip=(), summary=''):
+    return '\n\n'.join('## ' + key.replace('_', ' ').capitalize() + '\n\n' +
+        (outputs[key] if isinstance(outputs[key], str) else json.dumps(outputs[key], indent=2))
+        for key in declared if key in outputs and key not in {PLAN_SUMMARY_KEY, *skip}) or summary
 
 
-def supporting_results(nodes, instructions, results) -> list[dict[str, Any]]:
-    """Expose the other upstream documents independently of the author result."""
+def supporting_results(nodes, template, results):
     supporting = []
     for node in nodes:
-        result = results.get(node['id']) or {}
+        result = results.get(node['id'], {})
         outputs = result.get('outputs') or {}
-        markdown = result_markdown(outputs, list(outputs))
+        keys = re.findall(r'\{\{\s*' + re.escape(node['id']) + r'\.outputs\.([\w-]+)\s*\}\}', template)
+        markdown = result_markdown(outputs, keys, summary=result.get('summary', ''))
         if markdown:
             supporting.append({**node, 'markdown': markdown})
     return supporting
 
 
-def approval_summary(status, message, state) -> str:
-    decision = 'Approved' if status == 'approved' else 'Changes requested for'
-    sections = [f"{decision} revision {state['revision']}"]
-    if message:
-        sections.append(message)
-    for question in state['questions']:
-        answer = state['answers'].get(question['id'], '')
-        if answer.strip():
-            sections.append(f"{question['text']}\nAnswer: {answer}")
-    for item in state['messages']:
-        speaker = 'You' if item['role'] == 'developer' else state['author']['role']
-        sections.append(f"{speaker}: {item['text']}")
-    return '\n\n'.join(sections)
+def approval_summary(decision, message, state):
+    blocks = [f"Approved revision {state['revision']}." if decision == 'approved' else message]
+    if decision == 'approved' and message.strip():
+        blocks.append(message)
+    author = state['author']
+    label = f"{author['label']} ({author['role']})"
+    answers = [f"{i}. {q['text']}\nAnswer: {state['answers'][q['id']]}" for i, q in enumerate(state['questions'], 1) if state['answers'].get(q['id'], '').strip()]
+    if answers:
+        blocks.append('Answers to ' + label + ':\n' + '\n'.join(answers))
+    if state['messages']:
+        blocks.append('Discussion with ' + label + ':\n' + '\n'.join(
+            ('You' if m['role'] == 'developer' else author['role']) + ': ' + m['text'] for m in state['messages']))
+    return '\n\n'.join(blocks)
 
 
 class ReviewChannel:
-    """Share one approval object between the graph, checkpoint and input UI."""
-
     def __init__(self, ctx, step_id, state, options):
         self.ctx, self.step_id, self.state, self.options = ctx, step_id, state, options
-        self.request_id = None
         self.queue = asyncio.Queue()
+        self.request_id = None
 
     async def persist(self):
         self.ctx.variables.setdefault('_graph_approvals', {})[self.step_id] = self.state
         await self.ctx.persist()
-        if self.request_id is not None:
+        if self.request_id:
             await self.ctx.store.update_input_options(self.request_id, self.options)
 
 

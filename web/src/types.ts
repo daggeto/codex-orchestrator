@@ -80,7 +80,7 @@ export interface DesignSystem {
 }
 export interface DesignSystemTask { task_id: string; title: string; status: string; phase: string; workspace_id: string; created_at: string }
 export interface DesignSystemResponse {
-  design_system: DesignSystem | null; tasks: DesignSystemTask[]; available: boolean;
+  design_system: DesignSystem | null; tasks: DesignSystemTask[]; available: boolean; files_available: boolean;
   preview: { workspace_id: string; branch?: string; path: string } | null;
 }
 export interface ChatMessage { id: string; role: 'user' | 'assistant' | 'system'; content: string }

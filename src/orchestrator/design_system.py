@@ -199,13 +199,14 @@ def load_design_system(checkout: str | Path) -> dict[str, Any] | None:
             error = error or f"tokens.json is not valid JSON: {exc}"
 
     components = []
+    preview_folder = design_system_folder(root)
     components_dir = _resolve("components", [project, folder], root)
     if components_dir and components_dir.is_dir():
         for path in sorted(components_dir.glob("*/README.md"))[:MAX_COMPONENTS]:
             text = _read(path, root)
             if text is not None:
                 preview = path.parent / "preview.html"
-                has_preview = preview.is_file() and _inside(preview, folder)
+                has_preview = preview_folder is not None and preview.is_file() and _inside(preview, preview_folder)
                 components.append({"name": path.parent.name, "path": str(path.relative_to(root)), "markdown": text,
                                    "preview": has_preview,
                                    "preview_path": preview.relative_to(folder).as_posix() if has_preview else None})

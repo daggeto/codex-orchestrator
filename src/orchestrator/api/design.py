@@ -98,15 +98,14 @@ async def design_system(request):
         checkout = workspace["path"]
         preview = {"workspace_id": workspace_id, "branch": workspace.get("branch"), "path": checkout}
     system = await asyncio.to_thread(load_design_system, checkout) if Path(checkout).is_dir() else None
-    if workspace_id and await asyncio.to_thread(design_system_folder, checkout) is None:
-        system = None
+    files_available = await asyncio.to_thread(design_system_folder, checkout) is not None
     tasks = await store.rows(
         "SELECT t.task_id,t.title,t.status,t.phase,t.workspace_id,t.created_at FROM tasks t JOIN workspaces w USING(workspace_id) "
         "WHERE w.repository_id=? AND t.kind='workflow' AND json_extract(t.settings_json,'$.workflow')=? "
         "AND t.status NOT IN ('completed','failed','cancelled') AND t.archived_at IS NULL ORDER BY t.created_at DESC LIMIT 10",
         (repository_id, WORKFLOW))
     return web.json_response({"design_system": system, "tasks": tasks, "preview": preview,
-                              "available": Path(checkout).is_dir()})
+                              "available": Path(checkout).is_dir(), "files_available": files_available})
 
 
 def register(app):
