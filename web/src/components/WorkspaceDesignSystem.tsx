@@ -9,6 +9,6 @@ export function WorkspaceDesignSystem({ repositoryId, workspaceId, response, kin
 }) {
   if (!showsDesignSystemAction(kind, response)) return null;
   return <><Separator /><section><h2>Design system</h2>
-    <Link className={buttonVariants()} to={designSystemPath(repositoryId, workspaceId)}>Preview design system</Link>
+    <Link className={buttonVariants()} to={designSystemPath(repositoryId, kind === 'main' ? undefined : workspaceId)}>Preview design system</Link>
   </section></>;
 }

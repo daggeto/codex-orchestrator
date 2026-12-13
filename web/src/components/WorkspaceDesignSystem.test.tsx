@@ -18,7 +18,7 @@ function markup(kind: string, data?: DesignSystemResponse) {
   return renderToStaticMarkup(<MemoryRouter><WorkspaceDesignSystem kind={kind} repositoryId="r" workspaceId="w" response={data} /></MemoryRouter>);
 }
 
-describe('worktree design system action', () => {
+describe('workspace design system action', () => {
   it('links to the worktree design system', () => {
     const html = markup('worktree', response);
     expect(html).toContain('Preview design system</a>');
@@ -26,12 +26,19 @@ describe('worktree design system action', () => {
     expect(html).toContain('<h2>Design system</h2>');
   });
 
-  it('renders no section or separator for main, unavailable, absent or loading systems', () => {
-    expect(markup('main', response)).toBe('');
-    expect(markup('worktree', { ...response, available: false })).toBe('');
-    expect(markup('worktree', { ...response, files_available: false })).toBe('');
-    expect(markup('worktree', { ...response, design_system: null })).toBe('');
-    expect(markup('worktree')).toBe('');
+  it('links main to the repository default design system', () => {
+    const html = markup('main', response);
+    expect(html).toContain('Preview design system</a>');
+    expect(html).toContain('href="/repositories/r/design-system"');
+    expect(html).not.toContain('?workspace=');
+    expect(html).toContain('<h2>Design system</h2>');
+  });
+
+  it.each(['main', 'worktree'])('renders no section or separator for unavailable, absent or loading %s systems', kind => {
+    expect(markup(kind, { ...response, available: false })).toBe('');
+    expect(markup(kind, { ...response, files_available: false })).toBe('');
+    expect(markup(kind, { ...response, design_system: null })).toBe('');
+    expect(markup(kind)).toBe('');
   });
 
   it('encodes identifiers and file segments while preserving relative URL structure', () => {

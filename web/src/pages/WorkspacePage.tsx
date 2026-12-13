@@ -36,7 +36,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   const merge = useWorkspaceMerge(workspaceId);
   const { data, error } = useResource<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`);
   const workspace = data?.workspace;
-  const designSystem = useResource<DesignSystemResponse>(workspace?.kind === 'worktree' ? designSystemApi(workspace.repository_id, workspaceId) : null, 15000);
+  const designSystem = useResource<DesignSystemResponse>(workspace ? designSystemApi(workspace.repository_id, workspaceId) : null, 15000);
   const navigation = useNavigation();
   const tasks = useWorkspaceTasks(workspace);
   const instance = useWorktreeInstance(workspaceId, workspace?.kind === 'worktree' && workspace.status !== 'archived');

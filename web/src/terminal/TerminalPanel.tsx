@@ -13,7 +13,9 @@ import type { TerminalSessionInfo, TerminalTab } from './terminalTabs';
 /** Toolbar control that shows or hides the panel while tabs exist. */
 export function TerminalToggle() {
   const terminals = useTerminalTabs();
-  if (!terminals.tabs.length && !terminals.closed.length) return null;
+  const navigation = useNavigation();
+  const reconciled = !!navigation.data || !!navigation.error;
+  if (!reconciled || (!terminals.tabs.length && !terminals.closed.length)) return null;
   return <Button className="terminal-toggle" aria-pressed={terminals.open} title={terminals.open ? 'Hide terminals' : 'Show terminals'}
     onClick={() => terminals.tabs.length ? terminals.setOpen(!terminals.open) : terminals.reopen()}>
     <SquareTerminal aria-hidden="true" /> Terminals{terminals.tabs.length ? ` (${terminals.tabs.length})` : ''}
@@ -33,6 +35,7 @@ interface TabState { status: TerminalStatus; info?: TerminalReady; shellTitle?: 
 export function TerminalPanel() {
   const terminals = useTerminalTabs();
   const navigation = useNavigation();
+  const reconciled = !!navigation.data || !!navigation.error;
   const [states, setStates] = useState<Record<string, TabState>>({});
   const [confirmKill, setConfirmKill] = useState(false);
   const [error, setError] = useState('');
@@ -77,7 +80,7 @@ export function TerminalPanel() {
   const alive = new Set((sessions || []).map(session => session.session_id));
   const hasHistory = terminals.closed.length > 0 || detached.length > 0;
 
-  if (!terminals.tabs.length) return null;
+  if (!terminals.tabs.length || !reconciled) return null;
   return <aside className="terminal-panel" hidden={!terminals.open} aria-label="Terminals">
     <div className="terminal-resizer" role="separator" aria-orientation="vertical" aria-label="Resize terminal panel" onPointerDown={startResize} />
     <div className="terminal-tabbar">
@@ -135,6 +138,10 @@ export function TerminalPanel() {
     <div className="terminal-body">
       {terminals.tabs.map(tab => <div key={tab.id} className="terminal-pane" role="tabpanel" hidden={tab.id !== terminals.activeId}>
         <WorktreeTerminal worktreeId={tab.workspaceId} sessionId={tab.id} visible={terminals.open && tab.id === terminals.activeId}
+          onDismiss={() => {
+            terminals.forget(tab.id);
+            if (terminals.tabs.length === 1) requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.terminal-toggle')?.focus());
+          }}
           onStatus={status => update(tab.id, { status })} onReady={info => update(tab.id, { info })} onTitle={shellTitle => update(tab.id, { shellTitle })} />
       </div>)}
     </div>

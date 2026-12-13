@@ -11,6 +11,9 @@ import { isReopenShortcut } from './terminalTabs';
 export type TerminalStatus = 'connecting' | 'connected' | 'reconnecting' | 'exited' | 'error';
 export interface TerminalReady { persistent: boolean; created: boolean; path: string; title: string }
 
+export const isPermanentTerminalError = (message: string) =>
+  ['The workspace is archived', 'Workspace not found', 'not a registered Git worktree'].some(error => message.includes(error));
+
 const themes: Record<'dark' | 'light', ITheme> = {
   dark: { background: '#0b0d10', foreground: '#d8dee9', cursor: '#d8dee9', selectionBackground: '#3b4252' },
   light: { background: '#fbfbfa', foreground: '#1f2328', cursor: '#1f2328', selectionBackground: '#c8d1dc',
@@ -33,21 +36,24 @@ const socketUrl = (workspaceId: string, sessionId: string) =>
  * An xterm.js view attached to one server PTY session. The session id is
  * stable, so reconnecting (or reloading the page) reattaches the same shell.
  */
-export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onReady, onTitle, onOutput }: {
+export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onReady, onTitle, onOutput, onDismiss }: {
   worktreeId: string; sessionId: string; visible: boolean;
   onStatus?: (status: TerminalStatus, message?: string) => void;
   onReady?: (info: TerminalReady) => void;
   onTitle?: (title: string) => void;
+  onDismiss?: () => void;
   /** Raw output tap for client-side result parsing. No actions are attached yet. */
   onOutput?: (chunk: Uint8Array) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
+  const dismiss = useRef<HTMLButtonElement>(null);
   const { theme } = useAppearance();
   const api = useRef<{ term: Terminal; fit: () => void; restart: () => void } | null>(null);
   const callbacks = useRef({ onStatus, onReady, onTitle, onOutput });
   callbacks.current = { onStatus, onReady, onTitle, onOutput };
   const [status, setStatus] = useState<TerminalStatus>('connecting');
   const [message, setMessage] = useState('');
+  const canDismiss = status === 'error' && isPermanentTerminalError(message) && !!onDismiss;
   const initialTheme = useRef(theme);
 
   useEffect(() => {
@@ -68,6 +74,7 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
     const encoder = new TextEncoder();
     let ws: WebSocket | null = null;
     let disposed = false;
+    let rejected = false;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // True while the server's replay is being written. xterm answers queries inside it
@@ -119,6 +126,7 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
         } else if (control.type === 'exit') {
           term.write(`\r\n\x1b[2m[process exited${control.code ? ` with code ${control.code}` : ''}]\x1b[0m\r\n`);
         } else if (control.type === 'error') {
+          rejected = true;
           term.write(`\r\n\x1b[31m${control.message || 'Terminal error'}\x1b[0m\r\n`);
           report('error', control.message || 'Terminal error');
         }
@@ -126,6 +134,7 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
       socket.onclose = event => {
         if (disposed || ws !== socket) return;
         ws = null;
+        if (rejected) return;
         if (event.code === 4000) { report('exited', 'The shell exited.'); return; }
         if (event.code === 4400) return; // Rejected; the error message was already shown.
         attempt += 1;
@@ -142,7 +151,7 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
     let frame = 0;
     const observer = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); });
     observer.observe(element);
-    api.current = { term, fit, restart: () => { attempt = 0; ws?.close(); ws = null; connect(); } };
+    api.current = { term, fit, restart: () => { attempt = 0; rejected = false; ws?.close(); ws = null; connect(); } };
     connect();
     return () => {
       disposed = true;
@@ -163,15 +172,20 @@ export function WorktreeTerminal({ worktreeId, sessionId, visible, onStatus, onR
   }, [theme]);
   useEffect(() => {
     if (!visible || !api.current) return;
-    const frame = requestAnimationFrame(() => { api.current?.fit(); api.current?.term.focus(); });
+    const frame = requestAnimationFrame(() => {
+      api.current?.fit();
+      if (canDismiss) dismiss.current?.focus();
+      else api.current?.term.focus();
+    });
     return () => cancelAnimationFrame(frame);
-  }, [visible]);
+  }, [visible, canDismiss]);
 
   return <div className="worktree-terminal">
     <div ref={host} className="worktree-terminal-screen" />
     {(status === 'exited' || status === 'error') && <div className="worktree-terminal-overlay" role="status">
       <span>{message}</span>
-      <Button onClick={() => api.current?.restart()}>{status === 'exited' ? 'Start a new shell' : 'Retry'}</Button>
+      {canDismiss ? <Button ref={dismiss} onClick={onDismiss}>Close tab</Button>
+        : <Button onClick={() => api.current?.restart()}>{status === 'exited' ? 'Start a new shell' : 'Retry'}</Button>}
     </div>}
   </div>;
 }

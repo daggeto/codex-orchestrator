@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useNavigation } from '../navigation';
 
 /** A browser tab bound to one server terminal session in one workspace. */
 export interface TerminalTab { id: string; workspaceId: string; title: string; createdAt: number }
@@ -7,7 +8,17 @@ export interface TerminalSessionInfo {
   session_id: string; workspace_id: string; path?: string; title?: string;
   persistent: boolean; alive: boolean; attached: number; created_at: number; last_output_at: number | null;
 }
-interface TerminalState { tabs: TerminalTab[]; activeId: string | null; closed: TerminalTab[]; open: boolean; width: number }
+export interface TerminalState { tabs: TerminalTab[]; activeId: string | null; closed: TerminalTab[]; open: boolean; width: number }
+
+export function pruneTabs(state: TerminalState, live: Set<string>, now = Date.now()): TerminalState {
+  // A navigation poll may have started before a newly opened workspace existed.
+  const keep = (tab: TerminalTab) => live.has(tab.workspaceId) || now - tab.createdAt <= 60_000;
+  const tabs = state.tabs.filter(keep);
+  const closed = state.closed.filter(keep);
+  if (tabs.length === state.tabs.length && closed.length === state.closed.length) return state;
+  const activeId = tabs.some(tab => tab.id === state.activeId) ? state.activeId : tabs[0]?.id ?? null;
+  return { ...state, tabs, closed, activeId, open: state.open && tabs.length > 0 };
+}
 
 const storageKey = 'orchestrator.terminal.tabs.v1';
 const MAX_CLOSED = 20;
@@ -55,7 +66,15 @@ export interface TerminalTabs extends TerminalState {
 const Context = createContext<TerminalTabs | null>(null);
 
 export function TerminalProvider({ children }: { children: ReactNode }) {
+  const navigation = useNavigation();
+  const workspaces = navigation.data?.workspaces;
+  const live = useMemo(() => workspaces && new Set(workspaces
+    .filter(workspace => !['archiving', 'archived'].includes(workspace.status))
+    .map(workspace => workspace.workspace_id)), [workspaces]);
   const [state, setState] = useState<TerminalState>(load);
+  // Hide stale tabs before child connection effects run, then persist the pruning.
+  const reconciledState = useMemo(() => live ? pruneTabs(state, live) : state, [state, live]);
+  useEffect(() => { if (live) setState(previous => pruneTabs(previous, live)); }, [live]);
   useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* Storage is optional. */ } }, [state]);
   useEffect(() => { document.documentElement.style.setProperty('--terminal-width', `${state.width}px`); }, [state.width]);
 
@@ -108,12 +127,12 @@ export function TerminalProvider({ children }: { children: ReactNode }) {
   }, [forget]);
 
   const value = useMemo<TerminalTabs>(() => ({
-    ...state, openFor, close, reopen, adopt, forget, kill,
+    ...reconciledState, openFor, close, reopen, adopt, forget, kill,
     activate: id => setState(previous => ({ ...previous, activeId: id, open: true })),
     setOpen: open => setState(previous => ({ ...previous, open: open && previous.tabs.length > 0 })),
     setWidth: width => setState(previous => ({ ...previous, width: Math.max(MIN_WIDTH, Math.round(width)) })),
     rename: (id, title) => setState(previous => ({ ...previous, tabs: previous.tabs.map(tab => tab.id === id ? { ...tab, title } : tab) })),
-  }), [state, openFor, close, reopen, adopt, forget, kill]);
+  }), [reconciledState, openFor, close, reopen, adopt, forget, kill]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
