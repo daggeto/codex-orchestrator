@@ -700,6 +700,61 @@ Confirm the UX review is advisory, and that acceptance feedback returns to the
 implementer. For a backend-only task, confirm the UX steps stay brief.
 
 
+### Test instances
+
+On an active worktree, **Start test instance** previews the checkout with fresh
+data. Orchestrator worktrees keep the native Python/Vite runner; install their
+frontend dependencies with `make web-install` first. Other repositories use
+Docker Desktop, OrbStack or Colima with the Docker Compose plugin.
+
+**Set up Docker** opens the read-only `dev-environment` agent. It reads the code
+and proposes files; nothing is written until you choose **Apply to checkout**.
+**Edit Docker setup** opens the files directly and reports Compose validation
+errors when you save. After a failed start, **Ask the agent to fix** can include
+the last instance log lines. The setup panel is also available on Orchestrator
+worktrees, whose Start action continues to use the native runner.
+
+Keep setup files in `.orch/dev/compose.yaml` and referenced Dockerfiles in the
+same folder. Use `build.context: ../..` for the repository root and
+`build.dockerfile: .orch/dev/Dockerfile` relative to that context. A
+`Dockerfile.dockerignore` next to the Dockerfile can exclude host dependencies
+and secrets from the build. Dev servers inside containers must bind `0.0.0.0`.
+
+Publish individual TCP container ports through Compose `ports`. Orch replaces
+fixed host ports with separate reserved ports bound to `127.0.0.1`, one per
+published port. Every worktree has its own `orch-<workspace-id-prefix>` project.
+Omit `container_name`, host networking and external volumes/networks. Explicit
+resource names are removed so projects cannot share them. Use labels
+`orch.open: "true"` on the primary service and `orch.health: "/health"` for an
+optional HTTP readiness path (default `/`). Without `orch.open`, the first
+published service by name is primary. Always mark the primary when several
+services publish ports. All published service URLs appear in the rail. Open test
+app opens the primary service root; `orch.health` is used only for readiness.
+Successful one-off migration or seed containers may exit with code 0; services
+that publish ports must keep running.
+
+Orch runs a generated snapshot of the resolved Compose config so fixed host
+ports cannot survive a multi-file merge. Literal dollar signs are escaped for
+Compose's second interpolation pass. Resolved environment values can appear in
+that snapshot, which is stored with mode `0600` in the private temporary instance
+directory. The snapshot is never committed to the checkout.
+
+Each Docker start removes previous containers and volumes and recreates them.
+Seed or migrate fresh data at startup. Use project-owned volumes for mutable
+data; do not bind-mount live databases or depend on persistent worktree data.
+Stop and backend shutdown run `down -v --remove-orphans` for that project and
+release its ports after successful cleanup. Logs remain in the temporary
+instance directory. Failed cleanup keeps reservations and offers **Remove
+containers**. Other worktrees keep running. Native instances retain their
+existing temporary data and log behaviour.
+
+Never commit secret values. If environment values are needed, reference an
+untracked env file with `required: false`, add it to Git ignore rules and
+supply values locally. This feature does not copy live data or task history.
+`ORCH_DOCKER_BINARY` selects the CLI. Build, start and readiness timeouts are
+separate: `ORCH_INSTANCE_BUILD_TIMEOUT=1200`,
+`ORCH_INSTANCE_START_TIMEOUT=300`, `ORCH_INSTANCE_READY_TIMEOUT=300` (seconds).
+
 ### Merge a worktree into local main
 
 Workspace details offers **Merge to main** beside the displayed source branch,

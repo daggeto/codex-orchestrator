@@ -250,3 +250,18 @@ export interface ReviewState {
   messages: ReviewMessage[]; status: 'waiting' | 'replying'; error?: string | null;
   actions: Record<string, unknown>; supporting: { id: string; label: string; role: string; markdown: string }[];
 }
+
+export interface InstanceService { name: string; port: number; container_port: number; url: string; primary: boolean }
+export interface InstanceFailure { kind: string; message: string; log_tail: string }
+export interface DevSetupState { state: 'missing' | 'checking' | 'invalid' | 'ready' | 'unchecked'; path: string; reason?: string }
+export interface DockerState { state: 'checking' | 'available' | 'unavailable'; reason?: string }
+export interface InstanceStatus {
+  runner?: 'native' | 'docker'; state: 'stopped' | 'building' | 'starting' | 'running' | 'failed';
+  url?: string; data_dir?: string; log_path?: string; services?: InstanceService[]; failure?: InstanceFailure;
+  health?: { service: string; path: string; timeout_seconds: number }; setup?: DevSetupState; docker?: DockerState;
+}
+export interface DevSetupListing { root: string; files: { path: string; size: number }[]; setup: DevSetupState }
+export interface DevSetupFile { path: string; content: string; exists?: boolean; changed?: boolean }
+export interface DevSetupSaveResult { saved: boolean; validation: { ok: boolean; errors: string; unavailable: boolean } | null }
+export interface DevSetupChatReply { reply: string; files?: DevSetupFile[]; problems: { path: string; message: string }[]; warnings: string[]; log_included: boolean }
+export interface DevSetupMessage { role: 'user' | 'assistant'; content: string; files?: DevSetupFile[]; problems?: { path: string; message: string }[]; warnings?: string[]; applied?: boolean; error?: boolean; logIncluded?: boolean }

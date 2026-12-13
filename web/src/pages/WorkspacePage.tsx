@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { DevSetupSheet } from '../components/DevSetupSheet';
 import { WorkspaceDesignSystem } from '../components/WorkspaceDesignSystem';
 import { designSystemApi } from '../designSystem';
 import { TaskComposer } from '../components/TaskComposer';
@@ -42,6 +43,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
   const instance = useWorktreeInstance(workspaceId, workspace?.kind === 'worktree' && workspace.status !== 'archived');
   const removalDisabled = !!error || merge.busy || ['merging', 'merge_recovery_required'].includes(workspace?.status || '');
   const removal = useWorkspaceRemoval(workspace, removalDisabled, workspaceId);
+  const [setupSheet, setSetupSheet] = useState<{view: 'chat' | 'files'; includeLog?: boolean} | null>(null);
   const [gitOpen, setGitOpen] = useState(false);
   const gitContent = useRef<HTMLDivElement>(null);
   function showDetails() { setGitOpen(true); requestAnimationFrame(() => { gitContent.current?.focus(); gitContent.current?.scrollIntoView({ block: 'nearest' }); }); }
@@ -79,10 +81,11 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
       <section><h2>Branch</h2><code>{workspace.branch || 'Detached HEAD'}</code>{workspace.kind === 'worktree' && <p className="muted">Merges into main</p>}</section>
       {workspace.kind === 'worktree' && <><Separator /><section><h2>Changes</h2><p className="muted">{dirty.known ? `${dirty.count} uncommitted files` : 'No change summary available.'}</p>{dirty.paths.slice(0, 3).map((path, index) => <p key={`${index}:${path}`}><code>{path}</code></p>)}{dirty.count > 0 && <Button variant="ghost" onClick={showDetails}>Show all {dirty.count} files</Button>}</section></>}
       {workspace.status !== 'archived' && <><Separator /><PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch || undefined} title="Pull requests" /></>}
-      {workspace.kind === 'worktree' && workspace.status !== 'archived' && <><Separator /><section><h2>Test instance</h2><WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} resource={instance} /></section></>}
+      {workspace.kind === 'worktree' && workspace.status !== 'archived' && <><Separator /><section><h2>Test instance</h2><WorktreeInstance workspaceId={workspaceId} disabled={!!error || workspace.status !== 'active'} resource={instance} onOpenSetup={(view, options) => setSetupSheet({view, ...options})} /></section></>}
       <WorkspaceDesignSystem kind={workspace.kind} repositoryId={workspace.repository_id} workspaceId={workspaceId} response={designSystem.data} />
       {workspace.kind === 'worktree' && <><Separator />{worktreeLinks}</>}
       <Separator /><Disclosure title="Git details" open={gitOpen} onOpenChange={setGitOpen} contentRef={gitContent}><GitDetails workspace={workspace} merge={merge} stale={!!error} /></Disclosure>
     </aside></div>
+    {setupSheet && workspace.kind === 'worktree' && workspace.status === 'active' && <DevSetupSheet workspaceId={workspaceId} checkout={workspace.path} initialView={setupSheet.view} includeLog={setupSheet.includeLog} running={instance.data?.state === 'running'} onClose={() => setSetupSheet(null)} onSaved={instance.refresh} />}
   </>;
 }

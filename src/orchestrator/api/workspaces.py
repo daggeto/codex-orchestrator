@@ -116,7 +116,7 @@ async def delete(request):
     async def accept():
         instances = request.app['test_instances']
         async with instances.lock:
-            if instances.status(request.match_info['workspace_id'])['state'] != 'stopped':
+            if instances.holds(request.match_info['workspace_id']):
                 raise ValueError('Stop the test instance before removing this worktree.')
             service = request.app['orch'].archives
             workspace, aid = await service.begin(request.match_info['workspace_id'])
