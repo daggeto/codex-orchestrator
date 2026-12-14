@@ -100,7 +100,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     try {
       if (card.kind === 'start-task') {
         const result = await request<{ task_id: string }>('/api/tasks', { ...(card.payload as object), idempotency_key: card.idempotencyKey }, new AbortController().signal);
-        patch({ status: 'finished', result: { text: 'Task started.', href: `/tasks/${result.task_id}`, linkLabel: `View Task #${result.task_id.slice(-6)}` } });
+        patch({ status: 'finished', result: { text: 'Task started.', href: `/tasks/${encodeURIComponent(result.task_id)}`, linkLabel: `View Task #${result.task_id.slice(-6)}` } });
       } else {
         await action!((card.payload as { proposal: BuilderProposal }).proposal);
         patch({ status: 'finished', result: { text: 'Applied to the form. Review it, then save.' } });

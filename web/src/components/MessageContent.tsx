@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -65,7 +65,9 @@ function ResultCard({ result }: { result: ResultEnvelope }) {
   </section>;
 }
 
-export function MessageContent({ text: raw, headingBase }: { text: string; headingBase?: 4 }) {
+// Markdown parsing is expensive; polling parents re-render often with identical text.
+export const MessageContent = memo(MessageContentView);
+function MessageContentView({ text: raw, headingBase }: { text: string; headingBase?: 4 }) {
   const { body: text, result } = splitResult(raw);
   const [formattedSource, setFormattedSource] = useState<string | null>(null);
   const canFormat = !text.includes('\n') && (text.match(/\\n\\n/g)?.length || 0) >= 2;

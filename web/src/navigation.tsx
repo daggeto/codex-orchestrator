@@ -1,10 +1,10 @@
 import { createContext, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { OwnedAgent, RepositoryRecord, TaskRecord, WorkspaceRecord } from './types';
+import type { RepositoryRecord, TaskRecord, WorkspaceRecord } from './types';
 import { useLocation } from 'react-router';
 import { useResource } from './useResource';
 
-export interface Navigation { repositories: RepositoryRecord[]; workspaces: WorkspaceRecord[]; tasks: TaskRecord[]; agents: OwnedAgent[] }
+export interface Navigation { repositories: RepositoryRecord[]; workspaces: WorkspaceRecord[]; tasks: TaskRecord[] }
 const NavigationContext = createContext<(ReturnType<typeof useResource<Navigation>> & { expanded: Record<string, boolean>; toggle: (id: string) => void; selected: ReturnType<typeof useResource<import('./types').TaskView>>; selectedId: string | null }) | null>(null);
 export function NavigationProvider({ children }: { children: ReactNode }) {
   const { pathname, search } = useLocation();

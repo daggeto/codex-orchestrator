@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import fnmatch
+from datetime import datetime, timezone
 import logging
 import re
 import uuid
@@ -15,6 +17,7 @@ from aiohttp import web
 
 from orchestrator.core import Orchestrator
 from orchestrator.workflows.builtins import WORKFLOW_GROUPS
+from orchestrator.api import change_feed
 from orchestrator.api import assistant, projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, dev_setup, profiles, workflow_defs, builder, design, usage, terminal, github, service
 from urllib.parse import urlsplit
 
@@ -42,6 +45,8 @@ def create_app(orch: Orchestrator) -> web.Application:
     app["submitted_run_ids"] = set()
     app.on_startup.append(submissions.recover_submissions)
     app.on_shutdown.append(_stop_submitted_tasks)
+    app.on_startup.append(change_feed.start_change_feed)
+    app.on_cleanup.append(change_feed.stop_change_feed)
 
     feedback.register(app)
     attachments.register(app)
@@ -465,6 +470,11 @@ async def event_stream(request: web.Request) -> web.StreamResponse:
             pass
 
     sub = await orch.bus.subscribe(pattern, handler)
+    if request.app.get('change_feed') and fnmatch.fnmatch('data.changed', pattern):
+        # Tells browsers they can rely on data.changed instead of fast polling.
+        ready = json.dumps({'topic': 'stream.ready', 'source': 'change-feed', 'payload': {'change_feed': True},
+                            'timestamp': datetime.now(timezone.utc).isoformat()})
+        await response.write(f"data: {ready}\n\n".encode())
 
     try:
         while True:

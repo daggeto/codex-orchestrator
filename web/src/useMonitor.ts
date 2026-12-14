@@ -49,14 +49,16 @@ export function useMonitor() {
     stream.onerror = () => { setStreamOpen(false); setGap(true); setStale(true); void refresh(); };
     stream.onmessage = event => {
       const parsed = parseEvent(event.data);
-      if (!parsed) return;
-      setEvents(previous => appendEvent(previous, parsed));
-      if (/^(agent\.|work\.|workflow\.)/.test(parsed.topic) && !debounce) {
+      if (!parsed || parsed.topic === 'stream.ready') return;
+      // Change notifications drive refreshes; they are not activity worth listing.
+      if (parsed.topic !== 'data.changed') setEvents(previous => appendEvent(previous, parsed));
+      if (/^(agent\.|work\.|workflow\.|data\.changed$)/.test(parsed.topic) && !debounce) {
         debounce = setTimeout(() => { debounce = undefined; void refresh(); }, 250);
       }
     };
     void refresh();
-    const interval = setInterval(() => { void refresh(); }, 2000);
+    // Events trigger refreshes; the timer only covers gaps. Hidden tabs skip it.
+    const interval = setInterval(() => { if (document.visibilityState !== 'hidden') void refresh(); }, 10_000);
     return () => {
       disposed = true; controller.abort(); stream.close(); clearInterval(interval); clearTimeout(debounce);
     };

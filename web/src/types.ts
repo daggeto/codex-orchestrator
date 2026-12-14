@@ -132,7 +132,9 @@ export interface DurableEvent {
 export interface StepExecution {
   run_id?: string; created_at?: string; updated_at?: string;
   execution_id: string; step_id: string; attempt: number; parent_id: string | null; dependencies: string[];
-  agent_id: string | null; thread_id: string | null; status: string; output: Record<string, unknown>;
+  agent_id: string | null; thread_id: string | null; status: string;
+  /** Size of the saved output; the output itself loads on demand. */
+  output_bytes?: number; output?: Record<string, unknown>;
 }
 export type PlanSummaryOption = { type: 'plan_summary'; node: string; label: string; summary: string };
 export type ComponentMark = 'now' | 'later';

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from aiohttp import web
 
 from orchestrator.api.submissions import own_task
@@ -91,6 +92,42 @@ async def clear_brief_label(orch, task_id, repo_path, number):
     await orch.store.append_events([(task_id, None, None, None, None, kind, json.dumps(payload), now())])
 
 
+# Task detail is refetched whenever the task changes, so it carries only what the
+# page renders. Step outputs load on demand from step_output().
+def slim_step(step):
+    step = dict(step)
+    output = step.pop('output', None)
+    step['output_bytes'] = len(json.dumps(output, ensure_ascii=False)) if output else 0
+    return step
+
+
+def slim_agent(agent):
+    return {key: value for key, value in agent.items() if key != 'config'}
+
+
+def slim_workflow(workflow):
+    """Drop the copies of run variables that the run state repeats."""
+    if not workflow or not isinstance(workflow.get('state'), dict):
+        return workflow
+    state = dict(workflow['state'])
+    checkpoint = state.get('checkpoint')
+    final, current = state.get('final_variables'), state.get('variables')
+    if isinstance(checkpoint, dict) and 'variables' in checkpoint and checkpoint['variables'] in (final, current):
+        state['checkpoint'] = {key: value for key, value in checkpoint.items() if key != 'variables'}
+    if final is not None and current == final:
+        state.pop('variables')
+    return {**workflow, 'state': state}
+
+
+async def step_output(request):
+    tid = request.match_info['task_id']
+    row = await request.app['orch'].store.one(
+        'SELECT output_json FROM step_executions WHERE task_id=? AND execution_id=?', (tid, request.match_info['execution_id']))
+    if not row:
+        raise LookupError('Step not found')
+    return web.json_response({'output': public_workflow(row['output'])})
+
+
 async def detail(request):
     orch = request.app['orch']
     tid = request.match_info['task_id']
@@ -115,11 +152,13 @@ async def detail(request):
     from orchestrator.api.workflow_progress import presentation as workflow_progress
     steps = await orch.store.rows('SELECT * FROM step_executions WHERE task_id=? ORDER BY created_at', (tid,))
     from orchestrator.api.failure_recovery import presentation as failure_recovery
-    return web.json_response(public_workflow({'failure_recovery': failure_recovery(task, workflow, steps), 'task': task, 'agents': agents,
-        'workflow': workflow,
-        'workflow_progress': await workflow_progress(orch, task, workflow, agents, steps),
+    recovery = failure_recovery(task, workflow, steps)
+    progress = await workflow_progress(orch, task, workflow, agents, steps)
+    return web.json_response(public_workflow({'failure_recovery': recovery, 'task': task, 'agents': [slim_agent(a) for a in agents],
+        'workflow': slim_workflow(workflow),
+        'workflow_progress': progress,
         'scope_split': await presentation(orch, task, workflow),
-        'steps': steps,
+        'steps': [slim_step(s) for s in steps],
         'attachments': [public(row) for row in await orch.store.rows('SELECT * FROM attachments WHERE task_id=? ORDER BY created_at,attachment_id', (tid,))],
         'messages': await orch.store.rows('SELECT m.*, (SELECT json_group_array(attachment_id) FROM (SELECT attachment_id FROM message_attachments WHERE message_id=m.message_id ORDER BY position)) AS attachment_ids_json FROM task_messages m WHERE task_id=? ORDER BY created_at', (tid,)),
         'plan_approval': plan,
@@ -230,6 +269,7 @@ def register(app):
     app.router.add_post('/api/tasks', submit)
     app.router.add_post('/api/tasks/{task_id}/archive', archive)
     app.router.add_get('/api/tasks/{task_id}', detail)
+    app.router.add_get('/api/tasks/{task_id}/steps/{execution_id}/output', step_output)
     app.router.add_post('/api/tasks/{task_id}/messages', message)
     app.router.add_post('/api/tasks/{task_id}/complete', complete)
     app.router.add_post('/api/tasks/{task_id}/cancel', cancel)

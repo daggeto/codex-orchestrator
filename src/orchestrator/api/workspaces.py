@@ -159,8 +159,7 @@ async def navigation(request):
                 SELECT task_id FROM (SELECT task_id, ROW_NUMBER() OVER (
                     PARTITION BY workspace_id ORDER BY created_at DESC,task_id DESC
                 ) AS position FROM eligible_tasks) WHERE position<=20
-            )) ORDER BY created_at DESC,task_id DESC'''),
-        'agents': await store.rows('SELECT agent_id,task_id,role,status,retired_at FROM agents WHERE task_id IS NOT NULL UNION SELECT a.agent_id,p.task_id,a.role,a.status,a.retired_at FROM task_agents p JOIN agents a USING(agent_id)')})
+            )) ORDER BY created_at DESC,task_id DESC''')})
 
 
 def resume_cleanup(request, operation):

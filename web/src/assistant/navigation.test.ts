@@ -36,3 +36,13 @@ describe('page-scoped assistant opening', () => {
     }, [])).toBeUndefined();
   });
 });
+
+describe('encoded task paths', () => {
+  it('matches a raw saved origin against the percent-encoded router pathname', () => {
+    const raw = '/tasks/2026-12-14T07:53:16.680200+00:00-92e0';
+    const encoded = `/tasks/${encodeURIComponent('2026-12-14T07:53:16.680200+00:00-92e0')}`;
+    const saved = { 'investigate:x': { key: 'investigate:x', origin: { path: raw } } as AssistantSession };
+    expect(panelOnPage(encoded, 'investigate:x', saved)).toBe(true);
+    expect(pageSessionKey(encoded, 'investigate:x', saved, [])).toBe('investigate:x');
+  });
+});

@@ -17,6 +17,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/primit
 import { useResource } from '../useResource';
 import type { BuilderProposal, ProviderInfo } from '../types';
 import { relativeTime } from '../relativeTime';
+import { samePath } from './navigation';
 export function AssistantToggle() {
   const a = useAssistant();
   return <Tooltip><TooltipTrigger render={<Button aria-label="Assistant" aria-expanded={a.state.open} onClick={a.toggle} />}><MessageSquare size={16} aria-hidden /></TooltipTrigger><TooltipContent>Assistant (⌘J)</TooltipContent></Tooltip>;
@@ -46,7 +47,7 @@ function PanelBody() {
   const root = useRef<HTMLDivElement>(null);
   const key = a.activeKey; const session = key ? a.state.sessions[key] : undefined;
   const mode = key ? a.registry.current.get(key) || a.retained.current.get(key) : undefined;
-  const currentMode = [...a.registry.current.values()].find(m => m.origin.path === location.pathname);
+  const currentMode = [...a.registry.current.values()].find(m => samePath(m.origin.path, location.pathname));
   const busy = !!key && a.busy.includes(key);
   const provider = providers.data?.providers.find(p => p.id === a.choice.provider);
   const agentLabel = `${provider?.display_name || a.choice.provider} · ${a.choice.model || 'Default model'} · ${a.choice.effort || 'Default effort'}`;
@@ -59,7 +60,7 @@ function PanelBody() {
       <Tooltip><TooltipTrigger render={<Button variant="ghost" aria-label="Close Assistant" onClick={a.close} />}><X size={16} aria-hidden /></TooltipTrigger><TooltipContent>Close Assistant</TooltipContent></Tooltip></div>
       {session && <Tooltip><TooltipTrigger render={<span className="assistant-agent" />}><ChipStatic>{agentLabel}</ChipStatic></TooltipTrigger><TooltipContent>{agentLabel}</TooltipContent></Tooltip>}
     </header>
-    {session && <div className="assistant-origin">{session.origin.path !== location.pathname && <Link to={session.origin.path}>From {session.origin.label}</Link>}{currentMode && currentMode.key !== key && <Button variant="ghost" onClick={() => a.open(currentMode.key)}>New chat here</Button>}</div>}
+    {session && <div className="assistant-origin">{!samePath(session.origin.path, location.pathname) && <Link to={session.origin.path}>From {session.origin.label}</Link>}{currentMode && currentMode.key !== key && <Button variant="ghost" onClick={() => a.open(currentMode.key)}>New chat here</Button>}</div>}
     {settings && <Disclosure title="Assistant settings" defaultOpen>
       {providers.error && <Notice tone="danger">{providers.error}</Notice>}
       <select aria-label="Assistant provider" value={a.choice.provider} onChange={e => a.setChoice({ provider: e.target.value, model: '', effort: '' })}>{providers.data?.providers.map(p => <option key={p.id} value={p.id} disabled={!p.available}>{p.display_name}{p.available ? '' : ' (not installed)'}</option>)}</select>

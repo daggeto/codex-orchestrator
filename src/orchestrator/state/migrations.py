@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 18
+VERSION = 19
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -265,6 +265,51 @@ CREATE TABLE workflow_def_revisions (
 """}
 
 
+# Change feed: every write to these tables, from any connection or process,
+# appends a row that the API turns into a scoped `data.changed` event.
+# Each entry: table, column expressions for (task_id, workspace_id, agent_id),
+# and an optional topic name when several tables share one client-facing scope.
+_CHANGE_SOURCES = (
+    ('tasks', 'task_id', 'workspace_id', None, None),
+    ('step_executions', 'task_id', None, 'agent_id', None),
+    ('workflow_runs', 'task_id', None, None, None),
+    ('task_events', 'task_id', None, 'agent_id', None),
+    ('input_requests', 'task_id', None, 'agent_id', None),
+    ('task_messages', 'task_id', None, None, None),
+    ('attachments', 'task_id', None, None, None),
+    ('task_agents', 'task_id', None, 'agent_id', None),
+    ('agents', 'task_id', None, 'agent_id', None),
+    ('workflow_recoveries', 'task_id', None, 'agent_id', None),
+    ('recovery_attempts', None, None, 'agent_id', None),
+    ('workspaces', None, 'workspace_id', None, None),
+    ('archives', None, 'workspace_id', None, None),
+    ('workspace_leases', 'task_id', 'workspace_id', None, None),
+    ('workspace_merges', None, 'source_workspace_id', None, None),
+    ('repositories', None, None, None, None),
+    ('feedback', None, None, None, None),
+    ('feedback_evidence', None, None, None, 'feedback'),
+    ('feedback_revisions', None, None, None, 'feedback'),
+    ('feedback_actions', None, None, None, 'feedback'),
+)
+
+
+def _change_feed_statements():
+    statements = ["""CREATE TABLE IF NOT EXISTS change_log (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL,
+ task_id TEXT, workspace_id TEXT, agent_id TEXT)"""]
+    for table, task, workspace, agent, topic in _CHANGE_SOURCES:
+        for action, row in (('INSERT', 'NEW'), ('UPDATE', 'NEW'), ('DELETE', 'OLD')):
+            values = ', '.join(f'{row}.{column}' if column else 'NULL' for column in (task, workspace, agent))
+            statements.append(
+                f"CREATE TRIGGER IF NOT EXISTS change_{table}_{action.lower()} AFTER {action} ON {table} "
+                f"BEGIN INSERT INTO change_log (tbl, task_id, workspace_id, agent_id) "
+                f"VALUES ('{topic or table}', {values}); END")
+    return statements
+
+
+MIGRATIONS[19] = _change_feed_statements()
+
+
 async def migrate(db):
     row = await (await db.execute("SELECT value FROM meta WHERE key='schema_version'")).fetchone()
     version = int(row[0]) if row else 1
@@ -273,7 +318,9 @@ async def migrate(db):
     for target in range(version + 1, VERSION + 1):
         await db.execute('BEGIN IMMEDIATE')
         try:
-            for statement in MIGRATIONS[target].split(';'):
+            # Trigger bodies contain semicolons, so those migrations are statement lists.
+            migration = MIGRATIONS[target]
+            for statement in migration if isinstance(migration, list) else migration.split(';'):
                 if statement.strip():
                     await db.execute(statement)
             await db.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(target),))
