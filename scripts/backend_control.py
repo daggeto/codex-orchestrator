@@ -1,4 +1,9 @@
-"""Local web-server helper for the checkout-owned backend on port 8420."""
+"""Local web-server helper for the checkout-owned backend on port 8420.
+
+Start and restart first run the startup checks (restart_gate.py); a failure
+leaves the running backend alone. Stop and restart let running agent turns
+finish first (up to DRAIN_SECONDS) unless the request asks to force.
+"""
 from __future__ import annotations
 
 import json
@@ -11,10 +16,18 @@ import sys
 import time
 from urllib.request import urlopen
 
-from stop_services import ROOT, belongs_to_checkout, identity, probe
+from restart_gate import run_checks
+from stop_services import DRAIN_POLL_SECONDS, ROOT, belongs_to_checkout, describe, drain_request, identity, probe
 
 PORT = 8420
 LOG = ROOT / ".backend.log"
+# The UI waits this long for running agent turns before offering Force.
+DRAIN_SECONDS = 120
+DRAIN_TIMEOUT_EXIT = 3
+
+
+class DrainTimeout(RuntimeError):
+    """Agent turns kept running; nothing was stopped."""
 
 
 def launch_environment() -> dict[str, str]:
@@ -35,6 +48,10 @@ def prepare_launch() -> None:
     )
     if result.returncode:
         raise RuntimeError(f"Backend cannot start; the running backend was left unchanged. Run make install. {result.stderr.strip()}")
+    try:
+        run_checks(str(python), env=launch_environment())
+    except RuntimeError as exc:
+        raise RuntimeError(f"The running backend was left unchanged. {exc}") from None
 
 
 def launch_command(command: list[str] | None) -> list[str]:
@@ -70,12 +87,31 @@ def inspect() -> dict:
     return {"state": "running" if ready else "starting", "pid": pid, "identity": started, "command": command}
 
 
-def stop(status: dict) -> None:
+def drain() -> None:
+    """Pause new work and wait for running agent turns, like make stop does."""
+    status = drain_request(PORT, "POST")
+    if status is None:
+        return
+    deadline = time.monotonic() + DRAIN_SECONDS
+    while status.get("active"):
+        if time.monotonic() >= deadline:
+            drain_request(PORT, "DELETE")
+            work = "; ".join(describe(entry) for entry in status["active"])
+            raise DrainTimeout(
+                f"Agent work is still running after {DRAIN_SECONDS // 60} minutes: {work}. "
+                "Nothing was stopped and new work is accepted again. Use Force to interrupt it.")
+        time.sleep(DRAIN_POLL_SECONDS)
+        status = drain_request(PORT, "GET") or {}
+
+
+def stop(status: dict, force: bool = False) -> None:
     if status["state"] == "stopped":
         return
     pid = status["pid"]
     if identity(pid) != status["identity"] or not belongs_to_checkout(pid, True):
         raise RuntimeError("Backend ownership changed. Refresh and try again.")
+    if not force and status["state"] == "running":
+        drain()
     try:
         os.kill(pid, signal.SIGINT)
     except ProcessLookupError:
@@ -119,7 +155,7 @@ def main() -> None:
         command = launch_command(command)
         prepare_launch()
     if action in {"stop", "restart"}:
-        stop(status)
+        stop(status, force=bool(saved.get("force")))
     if action in {"start", "restart"}:
         start(command)
     print(json.dumps({**inspect(), "command": command}))
@@ -128,6 +164,9 @@ def main() -> None:
 if __name__ == "__main__":
     try:
         main()
+    except DrainTimeout as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(DRAIN_TIMEOUT_EXIT)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

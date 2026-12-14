@@ -40,3 +40,8 @@ be clear, specific, conversational, and use normal punctuation without em dashes
   manual validation steps for the user to run.
 - Run tests, extended verification, or iterative test-fixing only when the user
   explicitly asks for it.
+- Exception: backend start and restart run the startup checks (`make lint-python`
+  and `make smoke`) on their own, and a failure blocks the start. That gate is
+  expected. It does not permit agents to run test loops during implementation.
+- When workflow engine, graph, role or envelope behavior changes, keep
+  `tests/test_graph_smoke.py` passing, because a failing smoke run blocks restarts.

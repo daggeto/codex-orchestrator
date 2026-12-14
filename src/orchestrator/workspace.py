@@ -23,6 +23,28 @@ from orchestrator.worktree_names import task_worktree_name
 logger = logging.getLogger(__name__)
 
 
+async def ensure_initial_commit(root: str) -> None:
+    """Give a repository with no commits an empty root commit to use as a baseline."""
+    from orchestrator.workflows.merge_request import _run
+    try:
+        await _run(root, "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+        return
+    except RuntimeError:
+        pass
+    # Only an unborn branch is repaired; other HEAD failures still surface.
+    await _run(root, "git", "symbolic-ref", "--quiet", "HEAD")
+    identity: list[str] = []
+    for key, fallback in (("user.name", "Orchestrator"), ("user.email", "orchestrator@localhost")):
+        try:
+            await _run(root, "git", "config", key)
+        except RuntimeError:
+            identity += ["-c", f"{key}={fallback}"]
+    tree = await _run(root, "git", "hash-object", "-t", "tree", "-w", "--stdin")
+    commit = await _run(root, "git", *identity, "commit-tree", tree, "-m", "Initial commit")
+    # Advance the unborn branch without touching the index or working tree.
+    await _run(root, "git", "update-ref", "HEAD", commit, "")
+
+
 @dataclass
 class Worktree:
     """A git worktree for isolated agent work."""
@@ -72,6 +94,8 @@ class WorkspaceManager:
             task_title: Task text used for readable branch and directory names
             existing_branch: Check out base_branch itself instead of a new branch
         """
+        # A repository without commits has no branch to base a worktree on.
+        await ensure_initial_commit(repo_path)
         if existing_branch:
             return await self._checkout_existing(repo_path, agent_id, work_item_id, base_branch, task_title)
         wt_id = uuid.uuid4().hex[:12]

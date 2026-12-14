@@ -6,7 +6,7 @@ import asyncio
 import logging
 import signal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from orchestrator.agents.base import AgentStatus
 from orchestrator.agents.registry import AgentRegistry
@@ -20,6 +20,11 @@ from orchestrator.supervision import Supervisor, SupervisorConfig
 from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
 from orchestrator.workflows.engine import Workflow, WorkflowEngine, WorkflowResult
 from orchestrator.workspace import WorkspaceManager
+
+if TYPE_CHECKING:
+    from orchestrator.agents.base import Agent, ThreadInfo, TurnResult
+    from orchestrator.audit import AuditLog
+    from orchestrator.supervision import SupervisionResult
 
 logger = logging.getLogger(__name__)
 

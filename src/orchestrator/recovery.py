@@ -110,12 +110,57 @@ class WorkflowRecovery:
             self._startup.cancel()
             await asyncio.gather(self._startup, return_exceptions=True)
 
+    async def _close_orphaned_runs(self):
+        """Mark runs still saved as running, but owned by a dead service, as interrupted.
+
+        A crash or force kill skips the engine's own interruption handling, so such
+        runs stay "running" forever and recovery never reopens them. Runs that only
+        waited on a person get the waiting phase, so the loop below asks again."""
+        from orchestrator.processes import owner_alive
+        from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE
+        store = self.orch.store
+        rows = await store.rows(
+            "SELECT r.run_id, r.status, t.task_id, t.status AS task_status, t.owner_pid, t.owner_started "
+            "FROM workflow_runs r JOIN tasks t ON t.task_id=r.task_id WHERE r.status IN ('running','accepted')")
+        for row in rows:
+            if row['task_id'] in self.orch.tasks.running:
+                continue
+            if row['owner_pid'] == self.orch.tasks.owner_pid:
+                continue
+            # A run without a recorded owner may belong to an older live service.
+            if not row['owner_pid'] or owner_alive(row['owner_pid'], row['owner_started']):
+                continue
+            run = await store.get_workflow_run(row['run_id'])
+            if not run:
+                continue
+            waiting = run.state.get(WAITING_FOR_HUMAN) and row['task_status'] not in {'cancelled', 'stopped'}
+            if waiting:
+                run.state.update(phase=WAITING_FOR_HUMAN_PHASE, error=None)
+            else:
+                run.state.update(phase='interrupted', error='Service stopped during execution')
+            changed = await store.write(
+                "UPDATE workflow_runs SET status='interrupted',state_json=?,updated_at=? WHERE run_id=? AND status=?",
+                (json.dumps(run.state), datetime.now(timezone.utc).isoformat(), run.run_id, row['status']))
+            if not changed:
+                continue
+            # The dead service's open questions can no longer be answered.
+            await store.write("UPDATE input_requests SET status='expired',updated_at=? WHERE task_id=? AND status='pending'",
+                              (datetime.now(timezone.utc).isoformat(), row['task_id']))
+            await store.task_status(row['task_id'], 'interrupted',
+                                    'Waiting for your answer again after a restart' if waiting else 'Service stopped during execution',
+                                    expected=('queued', 'active', 'waiting_input'))
+            logging.getLogger(__name__).info('Marked orphaned workflow run %s interrupted', run.run_id)
+
     async def _recover_existing(self):
         from orchestrator.processes import owner_alive
         from orchestrator.workflows.engine import continuation_checkpoint
         from orchestrator.workflows.plan_approval import PlanApprovalStep
         from orchestrator.workflows.graph import WAITING_FOR_HUMAN, WAITING_FOR_HUMAN_PHASE
         store = self.orch.store
+        try:
+            await self._close_orphaned_runs()
+        except Exception:
+            logging.getLogger(__name__).exception('Could not close orphaned workflow runs')
         # Reconciliation establishes effects of interrupted Git operations first.
         for incident in await store.rows("SELECT * FROM workflow_recoveries WHERE status IN ('working','assessed','repair_applied','replanning')"):
             if incident['operation_id']:

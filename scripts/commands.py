@@ -25,11 +25,15 @@ class Command:
     argv: tuple[str, ...]
     details: str
     examples: tuple[str, ...]
+    # Run restart_gate.py (lint-python, then smoke) before the command itself.
+    startup_checks: bool = False
 
 
 COMMANDS = (
     Command("start", "Start the orchestrator service without prompts.", "orch", ("start",),
-            "Starts immediately using configuration and supplied options. "
+            "First runs the startup checks (make lint-python, then make smoke) with this checkout's .venv; "
+            "a failure prints the failing output and nothing starts. Set ORCH_SKIP_CHECKS=1 to start anyway. "
+            "Then starts using configuration and supplied options. "
             "Roles are loaded from --roles-dir or configured roles_dir (global roles/ by default), "
             "with target-project roles/ loaded as well. "
             "Role files seed agent profiles in the database; profiles edited on the web Agents page keep their edits when files change. "
@@ -67,7 +71,8 @@ COMMANDS = (
             "Codex process output, including MCP startup diagnostics, is drained into service logs. "
             "New Codex threads receive the configured API address and read-only store location; shared prompts require real Markdown line breaks and file discovery before reads.",
             ("make start",
-             'make start ARGS="--cwd /path/to/repo --roles-dir ./roles --spawn-team architect"')),
+             'make start ARGS="--cwd /path/to/repo --roles-dir ./roles --spawn-team architect"',
+             "ORCH_SKIP_CHECKS=1 make start"), startup_checks=True),
     Command("stop", "Stop this checkout's API and web services.", "python", ("scripts/stop_services.py",),
             "Finds listeners on API port 8420, Vite dev port 5173, and preview port 4173. "
             "Verifies each process command and working directory belong to this checkout before sending Ctrl+C (SIGINT). "
@@ -241,7 +246,7 @@ COMMANDS = (
             ("make audit-quality", 'make audit-quality ARGS="--role reviewer"')),
     Command("install", "Create .venv if needed and install the Python project.", "install", (),
             "Uses the Python interpreter running this catalog to create .venv, then runs .venv/bin/python "
-            "-m pip install -e . with any ARGS. Choose Python 3.12+ with PYTHON=python3.12. "
+            "-m pip install -e '.[dev]' with any ARGS. The dev extra adds pyflakes for make lint-python. Choose Python 3.12+ with PYTHON=python3.12. "
             "An existing environment is reused. Agent execution also needs codex and/or claude on PATH.",
             ("make install PYTHON=python3.12",)),
     Command("web-install", "Install frontend dependencies from the lockfile.", "npm", ("ci",),
@@ -251,9 +256,10 @@ COMMANDS = (
             "Runs Vite in web/ with compact task navigation, a reversible task Archive, and task-scoped participant history. "
             "Tasks awaiting input remain visible beneath collapsed workspace groups with their review or input status. "
             "Worktree removal remains a separate confirmed operation. The toolbar can start, stop, or restart this checkout's backend on port 8420 while Vite stays running. "
-            "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Stop and restart interrupt active tasks. "
+            "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Start and restart first run the startup checks (make lint-python and make smoke); a failure shows the output under Details and leaves the running backend alone. "
+            "Stop and restart let running agent turns finish first, for up to 2 minutes, while new work waits. If turns are still running then, nothing is stopped and the menu offers Force, which interrupts them. "
             "Backend launches write to .backend.log; stop/start retains launch arguments while Vite stays running, and restart preserves the current CLI arguments. "
-            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports with that same interpreter before stopping the current process. "
+            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports and runs the startup checks with that same interpreter before stopping the current process. "
             "The development server proxies /api and /health to that API. Task home defaults to small-change "
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
@@ -262,7 +268,7 @@ COMMANDS = (
             "required for pr-completion. The monitor remains read-only.",
             ("make dev", 'make dev ARGS="--port 5174"')),
     Command("preview", "Serve the production web build locally.", "npm", ("run", "preview"),
-            "Runs Vite preview in web/. Run make build first. Local toolbar controls can start, stop, or restart this checkout's API on port 8420, interrupting active tasks on stop/restart; launches write to .backend.log.",
+            "Runs Vite preview in web/. Run make build first. Local toolbar controls can start, stop, or restart this checkout's API on port 8420, after the startup checks pass and running agent turns finish (Force interrupts them); launches write to .backend.log.",
             ("make preview", 'make preview ARGS="--port 4174"')),
     Command("typecheck", "Check frontend TypeScript without emitting files.", "npm", ("run", "typecheck"),
             "Runs the web package's TypeScript compiler with --noEmit.",
@@ -286,6 +292,22 @@ COMMANDS = (
             "color-mix() of tokens and relative colors built from a token are allowed. Each problem prints with its file and line. "
             "Needs only Node, not installed dependencies.",
             ("make lint-css",)),
+    Command("lint-python", "Fail on Python errors that would crash at runtime, such as undefined names.", "python",
+            ("scripts/lint_python.py",),
+            "Runs pyflakes over src and scripts (pass other paths in ARGS). Undefined names, syntax errors, names used "
+            "before assignment and similar runtime errors fail the check. Style warnings such as unused imports are "
+            "counted but do not fail; ARGS='--all' prints them. Needs the dev extra from make install. "
+            "Backend start and restart run this check first.",
+            ("make lint-python", "make lint-python ARGS='--all'", "make lint-python ARGS='src/orchestrator/workflows'")),
+    Command("smoke", "Run every seeded graph workflow end to end with scripted agents.", "python",
+            ("-m", "unittest", "discover", "-s", "tests", "-p", "test_graph_smoke.py"),
+            "Runs tests/test_graph_smoke.py: feedback, feature, feature-lite, feature-designed and design-system "
+            "run through the real engine, SQLite state, Git and role files, with scripted agents (agents/fake.py) "
+            "and auto-answered approvals. Scenarios: each graph's happy path, a repository without commits, review "
+            "and acceptance loops back to implementation, a reply repaired after a missing result block, a restart "
+            "while waiting for plan approval, and startup cleanup of runs left by a dead service. "
+            "No provider, network or live service is used. Backend start and restart run this check first.",
+            ("make smoke",)),
     Command("test-python", "Run Python tests with unittest discovery.", "python", ("-m", "unittest", "discover", "-s", "tests", "-v"),
             "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
             "discovery options, such as -p to select a filename pattern.",
@@ -315,6 +337,16 @@ def show_command(command: Command) -> None:
 
 def run(command: Command) -> int:
     args = shlex.split(os.environ.get("ARGS", ""))
+    if command.startup_checks:
+        local = ROOT / ".venv/bin/python"
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from restart_gate import run_checks
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "src"), os.environ.get("PYTHONPATH")]))}
+        try:
+            run_checks(str(local) if local.exists() else sys.executable, env=env, echo=True)
+        except RuntimeError as exc:
+            print(f"Not starting. {exc}", file=sys.stderr)
+            return 1
     cwd = ROOT
     if command.backend == "orch":
         local = ROOT / ".venv/bin/orch"
@@ -330,7 +362,7 @@ def run(command: Command) -> int:
         if command.backend == "install":
             if not local.exists():
                 subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")], cwd=ROOT, check=True)
-            argv = [str(local), "-m", "pip", "install", "-e", ".", *args]
+            argv = [str(local), "-m", "pip", "install", "-e", ".[dev]", *args]
         else:
             argv = [str(local) if local.exists() else sys.executable, *command.argv, *args]
     return subprocess.call(argv, cwd=cwd)
