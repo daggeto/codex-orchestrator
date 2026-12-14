@@ -605,7 +605,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .workflow-summary ul { margin: 0; font-size: 12px; }
 .workflow-summary p { margin: 0 0 4px; font-size: 12px; }
 .wf-previews { display: grid; gap: 4px; }
-@container page (max-width: 788px) {
+@container page (max-width: 780px) {
   .wf-main { grid-template-columns: 1fr; }
   .wf-inspector { position: static; max-height: none; }
 }
@@ -888,7 +888,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .overview-repositories li { display: grid; grid-template-columns: 16px 1fr; gap: 0 var(--space-2); align-items: center; }
 .overview-repositories svg { width: 16px; height: 16px; color: var(--fg-muted); }
 .overview-repositories .muted { grid-column: 2; font-size: 12px; }
-@container page (max-width: 788px) { .overview-split { grid-template-columns: 1fr; } }
+@container page (max-width: 780px) { .overview-split { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .queue-list .task-row-copy small, .keyboard-hint { display: none; } }
 
 /* Task page: main column for what to do now, side column for facts and history */
@@ -911,7 +911,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .task-conversation { min-width: 0; }
 .task-conversation .section-head h2 { margin: 0; }
 .task-reply { margin-top: var(--space-3); }
-@container page (max-width: 788px) { .task-layout { grid-template-columns: 1fr; } .task-side { position: static; max-height: none; } }
+@container page (max-width: 780px) { .task-layout { grid-template-columns: 1fr; } .task-side { position: static; max-height: none; } }
 @media (max-width: 999px) {
   .wf-main, .overview-split, .task-layout { grid-template-columns: 1fr; }
   .wf-inspector, .task-side { position: static; max-height: none; }
@@ -990,7 +990,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .task-composer .composer-settings label { display: grid; gap: var(--space-1); }
 .workspace-hub .notice { flex-wrap: wrap; }
 .workspace-hub .notice-action { flex-shrink: 1; }
-@container page (min-width: 968px) {
+@container page (min-width: 960px) {
   .workspace-hub { grid-template-columns: minmax(0, 1fr) 320px; }
 }
 
