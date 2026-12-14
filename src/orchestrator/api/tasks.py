@@ -123,6 +123,7 @@ async def detail(request):
         'attachments': [public(row) for row in await orch.store.rows('SELECT * FROM attachments WHERE task_id=? ORDER BY created_at,attachment_id', (tid,))],
         'messages': await orch.store.rows('SELECT m.*, (SELECT json_group_array(attachment_id) FROM (SELECT attachment_id FROM message_attachments WHERE message_id=m.message_id ORDER BY position)) AS attachment_ids_json FROM task_messages m WHERE task_id=? ORDER BY created_at', (tid,)),
         'plan_approval': plan,
+        'claude_design': variables.get('_claude_design'),
         'recoveries': await orch.recovery.history(task_id=tid),
         'pending_input': await orch.store.pending_inputs(tid)}))
 

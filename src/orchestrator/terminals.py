@@ -18,6 +18,7 @@ import os
 import pwd
 import re
 import shutil
+import shlex
 import signal
 import struct
 import termios
@@ -257,8 +258,12 @@ class TerminalManager:
                 sessions[sid] = session.public()
         return sorted(sessions.values(), key=lambda item: item['created_at'])
 
-    async def attach(self, session_id: str, workspace_id: str, path: str, title: str) -> tuple[TerminalSession, bool]:
-        """Return the live session for this id, starting (or re-attaching tmux) when needed."""
+    async def attach(self, session_id: str, workspace_id: str, path: str, title: str,
+                     command: str | None = None) -> tuple[TerminalSession, bool]:
+        """Return the live session for this id, starting (or re-attaching tmux) when needed.
+
+        ``command`` runs in the login shell first; the shell stays open after it
+        exits. It applies only when the session is new."""
         if not SESSION_ID.fullmatch(session_id):
             raise TerminalError('Invalid terminal session id')
         async with self.lock:
@@ -272,19 +277,28 @@ class TerminalManager:
                 raise TerminalError('Terminal session belongs to another workspace')
             if sum(1 for item in self.sessions.values() if item.alive) >= MAX_SESSIONS:
                 raise TerminalError(f'Too many terminal sessions (limit {MAX_SESSIONS}). Kill some first.')
-            session = self._spawn(session_id, workspace_id, path, title)
+            session = self._spawn(session_id, workspace_id, path, title, None if existing else command)
             self.sessions[session_id] = session
             return session, not existing
 
-    def _spawn(self, session_id: str, workspace_id: str, path: str, title: str) -> TerminalSession:
+    async def is_live(self, session_id: str) -> bool:
+        """True while the session's shell runs, here or in tmux after a backend restart."""
+        session = self.sessions.get(session_id)
+        if session and session.alive:
+            return True
+        return session_id in await self.tmux_sessions()
+
+    def _spawn(self, session_id: str, workspace_id: str, path: str, title: str, command: str | None = None) -> TerminalSession:
         shell = login_shell()
+        # A command runs first in a login shell, which then stays for the user.
+        program = [shell, '-lc', f'{command}; exec {shlex.quote(shell)} -l'] if command else [shell, '-l']
         env = {key: value for key, value in os.environ.items() if not key.startswith('TMUX')}
         env.update(TERM='xterm-256color', COLORTERM='truecolor', ORCH_WORKSPACE_ID=workspace_id,
                    ORCH_TERMINAL_SESSION=session_id, SHELL=shell)
         env.pop('VIRTUAL_ENV', None)
         if self.tmux:
             name = TMUX_PREFIX + session_id
-            argv = [self.tmux, 'new-session', '-A', '-s', name, '-c', path, shell, '-l',
+            argv = [self.tmux, 'new-session', '-A', '-s', name, '-c', path, *program,
                     ';', 'set-option', '-t', name, 'status', 'off',
                     ';', 'set-option', '-t', name, 'mouse', 'on',
                     # Forward the pane title (set by programs such as Claude Code via OSC 0/2)
@@ -294,7 +308,7 @@ class TerminalManager:
                     ';', 'set-option', '-t', name, '@orch_workspace', workspace_id]
         else:
             name = None
-            argv = [shell, '-l']
+            argv = program
         master, slave = os.openpty()
         tty = os.ttyname(slave)
         pid = os.fork()

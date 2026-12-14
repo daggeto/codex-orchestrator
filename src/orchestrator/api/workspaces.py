@@ -55,13 +55,20 @@ async def detail(request):
 
 
 async def design_files(request):
-    """Design folders in the workspace checkout, for the task composer selector."""
+    """Design folders in the workspace checkout, for the task composer selector.
+
+    ``?stage=brief`` lists folders prepared for Claude Design instead."""
     from orchestrator.design_files import discover_design_files
     record = await request.app['orch'].store.workspace_record(request.match_info['workspace_id'])
     if not record:
         raise LookupError('Workspace not found')
     root = Path(record['path'])
-    files = await asyncio.to_thread(discover_design_files, root) if root.is_dir() else []
+    if request.query.get('stage') == 'brief':
+        # Folders prepared for Claude Design, for workflows whose design step writes the folder.
+        from orchestrator.claude_design import discover_design_briefs
+        files = await asyncio.to_thread(discover_design_briefs, root) if root.is_dir() else []
+    else:
+        files = await asyncio.to_thread(discover_design_files, root) if root.is_dir() else []
     return web.json_response({'files': files})
 
 

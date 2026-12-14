@@ -67,7 +67,8 @@ def usage_entry(step_id: str, label: str, agent, turns: list[dict]) -> dict | No
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RELATIONS = ("handoff", "review", "consult")
-KINDS = ("agent", "human")
+KINDS = ("agent", "human", "design")
+DESIGN_STATUSES = ["done", "blocked"]
 REVIEWER_STATUSES = ["approved", "changes_requested", "blocked", "needs_input"]
 WORKER_STATUSES = ["done", "blocked", "needs_input"]
 HUMAN_REVIEW_STATUSES = ["approved", "changes_requested"]
@@ -219,6 +220,8 @@ def statuses(graph: GraphDef, node: Node) -> list[str]:
     reviews = any(e.relation == "review" and e.target == node.id for e in graph.edges)
     if node.kind == "human":
         return list(HUMAN_REVIEW_STATUSES) if reviews else ["done"]
+    if node.kind == "design":
+        return list(DESIGN_STATUSES)
     if reviews:
         return list(REVIEWER_STATUSES)
     return list(WORKER_STATUSES)
@@ -266,7 +269,7 @@ def review_sources(graph: GraphDef) -> set[str]:
 def relation_notes(graph: GraphDef, node_id: str) -> list[str]:
     def name(nid):
         n = graph.node(nid)
-        return f"{n.label or n.id} ({n.profile or 'human'})" if n else nid
+        return f"{n.label or n.id} ({n.profile or ('Claude Design' if n.kind == 'design' else 'human')})" if n else nid
     notes = []
     for e in graph.edges:
         extra = f" {e.note.strip()}" if e.note.strip() else ""
@@ -312,9 +315,11 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
                 add(f"{path}.profile", "choose an agent profile")
             elif node.profile not in profiles:
                 add(f"{path}.profile", f"unknown profile '{node.profile}'")
+        if node.kind == "design" and node.profile:
+            add(f"{path}.profile", "a Claude Design step runs Claude Code itself and has no agent profile")
         if isinstance(node.fallback, dict):
-            if node.kind == "human":
-                add(f"{path}.fallback", "human nodes cannot have a fallback")
+            if node.kind != "agent":
+                add(f"{path}.fallback", f"{node.kind} nodes cannot have a fallback")
             elif node.kind == "agent" and node.profile in profiles:
                 try:
                     check_fallback(profiles[node.profile], node.fallback, get_provider)
@@ -422,6 +427,18 @@ def component_choice_options(upstream: list[str], results: dict[str, Any]) -> li
         components = parse_component_marks(str(outputs.get("components") or ""))
         if components:
             options.append({"type": "component_choice", "node": nid, "components": components})
+    return options
+
+
+def design_review_options(upstream: list[str], results: dict[str, Any], variables: dict[str, Any]) -> list[dict[str, Any]]:
+    """Approval panel data for an upstream Claude Design step: screens, canvas and decisions."""
+    from orchestrator.claude_design import review_option
+    state = variables.get("_claude_design") or {}
+    options = []
+    for nid in upstream:
+        folder = ((results.get(nid) or {}).get("artifacts") or {}).get("claude_design")
+        if isinstance(folder, str) and folder:
+            options.append({**review_option(folder, state), "node": nid})
     return options
 
 
@@ -563,6 +580,9 @@ class GraphNodeStep(Step):
         results = self._results(ctx)
         if self.node.get("kind") == "human":
             return await self._human(ctx, results)
+        if self.node.get("kind") == "design":
+            from orchestrator.workflows.claude_design import run_design_node
+            return await run_design_node(self, ctx, results)
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
@@ -744,8 +764,9 @@ class GraphNodeStep(Step):
         options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
                     'summary': saved[nid]['summary']} for nid in self.upstream
                    if nid in results and nid in saved] if reviewing else None
+        design = design_review_options(self.upstream, results, ctx.variables) if reviewing else []
         if reviewing:
-            options += component_choice_options(self.upstream, results)
+            options += component_choice_options(self.upstream, results) + design
             if self.author:
                 return await self._review(ctx, results, prompt, options)
         await self._mark_waiting(ctx, True)
@@ -763,8 +784,16 @@ class GraphNodeStep(Step):
         visits = dict(ctx.variables.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
         target = self.table.get(status)
-        return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": answer},
-                          next_step=target or "__end__")
+        output = {"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": answer}
+        if status == "approved" and design:
+            # Approving a Claude Design result makes its folder the design downstream nodes read.
+            from orchestrator.design_files import DESIGN_FILE_VARIABLE, normalize_design_file
+            try:
+                output[DESIGN_FILE_VARIABLE] = normalize_design_file(design[-1]["folder"])
+            except ValueError as exc:
+                return StepResult(False, error=f"The approved design folder is not valid: {exc}")
+            results[self.step_id]["outputs"] = {"design_file": output[DESIGN_FILE_VARIABLE]}
+        return StepResult(True, output=output, next_step=target or "__end__")
 
     def _review_state(self, ctx, results):
         author = {**self.author, **(ctx.variables.get('_graph_authors') or {}).get(self.author['id'], {})}
@@ -941,6 +970,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
         initial_variables=initial_variables,
         max_iterations=graph.max_iterations,
         design_roles=design_roles,
+        design_stage=any(n.kind == "design" for n in graph.nodes),
     )
 
 

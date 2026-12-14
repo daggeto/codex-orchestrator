@@ -59,7 +59,8 @@ class WorkflowDefService:
         from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
         from orchestrator.workflows.design_system import DESIGN_SYSTEM_GRAPH
         from orchestrator.workflows.feedback import FEEDBACK_GRAPH
-        for default in (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, DESIGN_SYSTEM_GRAPH):
+        from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
+        for default in (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, FEATURE_DESIGNED_GRAPH, DESIGN_SYSTEM_GRAPH):
             name = default['name']
             if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
                 continue

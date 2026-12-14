@@ -399,6 +399,7 @@ async def list_workflows(request: web.Request) -> web.Response:
             "required_roles": wf.required_roles,
             "publication_policy": wf.publication_policy,
             "design_input": wf.design_input,
+            "design_stage": wf.design_stage,
             "internal": wf.internal,
             "group": wf.group or WORKFLOW_GROUPS.get(name, ""),
         })

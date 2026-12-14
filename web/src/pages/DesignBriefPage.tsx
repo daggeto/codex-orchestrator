@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { Check, Copy, Eraser, LoaderCircle, Send } from 'lucide-react';
+import { Check, Copy, Eraser, FolderCheck, LoaderCircle, Send } from 'lucide-react';
 import { post } from '../api';
 import { useResource } from '../useResource';
 import { workspaceLabel } from '../workspaceLabel';
@@ -15,7 +15,7 @@ import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import { Input } from '../components/ui/primitives/input';
-import type { DesignBrief, DesignInterviewReply, DesignMessage, WorkspaceRecord } from '../types';
+import type { DesignBrief, DesignInterviewReply, DesignMessage, PreparedDesignFolder, WorkspaceRecord } from '../types';
 
 const STARTERS = [
   'A first-run empty state for the dashboard',
@@ -44,6 +44,8 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false);
   const [slugError, setSlugError] = useState('');
   const [copied, setCopied] = useState<'brief' | 'folder' | ''>('');
+  const [prepared, setPrepared] = useState<PreparedDesignFolder | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const log = useRef<HTMLDivElement>(null);
   // Reference images use the task chat's upload drafts. Local copies give
   // thumbnails for this session; after a reload only the file names remain.
@@ -97,6 +99,17 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
     } catch (reason) { setSlugError(reason instanceof Error ? reason.message : String(reason)); }
   }
 
+  // Writes BRIEF.md, CONTRACT.md and INSTRUCTIONS.md so a feature-designed task can hand the brief to Claude Design.
+  async function prepare() {
+    if (!brief || preparing) return;
+    setPreparing(true); setSlugError('');
+    try {
+      const next = await post<PreparedDesignFolder>(`/api/workspaces/${encodeURIComponent(workspaceId)}/design-folder`, { name: brief.name, slug, body: brief.body });
+      setPrepared(next); setBrief({ ...brief, slug: next.slug, folder: next.folder, markdown: next.markdown, exists: true }); setSlug(next.slug);
+    } catch (reason) { setSlugError(reason instanceof Error ? reason.message : String(reason)); }
+    finally { setPreparing(false); }
+  }
+
   async function copy(kind: 'brief' | 'folder', value: string) {
     try { await navigator.clipboard.writeText(value); setCopied(kind); window.setTimeout(() => setCopied(''), 2000); }
     catch { setSlugError('Copy failed. Select the text and copy it manually.'); }
@@ -104,7 +117,7 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
 
   function startOver() {
     if (!window.confirm('Start over? This clears the interview and the brief.')) return;
-    setMessages([]); setBrief(null); setDesignSystem(null); setSlug(''); setText(''); setSlugError('');
+    setMessages([]); setBrief(null); setDesignSystem(null); setSlug(''); setText(''); setSlugError(''); setPrepared(null);
     attachments.clear(); localFiles.current.clear();
   }
 
@@ -168,15 +181,24 @@ function DesignBrief({ workspaceId }: { workspaceId: string }) {
           <p className="resource-path"><code>{brief.folder}</code></p>
           <p className="muted">{designSystem ? <>Follows the design system <code>{designSystem.path}/</code>.</> : <>No design system found, so the brief uses general design practice. <Link to={designSystemPath(workspace.repository_id)}>Create one</Link></>}</p>
           {brief.exists && <p role="status" className="muted">This folder already exists. Claude Desktop will overwrite it unless you pick another name.</p>}
+          {prepared?.folder === brief.folder && <p role="status" className="muted">Wrote {prepared.files.join(', ')} to the folder. Start a <code>feature-designed</code> task and pick this brief. Claude Design runs in a terminal tab and you approve the screens before planning starts.</p>}
           {slugError && <p role="alert" className="error">{slugError}</p>}
           <div className="proposal-actions">
-            <Button variant="primary" onClick={() => void copy('brief', brief.markdown)}>{copied === 'brief' ? <><Check size={14} aria-hidden /> Copied</> : <><Copy size={14} aria-hidden /> Copy brief</>}</Button>
+            <Button variant="primary" disabled={preparing} onClick={() => void prepare()}>{preparing ? <><LoaderCircle size={14} className="spin" aria-hidden /> Preparing…</> : prepared?.folder === brief.folder ? <><FolderCheck size={14} aria-hidden /> Prepared again</> : <><FolderCheck size={14} aria-hidden /> Prepare for Claude Design</>}</Button>
+            <Button onClick={() => void copy('brief', brief.markdown)}>{copied === 'brief' ? <><Check size={14} aria-hidden /> Copied</> : <><Copy size={14} aria-hidden /> Copy brief</>}</Button>
             <Button onClick={() => void copy('folder', brief.folder)}>{copied === 'folder' ? <><Check size={14} aria-hidden /> Copied</> : 'Copy folder path'}</Button>
           </div>
         </>}
       </Card>
       <Card>
         <h2>Next steps</h2>
+        <p>Let a task run Claude Design for you:</p>
+        <ol>
+          <li>Click <strong>Prepare for Claude Design</strong>.</li>
+          <li>Start a <code>feature-designed</code> task and pick the brief. Claude Design designs every screen in a terminal tab you can watch.</li>
+          <li>Approve the screens, or ask for changes, in the task. Then planning and implementation continue.</li>
+        </ol>
+        <p>Or design it yourself:</p>
         <ol>
           <li>Paste the brief into Claude Desktop and design the screens.</li>
           <li>Approve the design. Claude Desktop saves it to the folder above.</li>

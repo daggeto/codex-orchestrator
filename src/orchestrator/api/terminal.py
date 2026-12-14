@@ -150,7 +150,9 @@ async def shutdown(app):
 
 
 def register(app: web.Application):
-    app['terminals'] = TerminalManager()
+    # Share the orchestrator's manager so sessions that workflows start show up here.
+    shared = getattr(app.get('orch'), 'terminals', None)
+    app['terminals'] = shared if isinstance(shared, TerminalManager) else TerminalManager()
     app.on_shutdown.append(shutdown)
     app.router.add_get('/api/terminal/ws', socket)
     app.router.add_get('/api/terminal/sessions', list_sessions)

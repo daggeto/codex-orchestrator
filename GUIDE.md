@@ -130,6 +130,11 @@ orch workflow run bugfix -v task_description="Login timeout on slow networks" --
 orch workflow run research -v task_description="Evaluate switching from REST to gRPC"
 ```
 
+`feature-designed` runs Claude Design before the feature stages. It starts from a
+design brief folder prepared on the workspace's Design brief page, runs
+`claude "/design ..."` in an embedded terminal tab, and waits for you to approve
+the screens. See [docs/design-files.md](docs/design-files.md#or-let-a-task-run-claude-design).
+
 ## HTTP API
 
 When running with `orch start`, the API is available at `http://127.0.0.1:8420`.
@@ -146,6 +151,9 @@ When running with `orch start`, the API is available at `http://127.0.0.1:8420`.
 | GET | /api/skills | List skills |
 | POST | /api/skills/{name}/run | Run skill |
 | POST | /api/workflows/{name}/run | Run workflow |
+| POST | /api/workspaces/{id}/design-folder | Prepare `design/<slug>/` for Claude Design `{"name": "...", "slug": "...", "body": "..."}` |
+| GET | /api/workspaces/{id}/design-files?stage=brief | Design folders prepared for Claude Design |
+| GET | /api/tasks/{id}/design-files/{path} | A file from the task's Claude Design folder, served sandboxed |
 | GET | /api/hitl/pending | Pending approvals/escalations |
 | POST | /api/hitl/approvals/{id} | Resolve approval |
 | GET | /api/events?pattern=* | SSE event stream |
@@ -219,7 +227,9 @@ skip tmux.
 The server resolves the workspace id to a checkout itself and checks it against
 `git worktree list`. The WebSocket also requires a local Host and a trusted
 browser Origin. In Python, `app['terminals'].add_listener(fn)` taps raw output
-from every session.
+from every session. Workflow steps share the same manager through
+`orch.terminals`: the Claude Design step starts its session there, so it shows up
+as a tab the user can open from the task page.
 
 ## Supervision Protocol
 

@@ -1122,3 +1122,11 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-view > textarea { flex: 1; min-height: 12rem; }
 .assistant-context .chip > button { min-width: var(--space-5); min-height: var(--space-5); padding: 0; }
 @media (pointer: coarse) { .assistant-panel-body button { min-height: 44px; } }
+
+/* Claude Design: task progress and the design approval panel. */
+.claude-design-status { display: grid; gap: var(--space-2); }
+.claude-design-status h3 { margin: 0; }
+.design-review { display: grid; gap: var(--space-3); }
+.design-review-screens { display: grid; gap: var(--space-2); }
+.design-review .chip[aria-selected=true] { background: var(--interactive); color: var(--on-interactive); border-color: var(--interactive); }
+.design-review-frame { width: 100%; height: min(70vh, 720px); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--background); }

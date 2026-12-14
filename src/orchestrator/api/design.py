@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from aiohttp import web
 
 from orchestrator.builder_assistant import AssistantError
-from orchestrator.design_interview import chat, rewrap
+from orchestrator.design_interview import chat, prepare, rewrap
 from orchestrator.design_system import WORKFLOW, design_system_folder, load_design_system
 from orchestrator.tasks import Conflict
 
@@ -82,6 +82,45 @@ async def brief(request):
         return web.json_response({"error": str(exc)}, status=400)
 
 
+async def design_folder(request):
+    """Write BRIEF.md, CONTRACT.md and INSTRUCTIONS.md for a Claude Design task."""
+    try:
+        body = await _body(request)
+        return web.json_response(await prepare(request.app["orch"], request.match_info["workspace_id"], body))
+    except LookupError as exc:
+        return web.json_response({"error": str(exc)}, status=404)
+    except (ValueError, OSError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
+def _task_design_file(folder: str | None, raw: str) -> Path | None:
+    try:
+        if not folder or "\x00" in raw or raw.startswith(("/", "\\")) or ".." in PurePosixPath(raw).parts:
+            return None
+        root = Path(folder).resolve()
+        target = (root / raw).resolve()
+        return target if target.is_relative_to(root) and target.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+async def task_design_file(request):
+    """A file from the design folder a task's Claude Design step wrote, served sandboxed."""
+    store = request.app["orch"].store
+    run = await store.one("SELECT state_json FROM workflow_runs WHERE task_id=? ORDER BY created_at DESC LIMIT 1",
+                          (request.match_info["task_id"],))
+    variables = (run["state"].get("checkpoint", {}).get("variables") or run["state"].get("final_variables") or {}) if run else {}
+    folder = (variables.get("_claude_design") or {}).get("folder")
+    target = await asyncio.to_thread(_task_design_file, folder, request.match_info["path"])
+    media = ALLOWED.get(target.suffix.lower()) if target else None
+    if media is None:
+        raise web.HTTPNotFound(text="Design file not found.", headers=NO_STORE)
+    return web.FileResponse(target, headers={
+        "Content-Type": media, "Content-Security-Policy": "sandbox allow-scripts",
+        "X-Content-Type-Options": "nosniff", **NO_STORE,
+    })
+
+
 async def design_system(request):
     """The repository's design system, from the main checkout or a task worktree preview."""
     store = request.app["orch"].store
@@ -113,3 +152,5 @@ def register(app):
     app.router.add_get("/api/repositories/{repository_id}/design-system/workspaces/{workspace_id}/files/{path:.+}", design_system_file)
     app.router.add_post("/api/workspaces/{workspace_id}/design-interview", interview)
     app.router.add_post("/api/workspaces/{workspace_id}/design-brief", brief)
+    app.router.add_post("/api/workspaces/{workspace_id}/design-folder", design_folder)
+    app.router.add_get("/api/tasks/{task_id}/design-files/{path:.+}", task_design_file)

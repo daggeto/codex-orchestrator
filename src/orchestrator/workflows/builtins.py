@@ -510,6 +510,7 @@ WORKFLOW_GROUPS: dict[str, str] = {
     "bugfix": "Build",
     "feature-lite": "Build",
     "feature": "Build",
+    "feature-designed": "Build",
     "review": "Review and ship",
     "pr-completion": "Review and ship",
     "research": "Explore and plan",

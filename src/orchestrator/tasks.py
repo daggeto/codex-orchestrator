@@ -166,7 +166,12 @@ class TaskService:
                 if workflow.name in {'small-change', 'ui-small'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('This local workflow never publishes; select feature or backend-feature for PR/MR publication')
                 from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, grant_design_access, normalize_design_file
-                design_file = normalize_design_file(variables.get(DESIGN_FILE_VARIABLE))
+                if workflow.design_stage:
+                    # Claude Design writes the folder during the task, so it starts from a prepared brief.
+                    from orchestrator.claude_design import normalize_design_brief
+                    design_file = normalize_design_brief(variables.get(DESIGN_FILE_VARIABLE))
+                else:
+                    design_file = normalize_design_file(variables.get(DESIGN_FILE_VARIABLE))
                 if design_file != NO_DESIGN_FILE and not workflow.design_input:
                     raise ValueError('This workflow does not read a design folder; select feature or feature-lite')
                 if workflow.design_input:

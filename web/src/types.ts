@@ -54,12 +54,29 @@ export interface WorkflowDefinition {
   publication_policy: 'none' | 'optional' | 'required';
   /** True when the workflow's UX agent can read a design folder (design/<slug>/). */
   design_input?: boolean;
+  /** True when a Claude Design step writes the design folder; the task starts from a prepared brief folder. */
+  design_stage?: boolean;
   /** Internal workflows are hidden from the composer. */
   internal?: boolean;
   group?: string;
 }
 /** A design folder in the checkout. `error` explains why an invalid one cannot be picked. */
 export interface DesignFile { path: string; label: string; name: string; screens: number; updated: string; error?: string }
+/** A folder prepared for Claude Design (BRIEF.md, CONTRACT.md, INSTRUCTIONS.md). */
+export interface DesignBriefFolder { path: string; label: string; name: string; designed: boolean; stage: 'brief'; updated: number }
+export interface PreparedDesignFolder extends DesignBrief { files: string[]; designed: boolean }
+/** Progress of a task's Claude Design step, saved in its workflow state. */
+export interface ClaudeDesignState {
+  status: 'starting' | 'designing' | 'idle' | 'needs_you' | 'exited' | 'waiting_desktop' | 'complete' | 'failed' | 'timed_out';
+  message?: string | null; mode?: 'terminal' | 'desktop'; session_id?: string; workspace_id?: string | null;
+  folder?: string; relative?: string; checkout?: string; canvas_url?: string | null; desktop_url?: string;
+  activity?: string | null; artifact_calls?: number; screens?: number; runs?: number; started_at?: number; deadline?: number;
+}
+export type DesignReviewOption = {
+  type: 'design_review'; node: string; name: string; folder: string; slug: string; error: string | null;
+  screens: { id: string; title: string; file: string; state?: string | null; viewport?: number | null }[];
+  canvas_url: string | null; decisions: string; session_id: string | null; workspace_id: string | null; desktop_url: string | null;
+};
 export interface DesignBrief { name: string; slug: string; folder: string; exists: boolean; markdown: string; body: string }
 export interface DesignMessage {
   role: 'user' | 'assistant'; content: string; error?: boolean;
@@ -129,6 +146,7 @@ export interface TaskView {
   workflow_progress?: WorkflowProgress | null;
   recoveries?: RecoveryIncident[];
   plan_approval?: import('./components/PlanApproval').PlanApprovalState | null;
+  claude_design?: ClaudeDesignState | null;
   task: TaskRecord; agents: OwnedAgent[]; workflow: (Pick<WorkflowRun, 'run_id' | 'workflow_name' | 'status' | 'updated_at'> & { state?: JsonObject }) | null;
   steps: StepExecution[]; pending_input: InputRequest[];
   attachments: Attachment[]; messages: TaskMessage[];
@@ -209,7 +227,7 @@ export interface TaskMessage {
   attachment_ids: string[]; delivery_state: string;
 }
 
-export interface GraphNode { id: string; label: string; kind: 'agent' | 'human'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
+export interface GraphNode { id: string; label: string; kind: 'agent' | 'human' | 'design'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
 export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string }
 export interface GraphDefinition { name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
 export interface GraphProblem { path: string; message: string }

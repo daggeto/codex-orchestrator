@@ -268,3 +268,19 @@ async def rewrap(orch, workspace_id: str, body: dict[str, Any]) -> dict[str, Any
             "markdown": wrap_brief({"name": name, "slug": slug, "body": text},
                                    repository=repository["name"] if repository else checkout.name,
                                    checkout=str(checkout), branch=workspace.get("branch"), design_system=system_path)}
+
+
+async def prepare(orch, workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Write the brief into ``design/<slug>/`` with the files Claude Design reads.
+
+    The ``feature-designed`` workflow starts from this folder: BRIEF.md, CONTRACT.md
+    and INSTRUCTIONS.md (see ``claude_design.py``)."""
+    from orchestrator.claude_design import prepare_folder
+    framed = await rewrap(orch, workspace_id, body)
+    workspace = await orch.store.workspace_record(workspace_id)
+    checkout = Path(workspace["path"])
+    repository = await orch.store.one("SELECT main_path FROM repositories WHERE repository_id=?", (workspace["repository_id"],))
+    system, _ = await _design_system(checkout, repository["main_path"] if repository else None)
+    written = await asyncio.to_thread(prepare_folder, checkout, framed["slug"], framed["name"], framed["markdown"],
+                                      system["title"] if system else None)
+    return {**framed, **written, "exists": True}

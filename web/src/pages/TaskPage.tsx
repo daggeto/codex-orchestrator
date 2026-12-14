@@ -1,4 +1,5 @@
 import { InvestigateButton } from '../assistant/InvestigateButton';
+import { ClaudeDesignStatus, designReviewOption } from '../components/ClaudeDesign';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { post } from '../api';
@@ -114,6 +115,7 @@ function TaskContent({ taskId }: { taskId: string }) {
     {!!earlierIncidents.length && <p><a href="#earlier-incidents" onClick={event => { event.preventDefault(); const history = document.getElementById('earlier-incidents') as HTMLDetailsElement | null; if (history) { history.open = true; history.querySelector('summary')?.focus(); } }}>{earlierIncidents.length} earlier {earlierIncidents.length === 1 ? 'incident is' : 'incidents are'} kept in history.</a></p>}
     {progress ? <WorkflowProgress progress={progress} statusLabel={viewStatus(data)} agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />
       : agents.length > 1 && <ParticipantStrip agents={agents} taskId={taskId} selected={participant?.agent_id} onSelect={selectAgent} />}
+    {data.claude_design && !closed && !inputs.some(input => designReviewOption(input.options)) && <ClaudeDesignStatus state={data.claude_design} />}
     <div className="task-layout"><div className="task-main">
     {(inputs.length > 0 || !envelopeDurable || planWaiting || data.failure_recovery || canContinue || currentIncident) && <section className="task-attention">
       <h2 className="visually-hidden">Needs your attention</h2>

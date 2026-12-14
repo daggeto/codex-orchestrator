@@ -50,6 +50,9 @@ class Orchestrator:
         self.hitl = HITLManager(self.bus)
         self.skills = create_default_registry()
         self.workspace = WorkspaceManager(self.config.data_dir / "worktrees")
+        # Embedded terminals; workflow steps such as Claude Design start sessions here too.
+        from orchestrator.terminals import TerminalManager
+        self.terminals = TerminalManager()
         self.audit: "AuditLog | None" = None
         self.roles: dict[str, RoleConfig] = {}
         self.workflows: dict[str, Workflow] = dict(BUILTIN_WORKFLOWS)

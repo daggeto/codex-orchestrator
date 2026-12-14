@@ -214,6 +214,8 @@ class Workflow:
     role_overrides: dict[str, dict[str, Any]] = field(default_factory=dict)
     # Profiles of nodes that read the task's design folder ({{design_file}}).
     design_roles: list[str] = field(default_factory=list)
+    # A Claude Design step creates the design folder; the task names a prepared brief folder.
+    design_stage: bool = False
     internal: bool = False
     group: str = ""
 

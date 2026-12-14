@@ -18,7 +18,7 @@ import { Button } from './ui/Button';
 import { useOperation } from '../useOperation';
 import type { OperationAttempt } from '../operationState';
 import { useResource } from '../useResource';
-import type { AttachmentSubmission, BranchList, DesignFile, ProviderInfo, PullRequestList, Role, TaskPreset, WorkflowDefinition, WorkspaceRecord } from '../types';
+import type { AttachmentSubmission, BranchList, DesignBriefFolder, DesignFile, ProviderInfo, PullRequestList, Role, TaskPreset, WorkflowDefinition, WorkspaceRecord } from '../types';
 import { pullRequestPath } from './PullRequestList';
 import { PullRequestBadges, PullRequestIcon } from './PullRequestState';
 import { Notice } from './ui/Notice';
@@ -114,9 +114,14 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted, af
   }, [operation.current?.id, operation.unresolved, workspace.workspace_id]);
   const selectedWorkflow = workflows.data?.workflows.find(item => item.name === workflow);
   const designInput = kind === 'workflow' && !!selectedWorkflow?.design_input;
-  const designFiles = useResource<{ files: DesignFile[] }>(designInput ? `/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/design-files` : null, 0);
+  // Claude Design workflows start from a prepared brief folder; Claude Design writes the screens during the task.
+  const designStage = designInput && !!selectedWorkflow?.design_stage;
+  const designFiles = useResource<{ files: DesignFile[] }>(designInput && !designStage ? `/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/design-files` : null, 0);
+  const designBriefs = useResource<{ files: DesignBriefFolder[] }>(designStage ? `/api/workspaces/${encodeURIComponent(workspace.workspace_id)}/design-files?stage=brief` : null, 0);
+  // Design folders and prepared briefs are different lists; a choice never carries across.
+  useEffect(() => { setDesignChoice(''); setDesignPath(''); }, [designStage]);
   const designFile = !designInput ? '' : designChoice === OTHER_DESIGN_FILE ? designPath.trim() : designChoice;
-  const designReady = !designInput || designChoice !== OTHER_DESIGN_FILE || designFile.startsWith('/');
+  const designReady = !designInput || (designStage ? designFile.startsWith('/') : designChoice !== OTHER_DESIGN_FILE || designFile.startsWith('/'));
   async function send(attempt: OperationAttempt<Record<string, unknown>>) {
     try {
       const result = await post<{ task_id: string }>('/api/tasks', { ...attempt.request, idempotency_key: attempt.id });
@@ -147,7 +152,7 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted, af
   function validate() {
     setValidation('');
     if (kind === 'workflow' && (!selectedWorkflow || workflows.error)) { setValidation('Workflows unavailable. Retry before starting.'); usingRef.current?.focus(); return false; }
-    if (!designReady) { setValidation('Enter the absolute path of a design folder, or choose None.'); setOptionsOpen(true); requestAnimationFrame(() => pathRef.current?.focus()); return false; }
+    if (!designReady) { setValidation(designStage ? 'Choose a design brief prepared for Claude Design.' : 'Enter the absolute path of a design folder, or choose None.'); setOptionsOpen(true); requestAnimationFrame(() => pathRef.current?.focus()); return false; }
     if (kind === 'agent' && role && (roles.error || !roles.data?.roles.some(item => item.name === role))) { setValidation('Roles unavailable. Retry before starting.'); roleRef.current?.focus(); return false; }
     if (kind === 'agent' && recipe && (recipes.error || !recipes.data?.skills.some(item => item.name === recipe))) { setValidation('Recipes unavailable. Retry before starting.'); setOptionsOpen(true); requestAnimationFrame(() => recipeRef.current?.focus()); return false; }
     return true;
@@ -187,12 +192,17 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted, af
       footerStart={<CollapsibleTrigger className="composer-options-trigger" render={<Button variant="ghost" />}>{changed ? `Options · ${changed} changed` : 'Options'}</CollapsibleTrigger>}
       afterPrompt={<>{chips}<CollapsibleContent keepMounted><fieldset disabled={operation.unresolved || recovering} className="composer-options"><div className="composer-settings">
         {kind === 'workflow' ? <>
-          {designInput && <Field><label>Design<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
+          {designStage && <Field><label>Design brief<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
+            <option value="">Choose a prepared brief…</option>
+            {designBriefs.data?.files.map(item => <option key={item.path} value={item.path}>{`${item.name} (${item.label})${item.designed ? ' · has a design' : ''}`}</option>)}
+            <option value={OTHER_DESIGN_FILE}>Other prepared folder…</option></NativeSelect></label></Field>}
+          {designInput && !designStage && <Field><label>Design<NativeSelect value={designChoice} onChange={event => setDesignChoice(event.target.value)}>
             <option value="">None, UX agent designs it</option>
             {designFiles.data?.files.map(item => <option key={item.path} value={item.path} disabled={!!item.error}>{item.error ? `${item.label}: ${item.error}` : `${item.name} · ${item.screens} ${item.screens === 1 ? 'screen' : 'screens'} (${item.label})`}</option>)}
             <option value={OTHER_DESIGN_FILE}>Other design folder…</option></NativeSelect></label></Field>}
           {designInput && designChoice === OTHER_DESIGN_FILE && <Field><label>Design folder path<Input ref={pathRef} value={designPath} placeholder="/Users/you/project/design/home-dashboard" onChange={event => setDesignPath(event.target.value)} /></label></Field>}
-          {designInput && <p>{designFile ? 'The UX agent uses this design as direction and maps it to the project\'s own components.' : 'No design yet? '}{!designFile && <Link to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Write a design brief</Link>}</p>}</> : <>
+          {designStage && <p>{designFile ? 'Claude Design designs every screen in this brief in a terminal tab, then you approve the screens before planning starts. ' : 'Prepare a brief for Claude Design first. '}<Link to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Design brief</Link></p>}
+          {designInput && !designStage && <p>{designFile ? 'The UX agent uses this design as direction and maps it to the project\'s own components.' : 'No design yet? '}{!designFile && <Link to={`/workspaces/${encodeURIComponent(workspace.workspace_id)}/design`}>Write a design brief</Link>}</p>}</> : <>
           <Field><label>Model<NativeSelect value={model} onChange={event => setModel(event.target.value)}><option value="">Role default</option>{models.map(value => <option key={value} value={value}>{value}</option>)}</NativeSelect></label></Field>
           <Field><label>Effort<NativeSelect value={effort} onChange={event => setEffort(event.target.value)}><option value="">Role default</option>{effortLevels.map(value => <option key={value}>{value}</option>)}</NativeSelect></label></Field>
           <Field><label>Recipe<NativeSelect ref={recipeRef} value={recipe} onChange={event => setRecipe(event.target.value)}><option value="">None</option>{recipes.data?.skills.filter(item => !item.roles?.length || item.roles.includes(role)).map(item => <option key={item.name}>{item.name}</option>)}</NativeSelect></label></Field>
@@ -214,6 +224,7 @@ export function TaskComposer({ workspace, stale = false, preset, onSubmitted, af
         {branchChoice && branches.error && <Notice tone="danger" title="Couldn't load branches.">{branches.error}</Notice>}
 
         {designInput && designFiles.error && <p className="error">Designs: {designFiles.error} <Button onClick={designFiles.refresh}>Retry designs</Button></p>}
+        {designStage && designBriefs.error && <p className="error">Design briefs: {designBriefs.error} <Button onClick={designBriefs.refresh}>Retry briefs</Button></p>}
         {kind === 'agent' && recipes.error && <p className="error">Recipes: {recipes.error} <Button onClick={recipes.refresh}>Retry recipes</Button></p>}
       </div></fieldset></CollapsibleContent>{validation && <p role="alert" className="error">{validation}</p>}{notice}</>}
       onSubmit={async (prompt, attachments) => {

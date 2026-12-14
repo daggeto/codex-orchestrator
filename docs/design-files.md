@@ -7,6 +7,9 @@ UX agent invent one. There are three steps:
 2. Design in Claude Desktop, which saves the result into a folder in the repo.
 3. Start a task and pick that folder.
 
+Or let the `feature-designed` workflow run Claude Design for you, as described
+in [Or let a task run Claude Design](#or-let-a-task-run-claude-design).
+
 The design is **direction, not source**. Agents take its hierarchy, content, copy
 and states, then build them with the project's own components, tokens and code
 patterns. They never copy the design's HTML or CSS.
@@ -96,6 +99,59 @@ make task ARGS='"Build the home dashboard" --workflow feature -v design_file=/Us
 
 Submission fails if the folder or its manifest is missing or invalid, or if the
 workflow doesn't read designs.
+
+## Or let a task run Claude Design
+
+The `feature-designed` workflow does step 2 for you. It runs Claude Design inside the
+task, then continues with the normal `feature` stages.
+
+1. On the **Design brief** page, click **Prepare for Claude Design**. It writes three
+   files into `design/<slug>/` in the checkout:
+   - `BRIEF.md`: the brief.
+   - `CONTRACT.md`: the folder contract above.
+   - `INSTRUCTIONS.md`: what Claude Design must do. It designs every screen and state
+     in the brief's states table, uses the claude.ai design system named in
+     `design-system/` when there is one, and decides instead of asking. After each
+     canvas publish it writes `canvas-url.txt` and the folder contract with its Write
+     tool only, never shell commands. It ends with `DECISIONS.md`, a short list of
+     decisions to confirm.
+2. Start a `feature-designed` task and pick the brief under **Design brief**. From the
+   command line:
+
+   ```sh
+   make task ARGS='"Build the home dashboard" --workflow feature-designed -v design_file=/Users/me/project/design/home-dashboard'
+   ```
+
+3. The **Claude Design** step starts an interactive session in that checkout:
+
+   ```sh
+   claude "/design Read design/<slug>/INSTRUCTIONS.md and follow it." --permission-mode acceptEdits --disallowedTools Bash
+   ```
+
+   It runs as an orchestrator terminal session. Click **Open Claude Design terminal**
+   on the task page to watch it or type into it. The task page shows progress read
+   from the output: canvas updates, the canvas URL, and whether Claude is working,
+   idle or waiting for you. The step finishes when `design.json` passes validation,
+   `canvas-url.txt` exists, both were written after the run started, and the session
+   has been quiet for 20 seconds. It fails if Claude exits without finishing, or
+   after 60 minutes (`-v claude_design_timeout_minutes=N`). **Continue** on a failed
+   task resumes the same session, or runs `claude --continue` when Claude has exited.
+4. **Design Approval** shows each screen from `design.json` in a sandboxed frame,
+   with links to the canvas and `DECISIONS.md`. **Request changes** sends your text
+   into the same Claude session, or starts `claude --continue` with it if Claude has
+   exited, and waits for the folder again. **Approve** sets `design_file` to the
+   folder, and the UX brief, plan and implementation use it as described below.
+
+If Claude Code asks whether to trust the checkout, the task page says so. Answer it
+once in the terminal tab. The orchestrator doesn't change Claude Code's trust
+settings for you.
+
+**Open in Claude Desktop** is the fallback when you don't want the terminal or it
+fails. It opens `claude://code/new` with the same prompt and the checkout. The step
+still finishes by watching the folder. Start the task with
+`-v claude_design_launch=desktop` to skip the terminal entirely.
+
+The default `feature` workflow is unchanged.
 
 ## What the agents do with it
 
