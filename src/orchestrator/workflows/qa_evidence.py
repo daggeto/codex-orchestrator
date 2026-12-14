@@ -23,7 +23,8 @@ def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
 
     Started/completed notifications for one item are never counted twice. Agent
     prose, hook summaries without command identity, and unrelated approvals are
-    not evidence. Unknown tool formats fail closed to a protocol stop.
+    not evidence. Successful scoped retries resolve the original restriction for
+    blocker classification. Unknown tool formats fail closed to a protocol stop.
     """
     commands, approvals = {}, []
     for event in events:
@@ -53,32 +54,50 @@ def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
             approvals.append({'event_id': event['id'], 'item_id': payload.get('targetItemId'),
                               'command': action.get('command'), 'cwd': action.get('cwd') or cwd})
 
-    restricted = [command for command in commands.values()
+    invocations = sorted(commands.values(), key=lambda command: command['event_id'])
+
+    def scoped_approval(original, retry):
+        if (retry['event_id'] <= original['event_id']
+                or (retry['command'], retry['cwd']) != (original['command'], original['cwd'])):
+            return None
+        return next((approval for approval in approvals
+            if original['event_id'] < approval['event_id'] < retry['event_id']
+            and approval['cwd'] == retry['cwd']
+            and (approval['item_id'] == retry['item_id']
+                 or (not approval['item_id'] and approval['command'] == retry['command']))
+            and approval['command'] in (None, retry['command'])), None)
+
+    restricted = [command for command in invocations
                   if command['restricted'] and (command['exit_code'] not in (None, 0)
                                                or command['status'] in {'failed', 'declined'})]
+    recovered, outstanding = [], []
+    for original in restricted:
+        retry = next((command for command in invocations
+            if command['event_id'] > original['event_id']
+            and (command['command'], command['cwd']) == (original['command'], original['cwd'])), None)
+        approval = scoped_approval(original, retry) if retry else None
+        if (approval and retry['exit_code'] == 0 and retry['status'] not in {'failed', 'declined'}):
+            recovered.append({'command': original['command'], 'cwd': original['cwd'],
+                              'original': original['event_id'], 'approval': approval['event_id'],
+                              'retry': retry['event_id'], 'exit_code': 0})
+        else:
+            outstanding.append(original)
     pairs = []
     covered = set()
-    for original in restricted:
+    for original in outstanding:
         if original['item_id'] in covered:
             continue
-        for retry in restricted:
-            if (retry['event_id'] <= original['event_id']
-                    or (retry['command'], retry['cwd']) != (original['command'], original['cwd'])):
-                continue
-            approval = next((approval for approval in approvals
-                if original['event_id'] < approval['event_id'] < retry['event_id']
-                and approval['cwd'] == retry['cwd']
-                and (approval['item_id'] == retry['item_id']
-                     or (not approval['item_id'] and approval['command'] == retry['command']))
-                and approval['command'] in (None, retry['command'])), None)
+        for retry in outstanding:
+            approval = scoped_approval(original, retry)
             if approval:
                 pairs.append({'command': original['command'], 'cwd': original['cwd'],
                               'original': original['event_id'], 'approval': approval['event_id'],
                               'retry': retry['event_id'], 'exit_code': retry['exit_code']})
                 covered.update((original['item_id'], retry['item_id']))
                 break
-    verified = bool(restricted) and all(command['item_id'] in covered for command in restricted)
-    return {'verified': verified, 'commands': pairs, 'observed_commands': list(commands.values())}
+    verified = bool(outstanding) and all(command['item_id'] in covered for command in outstanding)
+    return {'verified': verified, 'commands': pairs, 'observed_commands': invocations,
+            'recovered_commands': recovered, 'outstanding_commands': outstanding}
 
 
 async def saved_permission_retry(ctx, after: int, threads: list[str]) -> dict:

@@ -722,7 +722,7 @@ class GraphNodeStep(Step):
             from orchestrator.workflows.qa_evidence import permission_claim, saved_permission_retry
             evidence = await saved_permission_retry(ctx, event_cursor, pass_threads)
             if (permission_claim(json.dumps(data))
-                    or any(command['restricted'] for command in evidence['observed_commands'])):
+                    or evidence['outstanding_commands']):
                 verified = evidence['verified']
                 reason = (f"{label} blocked: saved command events confirm the permission restriction persisted."
                           if verified else 'QA did not attempt the permitted retry in this pass, or its saved command evidence is incomplete.')

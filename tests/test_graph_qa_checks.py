@@ -68,8 +68,36 @@ class PermissionEvidenceTests(unittest.TestCase):
                 self.assertFalse(self.evidence([command(1, 'original'), request, command(3, 'retry')])['verified'])
 
     def test_recovered_permission_failure_is_not_an_outstanding_blocker(self):
-        self.assertFalse(self.evidence([command(1, 'original'), approval(),
-            command(3, 'retry', restricted=False, exit_code=0)])['verified'])
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0)])
+        self.assertFalse(evidence['verified'])
+        self.assertEqual(evidence['outstanding_commands'], [])
+        self.assertEqual(evidence['recovered_commands'][0]['retry'], 3)
+
+    def test_success_without_matching_scoped_approval_does_not_clear_a_restriction(self):
+        for request in [approval(cmd='make test'), approval(cwd='/other'),
+                        approval(item_id='unrelated'), approval(event_id=4)]:
+            with self.subTest(request=request):
+                evidence = self.evidence([command(1, 'original'), request,
+                    command(3, 'retry', restricted=False, exit_code=0)])
+                self.assertEqual(evidence['recovered_commands'], [])
+                self.assertEqual([item['item_id'] for item in evidence['outstanding_commands']], ['original'])
+
+    def test_recovered_command_does_not_hide_another_persisting_restriction(self):
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0),
+            command(4, 'lint-original', cmd='make lint-css'),
+            approval(5, 'lint-retry', cmd='make lint-css'),
+            command(6, 'lint-retry', cmd='make lint-css')])
+        self.assertTrue(evidence['verified'])
+        self.assertEqual(evidence['commands'][0]['command'], 'make lint-css')
+        self.assertEqual(evidence['recovered_commands'][0]['command'], 'make test-python')
+
+    def test_later_restriction_after_a_recovered_command_stays_outstanding(self):
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0), command(4, 'later')])
+        self.assertFalse(evidence['verified'])
+        self.assertEqual([item['item_id'] for item in evidence['outstanding_commands']], ['later'])
 
     def test_unrelated_failed_check_is_not_hidden_by_a_verified_retry(self):
         events = [command(1, 'original'), approval(), command(3, 'retry'),
@@ -145,6 +173,40 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
         result = await checks_step().execute(ctx)
         self.assertTrue(result.output['qa_permission_stop']['verified'])
         self.assertEqual(result.output['qa_permission_stop']['evidence']['commands'][0]['retry'], 43)
+
+    async def test_recovered_socket_check_preserves_an_unrelated_missing_tool_blocker(self):
+        events = [command(41, 'original'), approval(42),
+                  command(43, 'retry', restricted=False, exit_code=0),
+                  command(44, 'missing-tool', cmd='eslint .', restricted=False, exit_code=127)]
+        events[-1]['payload']['item']['aggregatedOutput'] = 'eslint: command not found'
+        summary = 'Missing executable: eslint'
+        ctx, agent = self.context('blocked', events, summary=summary)
+        result = await checks_step().execute(ctx)
+        self.assertFalse(result.success)
+        self.assertIn(summary, result.error)
+        self.assertNotIn('QA did not attempt', result.error)
+        self.assertNotIn('qa_permission_stop', result.output)
+        self.assertEqual(result.output['_graph']['socket-checks']['summary'], summary)
+        self.assertEqual(agent.send_message.await_count, 1)
+        ctx.variables.update(result.output)
+        ctx.store.one = AsyncMock(return_value={'attempts': 2})
+        service = SimpleNamespace(assess=AsyncMock(return_value={'incident_id': 'incident'}))
+        with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock(return_value='snapshot')):
+            await recover_step(service, ctx, Workflow(name='custom'), checks_step(), result)
+        self.assertEqual(service.assess.await_args.args[3]['boundary'], 'step_failure')
+        self.assertNotIn('qa_permission_stop', service.assess.await_args.args[3])
+        self.assertTrue(service.assess.await_args.kwargs['allow_repair'])
+
+    async def test_explicit_permission_claim_is_verified_even_after_a_successful_retry(self):
+        ctx, _ = self.context('blocked', [command(41, 'original'), approval(42),
+            command(43, 'retry', restricted=False, exit_code=0)])
+        result = await checks_step().execute(ctx)
+        self.assertFalse(result.success)
+        stop = result.output['qa_permission_stop']
+        self.assertFalse(stop['verified'])
+        self.assertEqual(stop['evidence']['outstanding_commands'], [])
+        self.assertEqual(stop['evidence']['recovered_commands'][0]['retry'], 43)
+        self.assertIn('Continue', result.error)
 
     async def test_permission_wording_and_saved_restrictions_cannot_bypass_verification(self):
         cases = [
