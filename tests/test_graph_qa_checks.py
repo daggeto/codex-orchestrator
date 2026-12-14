@@ -172,6 +172,25 @@ class PermissionEvidenceTests(unittest.TestCase):
                  'PermissionError: Operation not permitted; approved retry passed')
         self.assertFalse(active_permission_claim({'outputs': {'commands': entry}}, evidence))
 
+    def test_labelled_recovery_preserves_unmatched_claims(self):
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0)])
+        entry = ('Command: make test-python\ncwd: /repo\nOriginal item: original\n'
+                 'Original output:\nPermissionError: Operation not permitted\n'
+                 'Permission request: approved (item retry)\nRetry item: retry\nRetry outcome: passed')
+        self.assertFalse(active_permission_claim({'outputs': {'commands': entry}}, evidence))
+        for text in (entry.replace('Command: make test-python', 'Command: make test-python -k sockets'),
+                     entry.replace('cwd: /repo', 'cwd: /other'),
+                     entry.replace('cwd: /repo', 'cwd: /repo\ncwd: /other'),
+                     entry.replace('Original item: original', 'Original item: other'),
+                     entry.replace('Retry item: retry', 'Retry item: other'),
+                     entry.replace('Retry item:', 'make lint-css: sandbox denied\nRetry item:'),
+                     entry.replace('Permission request:', 'Command: make lint-css\nPermission request:'),
+                     entry + '\nmake lint-css: sandbox denied',
+                     entry + '\nmake lint-css: PermissionError: Operation not permitted'):
+            with self.subTest(text=text):
+                self.assertTrue(active_permission_claim({'outputs': {'commands': text}}, evidence))
+
 
 class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
     def context(self, status='done', events=None, role='qa', summary=None, outputs=None, artifacts=None, findings=None):
@@ -310,6 +329,40 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.assess.await_args.args[3]['boundary'], 'step_failure')
         self.assertNotIn('qa_permission_stop', service.assess.await_args.args[3])
         self.assertTrue(service.assess.await_args.kwargs['allow_repair'])
+
+    async def test_multiline_recovered_output_preserves_missing_tool_blocker(self):
+        original_output = ('Traceback (most recent call last):\n'
+                           '  File "test_socket.py", line 12, in test_bind\n'
+                           '    s.bind(("127.0.0.1", 0))\n'
+                           'PermissionError: [Errno 1] Operation not permitted')
+        events = [command(41, 'original'), approval(42),
+                  command(43, 'retry', restricted=False, exit_code=0),
+                  command(44, 'missing-tool', cmd='eslint .', restricted=False, exit_code=127)]
+        events[0]['payload']['item']['aggregatedOutput'] = original_output
+        events[-1]['payload']['item']['aggregatedOutput'] = 'eslint: command not found'
+        histories = [
+            'make test-python (cwd /repo, item original) initially failed with '
+            + original_output + '; sandbox permissionRequest approved (item retry); approved retry passed. '
+            'eslint . blocked: eslint: command not found.',
+            'Original command: `make test-python`\nOriginal item: original\ncwd: `/repo`\n'
+            'Permission request: approved (item retry)\nOriginal output:\n```text\n'
+            + original_output + '\n```\nRetry outcome: passed (exit 0)\nRetry item: retry\n'
+            'Command: eslint .\ncwd: /repo\nOriginal output: eslint: command not found',
+        ]
+        for history in histories:
+            with self.subTest(history=history):
+                ctx, agent = self.context('blocked', events, summary='Missing executable: eslint',
+                                          outputs={'commands': history})
+                result = await checks_step().execute(ctx)
+                self.assertFalse(result.success)
+                self.assertIn('Missing executable: eslint', result.error)
+                self.assertNotIn('qa_permission_stop', result.output)
+                self.assertEqual(agent.send_message.await_count, 1)
+                service = SimpleNamespace(assess=AsyncMock(return_value={'incident_id': 'incident'}))
+                ctx.store.one = AsyncMock(return_value={'attempts': 2})
+                with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock(return_value='snapshot')):
+                    await recover_step(service, ctx, Workflow(name='custom'), checks_step(), result)
+                self.assertEqual(service.assess.await_args.args[3]['boundary'], 'step_failure')
 
     async def test_explicit_permission_claim_is_verified_even_after_a_successful_retry(self):
         ctx, _ = self.context('blocked', [command(41, 'original'), approval(42),
