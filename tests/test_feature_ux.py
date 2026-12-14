@@ -184,20 +184,20 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
 
 class UXRoutingContractTests(unittest.TestCase):
     def test_applicability_follows_the_relevant_readonly_handoff(self):
-        from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+        from builtin_graph_fixtures import migrated_workflows
         for name, predecessor, writable in (
             ('small-change', 'prepare-worktree', 'implement'),
             ('bugfix', 'investigate', 'fix'),
             ('backend-feature', 'plan', 'implement'),
         ):
             with self.subTest(workflow=name):
-                workflow = BUILTIN_WORKFLOWS[name]
+                workflow = migrated_workflows()[name]
                 ids = [step.step_id for step in workflow.steps]
                 self.assertLess(ids.index(predecessor), ids.index('ux-applicability'))
                 self.assertLess(ids.index('ux-applicability'), ids.index(writable))
                 self.assertEqual(workflow.get_step('ux-applicability').role, 'reviewer')
                 self.assertEqual(workflow.ux_policy_version, 1)
-        self.assertIsNone(BUILTIN_WORKFLOWS['ui-small'].get_step('ux-applicability'))
-        self.assertNotIn('feature', BUILTIN_WORKFLOWS)
+        self.assertIsNone(migrated_workflows()['ui-small'].get_step('ux-applicability'))
+        self.assertNotIn('feature', migrated_workflows())
         for name in ('review', 'research'):
-            self.assertEqual(BUILTIN_WORKFLOWS[name].ux_policy_version, 0)
+            self.assertEqual(migrated_workflows()[name].ux_policy_version, 0)

@@ -7,7 +7,7 @@ from orchestrator.workflows.feedback import FEEDBACK_GRAPH, FEEDBACK_WORKFLOW, f
 from orchestrator.workflows.graph import compile_graph, parse_graph
 from orchestrator.workflows.feature_graph import FEATURE_GRAPH, FEATURE_WORKFLOW
 from orchestrator.workflows.graph import routes
-from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+from builtin_graph_fixtures import migrated_workflows
 
 
 def routing(mode='consultation', workflow='feature'):
@@ -44,10 +44,10 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Fixed the import', ctx.variables['_graph']['implement']['summary'])
 
     def test_old_feedback_builtins_removed(self):
-        self.assertFalse([name for name in BUILTIN_WORKFLOWS if name.startswith('feedback-') and name != 'feedback-analysis'])
+        self.assertFalse([name for name in migrated_workflows() if name.startswith('feedback-') and name != 'feedback-analysis'])
 
     def test_feature_is_a_cross_family_graph(self):
-        self.assertNotIn(FEATURE_WORKFLOW, BUILTIN_WORKFLOWS)
+        self.assertNotIn(FEATURE_WORKFLOW, migrated_workflows())
         graph, errors = parse_graph(FEATURE_GRAPH)
         self.assertEqual(errors, [])
         workflow = compile_graph(graph, {node.profile: object() for node in graph.nodes if node.profile})

@@ -21,6 +21,16 @@ async def presentation(orch, task, workflow, agents, executions):
                         and (state.get('phase') in {'waiting_for_plan_approval', WAITING_FOR_HUMAN_PHASE}
                              or bool(state.get(WAITING_FOR_HUMAN))))))
     progress = []
+    if definition is None:
+        name = workflow['workflow_name'] if workflow else task['settings'].get('workflow')
+        revisions = await orch.store.rows('SELECT definition_json FROM workflow_def_revisions WHERE name=? ORDER BY version', (name,))
+        labels = {}
+        for revision in revisions:
+            labels.update({n['id']: n.get('label') or n['id'] for n in revision['definition'].get('nodes', [])})
+        for step_id, execution in latest.items():
+            progress.append({'step_id': step_id, 'label': labels.get(step_id, step_id),
+                             'role': None, 'agent_id': execution.get('agent_id'),
+                             'status': execution['status'], 'current': step_id == current and run_status != 'completed'})
     for step in definition.steps if definition else []:
         execution = latest.get(step.step_id)
         status = execution['status'] if execution else 'pending'

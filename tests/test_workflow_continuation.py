@@ -137,7 +137,7 @@ class WorkflowContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(info['continuation']['available'])
         response = await accept_continuation(self.request)
         self.assertEqual(400, response.status)
-        self.assertIn('saved step is unavailable', json.loads(response.text)['error'])
+        self.assertRegex(json.loads(response.text)['error'], 'saved step .* is unavailable')
         self.assertEqual(before, await self.store.get_workflow_run('run'))
         self.orch.spawn_team.assert_not_awaited()
 

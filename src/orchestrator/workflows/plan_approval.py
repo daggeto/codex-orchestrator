@@ -238,7 +238,7 @@ async def _accept_action(request):
             raise Conflict('Workspace is merging or unavailable')
         workflow = orch.workflows.get(run.workflow_name)
         if workflow is None:
-            raise Conflict('Workflow definition is unavailable')
+            raise Conflict(f'Unknown workflow: {run.workflow_name}. Start a new task with an available workflow.')
         step = workflow.get_step(state['step_id'])
         if not isinstance(step, PlanApprovalStep):
             raise Conflict('Plan approval definition is no longer available; restart this task')

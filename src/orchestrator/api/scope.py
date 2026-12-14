@@ -119,7 +119,9 @@ async def accept(request):
     if not view['can_start']:
         raise Conflict('The source must be stopped and unarchived, with an active repository Main workspace')
     if not item['available']:
-        raise Conflict('The suggested local workflow is unavailable')
+        if item['workflow'] not in orch.workflows:
+            raise ValueError(f"Unknown workflow: {item['workflow']}")
+        raise Conflict('The suggested local workflow does not support local-only recovery')
     answers = data.get('answers', [])
     if not isinstance(answers, list) or len(answers) != len(item['required_inputs']) or any(
         not isinstance(answer, str) or not answer.strip() or len(answer) > 16000 for answer in answers

@@ -5,6 +5,9 @@ import hashlib
 import json
 import re
 
+from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.steps import AssignStep, Step, StepResult
+
 
 SCOPE_PROPOSAL_INSTRUCTIONS = """When scope exceeds this workflow, propose a split before stopping.
 Keep the useful subset in the requested workflow. Do not add optional features to
@@ -74,3 +77,24 @@ def proposal_key(task_id, run_id, suggestion_id):
     identity = json.dumps([task_id, run_id, suggestion_id])
     # Also serves as a workflow run ID, whose submission contract permits 64 characters.
     return 'scope-' + hashlib.sha256(identity.encode()).hexdigest()[:56]
+
+
+class SaveScopeOptions(Step):
+    async def execute(self, ctx):
+        try:
+            items = extract_proposals(ctx.variables.get('scope_report', ''), 'small-change')
+        except (ValueError, TypeError) as exc:
+            return StepResult(False, output={'scope_suggestions_error': str(exc)},
+                              error='Recovery options were incomplete. Review the report or explicitly try again.')
+        return StepResult(True, output={'scope_suggestions': items})
+
+def scope_options_workflow():
+    return Workflow(
+        name='scope-options', description='Prepare scope recovery options without implementation',
+        steps=[AssignStep(step_id='propose', name='Prepare recovery options', role='planner',
+            message_template='Read source only. Do not edit files, run checks, install, or change services. '
+            'Preserve all restrictions in the original request. Prepare independently actionable alternatives. '
+            '{task_description}\n' + SCOPE_PROPOSAL_INSTRUCTIONS, output_key='scope_report'),
+            SaveScopeOptions(step_id='save-options', name='Save recovery options')],
+        role_overrides={'planner': {'sandbox': 'read-only', 'approval_policy': 'never'}},
+    )

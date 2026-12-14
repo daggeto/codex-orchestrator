@@ -312,7 +312,7 @@ def continuation_checkpoint(workflow, record):
         if saved_step is None and checkpoint.get("next_step") not in {
             "review-gate", "ux-review", "ux-review-gate", "re-review-gate", "repeat-reviews", "__end__",
         }:
-            raise ValueError("The saved step is unavailable in this workflow")
+            raise ValueError(f"The saved step {checkpoint.get('next_step')} is unavailable in workflow {workflow.name}. Start a new task.")
         if saved_step is None or workflow.steps.index(saved_step) >= workflow.steps.index(review):
             checkpoint["next_step"] = review.step_id
         variables = dict(checkpoint["variables"])
@@ -328,7 +328,7 @@ def continuation_checkpoint(workflow, record):
                                  if not key.startswith("reviewer:")}
         checkpoint["review_policy"] = workflow.review_policy
     if checkpoint.get('next_step') != '__end__' and workflow.get_step(checkpoint.get('next_step')) is None:
-        raise ValueError('The saved step is unavailable in this workflow')
+        raise ValueError(f"The saved step {checkpoint.get('next_step')} is unavailable in workflow {workflow.name}. Start a new task.")
     saved_ux = checkpoint.get('ux_policy_version', record.config.get('ux_policy_version', 0))
     if type(saved_ux) is not int or saved_ux not in {0, 1}:
         raise ValueError('Unsupported UX policy version in saved checkpoint')
@@ -372,7 +372,7 @@ def continuation_checkpoint(workflow, record):
     checkpoint['ux_policy_version'] = workflow.ux_policy_version
     step = checkpoint.get("next_step")
     if step != "__end__" and not workflow.get_step(step):
-        raise ValueError("The saved step is unavailable in this workflow")
+        raise ValueError(f"The saved step {checkpoint.get('next_step')} is unavailable in workflow {workflow.name}. Start a new task.")
     return checkpoint
 
 

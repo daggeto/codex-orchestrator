@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from builtin_graph_fixtures import migrated_workflows
 from orchestrator.state.store import WorkflowRunRecord
-from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS, ui_small_workflow, backend_feature_workflow
+from orchestrator.workflows.builtins import ui_small_workflow, backend_feature_workflow
 from orchestrator.workflows.engine import continuation_checkpoint
 from orchestrator.workflows.merge_request import CreateMergeRequestStep
 from orchestrator.workflows.steps import AssignStep, ReviewStep, StepResult
@@ -32,7 +33,7 @@ class ReviewerAuthorityTests(unittest.IsolatedAsyncioTestCase):
                 if isinstance(step, ReviewStep) and not step.advisory:
                     self.assertEqual(step.role, 'reviewer')
                 visit(getattr(step, 'sub_steps', []))
-        for workflow in BUILTIN_WORKFLOWS.values():
+        for workflow in migrated_workflows().values():
             with self.subTest(workflow=workflow.name):
                 visit(workflow.steps)
                 for step in workflow.steps:
@@ -155,7 +156,7 @@ class ReviewerAuthorityTests(unittest.IsolatedAsyncioTestCase):
             continuation_checkpoint(workflow, record)
         record.config.clear()
         record.state['checkpoint']['next_step'] = 'unknown-step'
-        with self.assertRaisesRegex(ValueError, 'saved step is unavailable'):
+        with self.assertRaisesRegex(ValueError, 'saved step .* is unavailable'):
             continuation_checkpoint(workflow, record)
 
     async def test_qa_repair_rejection_cycles_back_to_implementer_until_approved(self):

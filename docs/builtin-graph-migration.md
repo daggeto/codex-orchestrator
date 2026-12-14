@@ -1,0 +1,122 @@
+# Stored workflow migration
+
+Source baseline: f4c5bf03a6868f0f3d6f91d7ca390c301f7f9c80.
+Implementation checkout: `/Users/arturingelevic/.codex-orchestrator/worktrees/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`.
+Branch: `orch/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`.
+
+## Editing policy and deviations
+
+The approved plan makes all nine former registrations stored, versioned,
+deletable graphs. Description, step limit and positions are editable. Step ids,
+instructions, roles, labels, connections and workflow settings are code-owned
+and are retained by the server on save (approved D1). Normal agent/human graphs
+keep their existing editing behavior. Creating fixed nodes/settings through the
+API is rejected. Whitelisted constructors never import arbitrary classes.
+
+D2 preserves scope-options as public (`internal=False`), despite the original UX
+brief describing it as internal. Only feedback-analysis is hidden from the task
+composer. D3 allows a deleted name to be recreated as an ordinary graph; restoring
+the default specialized behavior is a follow-up. Neither Git resources nor labels
+are renamed. `prototype` and `backend-prototype` were never registrations.
+
+## Source parity map
+
+The source column references baseline builtins.py, feedback.py and scope.py.
+Current factories remain the behavioral authority. `builtin_graph_seeds()` calls
+them after `_final_checks`, `step_types.serialize_workflow()` encodes their complete
+constructor state and changed attributes, and `graph.compile_graph()` reconstructs
+the same classes without a graph preamble or an extra preparation step.
+FinalValidationStep review/consultation references point to rebuilt top-level
+steps; parallel research embeds its children. QA's parity test compares signatures,
+step order, required roles and all workflow settings in the same environment.
+
+| Workflow | Step ids (order) | Settings | Routes / limits | Approval, QA, publication |
+|---|---|---|---|---|
+| feedback-analysis (feedback.py:188) | analyse | internal true, feedback_models true, group "" | max 20 | role feedback-analyst; engine skips recovery by name (engine.py:520); hidden from the composer |
+| small-change (builtins.py:29,438) | ux-compatibility, ux-mapping-recovery, prepare-worktree, ux-applicability, implement, review, revision-gate, revise, verify, checkpoint, validate, done | ux_policy 1, review_policy reviewer-v1, publication none, role_overrides implementer/reviewer effort medium, init source_revision_count 0 plus _final_checks defaults, group Build | review/verify on_approve validate, on_reject revision-gate; up to 10 revisions; max 40 | strict reviewer decisions; user checkpoint; QA FinalValidationStep(reviews=[review, verify]); create_mr rejected (tasks.py:166) |
+| ui-small (:446) | ux-compatibility, ux-mapping-recovery, prepare-worktree, ux-assess, implement, review, revision-gate, revise, ux-consult, final-ux-gate, ux-capture, ux-report, checkpoint, validate, done | ux 1, reviewer-v1, publication none, 4 role overrides medium, mr_* disabled vars, group Build | review consultation_routes {CONSULT_UX: ux-consult}, on_reject revision-gate; final-ux-gate on_false validate; ux-report on_approve validate; max 60 | advisory UX report; QA; local only |
+| backend-feature (:487) | ux-compatibility, ux-mapping-recovery, prepare-mr, plan, ux-applicability, implement, review, revise, architect-consult, validate, done, create-mr, verify-mr | ux 1, reviewer-v1, publication optional, group Build | consultation_routes {CONSULT_ARCHITECT}; review on_approve validate; max 20 | QA; optional publication |
+| bugfix (:240,442) | ux-compatibility, ux-mapping-recovery, prepare-worktree, investigate, ux-applicability, fix, verify, validate | ux 1, reviewer-v1, group Build | verify on_approve validate, on_reject fix; max 20 | QA; no publication |
+| review (:300) | review | review_policy reviewer-v1, group Review and ship | strict; max 20 | none |
+| research (:321) | parallel-research (embeds research-arch, research-impl), synthesize | group Explore and plan | max 20 | none |
+| pr-completion (:374) | prepare, review, publish, monitor, repair, ux-mapping-recovery | ux 1, reviewer-v1, publication required, group Review and ship | max 100 | required publication; CI repair loop |
+| scope-options (:541-558) | propose, save-options | role_overrides planner read-only/never, group Explore and plan, internal **false** | max 20 | read-only planner |
+
+Unchanged and seeded once each, as today: feedback, feature, feature-lite, design-system. `prototype` and `backend-prototype` in WORKFLOW_GROUPS were never registered, so nothing is lost.
+
+
+Implementation refinement: constructor-owned instruction templates are also
+stored in attrs when they are not constructor args, so the read-only inspector
+and prompt preview can show them. Rebuilding writes the same existing attribute;
+this does not change routing or the signature. Named missing-workflow errors also
+cover scope suggestion launch and plan-approval actions, which were additional
+callers found during source inspection.
+
+## Storage, deletion and continuation
+
+`workflow_defs.seed_defaults` uses INSERT OR IGNORE and writes v1 history in the
+same transaction. This applies to the four existing seeds and nine moved defaults.
+Missing profiles do not prevent persistence: reload lists errors and omits the
+invalid workflow from the runnable catalog. Existing rows are not overwritten by
+seeding, including tombstones.
+
+`adopt_builtin_graphs` uses a transactional one-time marker,
+`workflow_builtin_graphs_v1`. Existing live or deleted shadow rows for reserved
+names are adopted as version+1, with earlier history retained. Matching templates
+are untouched. After adoption, deletion survives restart. Optimistic saves keep
+the existing version guard and 409 conflict behavior. The four existing graphs
+retain their definitions and their existing narrowly scoped startup migrations.
+
+Running engines keep their compiled object. Saved runs continue by step id, not
+by signature comparison. The serializer preserves step ids and the signature;
+editing description, limit or positions leaves the signature unchanged. Existing
+run iteration limits remain in run config. A missing definition returns a named
+Unknown workflow error from submit, Continue, recovery and run presentation.
+Progress falls back to recorded executions and revision labels after deletion.
+A recreated graph missing the saved id returns a named start-a-new-task error;
+it cannot silently restart at a different node.
+
+Rollback restores old Python registrations. Old code cannot interpret fixed
+nodes and must not save migrated definitions; it would drop fixed configuration.
+Archive and cleanup do not require definition migration.
+
+## Implementation mapping
+
+| Criterion | Source evidence and implemented outcome | Validation still required |
+|---|---|---|
+| AC1 / UX1 | core.py starts with an empty registry; workflow_defs.py seeds 13 names and reloads only stored definitions. | Fresh API catalog via QA. |
+| AC2 / UX2 | WorkflowsPage.tsx renders link cards and conditionally renders the system section. | Browser. |
+| AC3 / UX5 | step_types.py whitelist, serializer and reference builder; graph.py fixed compiler retains Workflow fields and runtime feedback model selection. | SeedParityTests and full QA. |
+| AC4 | graph.py omits new fields from ordinary node serialization; fixed seeds normalize through the model. | Round-trip tests and baseline comparison by QA. |
+| AC5 / UX5,6 | workflow_defs.py merge_fixed permits only description, limit and positions; node set changes fail, existing version guard retained. | StoredMigrationTests and real run. |
+| AC6 | WorkflowDefService.check rejects client-created settings/fixed nodes. | StoredMigrationTests. |
+| AC7 / UX4 | compiler restores group, publication policy, internal and roles; server.py API and WorkflowPicker remain unchanged. | API parity and composer. |
+| AC8 / UX3 refined | Internal badge/hint in WorkflowsPage; feedback-analysis internal setting preserved; scope-options remains public. | Browser and composer. |
+| AC9 / UX6 | server computes fixed_settings; editor shows plain text and retains step-limit/description editing. | Browser save/reload. |
+| AC10 / UX7 | fixed validation recursively checks nested required roles, including FinalValidationStep children; invalid rows stay listed. | StoredMigrationTests and browser ProblemList. |
+| AC11 / UX8 | used_by warning in editor; soft deletion plus one-time adoption marker prevents reseeding. | StoredMigrationTests and browser cancel/confirm/restart. |
+| AC12 / UX9 | tasks.py, submissions.py and recovery.py return named errors. | CLI/API/scope recovery QA. |
+| AC13 / UX9 refined | existing create revival produces an ordinary graph, never a fixed default restoration. | StoredMigrationTests. |
+| AC14 / UX10 | identical reconstructed ids/classes retain continuation_checkpoint behavior; existing iteration_limit handling untouched. | Legacy checkpoint test and real paused run. |
+| AC15 / UX10 | workflow_progress.py revision-label fallback; named missing-definition and missing-step errors in submissions/recovery/engine. | Deleted/recreated run QA and browser. |
+| AC16 / UX11 | transactional v1 revision; successful saves append history through existing revision mechanism. | StoredMigrationTests. |
+| AC17 | seed insertion and revision share a transaction; ignored insert writes no revision. | Concurrent and repeated seed tests. |
+| AC18 | transactional adoption marker and version+1 history preserve shadow rows once; tombstones remain after marker. | Shadow adoption test. |
+| AC19 | offline load_workflow_catalog used by CLI list; catalog descriptions explain fixed editing and permanent deletion. | make help passed; CLI integration pending QA. |
+| AC20 | No tests, typecheck, lint, builds, browser checks or live service operations ran in the source stage. | QA owns automated checks; developer owns browser acceptance. |
+
+## Handoff and limits
+
+Added regression coverage is intentionally unexecuted. QA should run repository
+Python and web checks according to the command catalog. Browser acceptance is a
+separate gate: UX2/3/6/7/8 visually, UX4 in the composer, UX5/10 with real runs in
+isolated data and ports. No push, publication or merge was performed.
+
+Source inspection found a pre-existing validation issue: test_feature_ux.py and
+test_plan_approval.py import `feature_workflow`, which baseline builtins.py no
+longer exports. Their historical Python-feature assertions also predate the
+existing saved feature graph. This migration does not restore an unregistered
+production workflow or rewrite that unrelated historical test contract. QA must
+report that separately from migration regressions. The four tests that imported
+BUILTIN_WORKFLOWS now use test-local compiled-seed fixtures; existing tests that
+already use supported factories remain factory-based.

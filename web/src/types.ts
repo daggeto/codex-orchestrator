@@ -229,13 +229,13 @@ export interface TaskMessage {
   attachment_ids: string[]; delivery_state: string;
 }
 
-export interface GraphNode { id: string; label: string; kind: 'agent' | 'human' | 'design'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
+export interface GraphNode { id: string; label: string; kind: 'agent' | 'human' | 'design' | 'step'; step?: string; config?: { args?: Record<string, unknown>; attrs?: Record<string, unknown> }; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
 export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string }
-export interface GraphDefinition { name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
+export interface GraphDefinition { settings?: Record<string, unknown>; name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
 export interface GraphProblem { path: string; message: string }
-export interface StoredWorkflow { name: string; definition: GraphDefinition; version: number; updated_at: string; created_at: string; runnable: boolean; errors: GraphProblem[] }
+export interface StoredWorkflow { internal: boolean; used_by: string | null; fixed_settings: string[]; name: string; definition: GraphDefinition; version: number; updated_at: string; created_at: string; runnable: boolean; errors: GraphProblem[] }
 export interface SystemWorkflow { name: string; description: string; required_roles: string[] }
-export interface WorkflowMeta { statuses: string[]; relations: { id: string; label: string; description: string }[]; template_variables: string[] }
+export interface WorkflowMeta { step_types: { id: string; label: string; description: string }[]; statuses: string[]; relations: { id: string; label: string; description: string }[]; template_variables: string[] }
 export interface NodePreview { node: string; kind: string; profile: string | null; fallback?: FallbackConfig | null; routes: Record<string, string>; message: string }
 export interface BuilderMessage { role: 'user' | 'assistant'; content: string; proposal?: BuilderProposal | null; problems?: GraphProblem[]; applied?: boolean; error?: boolean }
 export interface BuilderProposal { profile?: ProfileConfig; workflow?: GraphDefinition; profiles?: ProfileConfig[] }

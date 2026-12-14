@@ -25,6 +25,8 @@ async def recovery_context(orch, task):
     run = await orch.store.get_workflow_run(latest['run_id']) if latest else None
     definition = orch.workflows.get(run.workflow_name) if run else None
     checkpoint, checkpoint_error = None, None
+    if run and definition is None:
+        checkpoint_error = f"Unknown workflow: {run.workflow_name}. Start a new task with an available workflow."
     if (run and definition and run.status in STOPPED_RUN and task['kind'] == 'workflow'
             and task['status'] in {'failed', 'interrupted', 'waiting_input'} and not task['archived_at']):
         try:
@@ -59,8 +61,10 @@ def retry_block(orch, task, ctx, incident):
     if incident.get('run_id') and (not latest or latest['run_id'] != incident['run_id']):
         return 'Incident belongs to an older workflow run'
     if run:
-        if definition is None or run.status not in STOPPED_RUN:
-            return 'Workflow is unavailable or no longer stopped'
+        if definition is None:
+            return ctx['checkpoint_error'] or f'Unknown workflow: {run.workflow_name}. Start a new task with an available workflow.'
+        if run.status not in STOPPED_RUN:
+            return 'Workflow is no longer stopped'
         if ctx['checkpoint_error']:
             return ctx['checkpoint_error']
         if ctx['checkpoint']['iteration'] >= run.config.get('iteration_limit', definition.max_iterations):

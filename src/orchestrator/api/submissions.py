@@ -168,7 +168,7 @@ async def get_run(request):
     if record.status not in {"failed", "interrupted", "cancelled", "paused"}:
         reason = "Only stopped runs can continue"
     elif workflow is None:
-        reason = "Workflow definition unavailable"
+        reason = f"Unknown workflow: {record.workflow_name}. Start a new task with an available workflow."
     elif not await request.app['orch'].store.one('SELECT task_id FROM workflow_runs WHERE run_id=? AND task_id IS NOT NULL', (record.run_id,)):
         reason = "This legacy workflow has no owning task; start a new workspace task"
     else:
@@ -227,7 +227,7 @@ async def _accept_continuation(request):
             return web.json_response({"error": "Use the plan approval controls to continue"}, status=409)
         workflow = orch.workflows.get(record.workflow_name)
         if workflow is None:
-            raise ValueError("Workflow definition unavailable")
+            raise ValueError(f"Unknown workflow: {record.workflow_name}. Start a new task with an available workflow.")
         from orchestrator.workflows.engine import continuation_checkpoint
         checkpoint = continuation_checkpoint(workflow, record)
         task = await orch.store.one('SELECT * FROM tasks WHERE task_id=(SELECT task_id FROM workflow_runs WHERE run_id=?)', (record.run_id,))

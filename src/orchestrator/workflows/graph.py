@@ -113,6 +113,8 @@ class Node:
     effort: str | None = None
     # Start a new conversation on every visit instead of resuming the node's thread.
     fresh_thread: bool = False
+    step: str | None = None
+    config: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -134,16 +136,19 @@ class GraphDef:
     prepare_worktree: bool = True
     nodes: list[Node] = field(default_factory=list)
     edges: list[Edge] = field(default_factory=list)
+    settings: dict = field(default_factory=dict)
 
     def node(self, node_id: str) -> Node | None:
         return next((n for n in self.nodes if n.id == node_id), None)
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            **({"settings": self.settings} if self.settings else {}),
             "name": self.name, "description": self.description, "entry": self.entry,
             "max_iterations": self.max_iterations, "prepare_worktree": self.prepare_worktree,
             "nodes": [{k: v for k, v in vars(n).items()
-                       if not (k == "fallback" and v == INHERIT)
+                       if not (k in {"step", "config"} and n.kind != "step")
+                       and not (k == "fallback" and v == INHERIT)
                        and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)}
                       for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
@@ -178,6 +183,8 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             errors.append({"path": f"{path}.effort", "message": "must be a string or null"})
         if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
             errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
+        if raw.get("kind") == "step" and not isinstance(raw.get("config"), dict):
+            errors.append({"path": f"{path}.config", "message": "must be an object"})
         nodes.append(Node(
             id=str(raw.get("id") or ""), label=str(raw.get("label") or ""),
             kind=str(raw.get("kind") or "agent"), profile=raw.get("profile") or None,
@@ -188,6 +195,7 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             position={k: float(v) for k, v in position.items() if k in ("x", "y") and isinstance(v, (int, float))},
             effort=raw["effort"] if isinstance(raw.get("effort"), str) and raw["effort"] else None,
             fresh_thread=raw.get("fresh_thread") is True,
+            step=raw.get("step"), config=raw.get("config") if isinstance(raw.get("config"), dict) else {},
         ))
     edges = []
     for i, raw in enumerate(data.get("edges") or []):
@@ -205,11 +213,13 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
     if type(iterations) is not int or not 1 <= iterations <= 500:
         errors.append({"path": "max_iterations", "message": "must be an integer from 1 to 500"})
         iterations = 40
+    if "settings" in data and not isinstance(data["settings"], dict):
+        errors.append({"path": "settings", "message": "must be an object"})
     graph = GraphDef(
         name=str(data.get("name") or ""), description=str(data.get("description") or ""),
         entry=str(data.get("entry") or (nodes[0].id if nodes else "")),
         max_iterations=iterations, prepare_worktree=data.get("prepare_worktree", True) is not False,
-        nodes=nodes, edges=edges,
+        nodes=nodes, edges=edges, settings=data.get("settings") if isinstance(data.get("settings"), dict) else {},
     )
     return graph, errors
 
@@ -302,6 +312,34 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
     ids = [n.id for n in graph.nodes]
     if not graph.nodes:
         add("nodes", "add at least one agent")
+    if any(n.kind == 'step' for n in graph.nodes):
+        from orchestrator.workflows.step_types import STEP_TYPES, build_steps
+        if graph.settings.get('format') != 1:
+            add('settings.format', 'unsupported fixed workflow format')
+        for i, node in enumerate(graph.nodes):
+            if node.kind != 'step':
+                add(f'nodes[{i}].kind', 'fixed workflows contain only fixed steps')
+            if node.step not in STEP_TYPES:
+                add(f'nodes[{i}].config', f"Unknown step type: {node.step}")
+            if not SLUG.match(node.id) or ids.count(node.id) > 1:
+                add(f'nodes[{i}].id', 'invalid or duplicate step id')
+        if errors:
+            return errors
+        try:
+            steps = build_steps(graph.nodes)
+            for i, step in enumerate(steps):
+                for role in Workflow(name=graph.name, steps=[step]).required_roles:
+                    if role not in profiles:
+                        add(f'nodes[{i}].profile', f"unknown profile '{role}'")
+                options = vars(step)
+                targets = [options.get(k) for k in ('next_step', 'on_approve', 'on_reject', 'on_true', 'on_false', 'first_step')]
+                targets += list(getattr(step, 'consultation_routes', {}).values())
+                for target in targets:
+                    if target and target != '__end__' and target not in ids:
+                        add(f'nodes[{i}].config', f"unknown route target '{target}'")
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            add('nodes[0].config', str(exc))
+        return errors
     for i, node in enumerate(graph.nodes):
         path = f"nodes[{i}]"
         if not SLUG.match(node.id):
@@ -963,6 +1001,17 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     errors = validate_graph(graph, profiles, reserved)
     if errors:
         raise GraphError(errors)
+    if any(n.kind == 'step' for n in graph.nodes):
+        from orchestrator.workflows.step_types import build_steps
+        settings = graph.settings
+        workflow = Workflow(name=graph.name, description=graph.description, steps=build_steps(graph.nodes),
+            max_iterations=graph.max_iterations, **{key: copy.deepcopy(settings[key]) for key in (
+                'initial_variables', 'publication_policy', 'review_policy', 'ux_policy_version',
+                'role_overrides', 'internal', 'group') if key in settings})
+        if settings.get('feedback_models'):
+            from orchestrator.workflows.feedback import apply_feedback_models
+            apply_feedback_models(workflow)
+        return workflow
     sources = review_sources(graph)
     advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
 
@@ -978,7 +1027,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
                 context_nodes = [{'id': n.id, 'label': n.label or n.id, 'role': n.profile} for n in graph.nodes if n.kind == 'agent' and n.id != author_node.id and n.id in referenced]
         return GraphNodeStep(
             node.id, name=node.label or node.id, graph=graph.name,
-            node={k: v for k, v in vars(node).items() if k != "position"},
+            node={k: v for k, v in vars(node).items() if k not in {"position", "step", "config"}},
             allowed=["done", "blocked"] if caller else statuses(graph, node),
             table={} if caller else routes(graph, node),
             upstream=[] if caller else inputs(graph, node.id),
@@ -1014,6 +1063,12 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
 
 def preview_graph(graph: GraphDef, profiles: dict[str, Any], sample_task: str = "Example task") -> list[dict[str, Any]]:
     """Render each node's first inbound message without running any agent."""
+    if any(n.kind == 'step' for n in graph.nodes):
+        return [{'node': n.id, 'kind': n.kind, 'profile': n.profile, 'fallback': None,
+                 'routes': {e.condition: e.target for e in graph.edges if e.source == n.id},
+                 'message': ({**n.config.get('args', {}), **n.config.get('attrs', {})}).get('message_template',
+                     ({**n.config.get('args', {}), **n.config.get('attrs', {})}).get('review_template', ''))}
+                for n in graph.nodes]
     variables = {"task_description": sample_task, "cwd": "/path/to/checkout"}
     previews = []
     sources = review_sources(graph)
