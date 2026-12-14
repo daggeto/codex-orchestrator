@@ -719,9 +719,9 @@ class GraphNodeStep(Step):
         data = envelope.to_dict()
         qa_stop = None
         if qa_checks and envelope.status == 'blocked':
-            from orchestrator.workflows.qa_evidence import permission_claim, saved_permission_retry
+            from orchestrator.workflows.qa_evidence import active_permission_claim, saved_permission_retry
             evidence = await saved_permission_retry(ctx, event_cursor, pass_threads)
-            if (permission_claim(json.dumps(data))
+            if (active_permission_claim(data)
                     or evidence['outstanding_commands']):
                 verified = evidence['verified']
                 reason = (f"{label} blocked: saved command events confirm the permission restriction persisted."

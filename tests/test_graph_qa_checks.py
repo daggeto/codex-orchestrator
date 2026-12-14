@@ -23,7 +23,7 @@ from orchestrator.workflows.engine import Workflow, WorkflowContext, continuatio
 from orchestrator.workflows.feature_graph import FEATURE_GRAPH
 from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
 from orchestrator.workflows.graph import GraphNodeStep
-from orchestrator.workflows.qa_evidence import permission_retry_evidence
+from orchestrator.workflows.qa_evidence import active_permission_claim, permission_retry_evidence
 from orchestrator.workflows.steps import StepResult
 
 
@@ -112,12 +112,29 @@ class PermissionEvidenceTests(unittest.TestCase):
             'type': 'agentMessage', 'text': 'permissionRequest approved; retry failed'}}}
         self.assertFalse(self.evidence([command(1, 'original'), prose, command(3, 'retry')])['verified'])
 
+    def test_active_claim_ignores_recovered_command_history_only(self):
+        history = 'make test-python failed with PermissionError; approved retry passed'
+        report = {'summary': 'Missing executable: eslint', 'outputs': {'commands': history},
+                  'findings': [{'severity': 'note', 'text': history}],
+                  'artifacts': {'commands': ['make test-python']}}
+        self.assertFalse(active_permission_claim(report))
+        for history_only in ({'artifacts': {'notes': 'PermissionError at s.bind, retry approved'}},
+                             {'outputs': {'permission_retry_evidence': '{"note": "sandbox PermissionError"}'}}):
+            with self.subTest(history_only=history_only):
+                self.assertFalse(active_permission_claim({**report, **history_only}))
+        for active in ({'summary': 'Socket binds blocked by the sandbox'},
+                       {'outputs': {'not_run': 'make test-python: operation not permitted'}},
+                       {'questions': ['May QA request sandbox permission for socket binds?']},
+                       {'findings': [{'severity': 'blocker', 'text': 'PermissionError persisted'}]}):
+            with self.subTest(active=active):
+                self.assertTrue(active_permission_claim({**report, **active}))
+
 
 class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
-    def context(self, status='done', events=None, role='qa', summary=None):
+    def context(self, status='done', events=None, role='qa', summary=None, outputs=None, artifacts=None):
         text = '```orchestrator-result\n' + json.dumps({
             'status': status, 'summary': summary or ('Sandbox permission restriction' if status == 'blocked' else 'Checks passed'),
-            'outputs': {}, 'findings': [], 'artifacts': {}, 'questions': [], 'next': None}) + '\n```'
+            'outputs': outputs or {}, 'findings': [], 'artifacts': artifacts or {}, 'questions': [], 'next': None}) + '\n```'
         agent = SimpleNamespace(role=RoleConfig(name=role),
             send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text=text, token_usage={})),
             start_thread=AsyncMock(side_effect=[SimpleNamespace(thread_id='pass-one'), SimpleNamespace(thread_id='pass-two')]),
@@ -180,7 +197,13 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
                   command(44, 'missing-tool', cmd='eslint .', restricted=False, exit_code=127)]
         events[-1]['payload']['item']['aggregatedOutput'] = 'eslint: command not found'
         summary = 'Missing executable: eslint'
-        ctx, agent = self.context('blocked', events, summary=summary)
+        history = ('make test-python (cwd /repo, item original) initially failed with '
+                   'PermissionError: [Errno 1] Operation not permitted at s.bind; sandbox '
+                   'permissionRequest approved (item retry); approved retry passed. '
+                   'eslint . blocked: eslint: command not found.')
+        ctx, agent = self.context('blocked', events, summary=summary,
+            outputs={'commands': history, 'not_run': 'none'},
+            artifacts={'commands': ['make test-python', 'make test-python', 'eslint .']})
         result = await checks_step().execute(ctx)
         self.assertFalse(result.success)
         self.assertIn(summary, result.error)

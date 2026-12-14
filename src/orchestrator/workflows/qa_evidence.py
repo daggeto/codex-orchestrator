@@ -18,6 +18,27 @@ def permission_claim(text: str) -> bool:
     return bool(_RESTRICTION.search(text))
 
 
+# Command history: QA must report recovered originals and retries here, so it
+# never counts as an active claim. Saved events still classify real restrictions.
+_COMMAND_HISTORY_OUTPUTS = frozenset({'commands', 'permission_retry_evidence'})
+
+
+def active_permission_claim(data: dict) -> bool:
+    """Classify the reported blocker, ignoring per-command history and artifacts."""
+    parts = [str(data.get('summary') or '')]
+    for finding in data.get('findings') or []:
+        if isinstance(finding, dict):
+            if finding.get('severity') != 'note':
+                parts.append(str(finding.get('text') or ''))
+        else:
+            parts.append(str(finding))
+    for key, value in (data.get('outputs') or {}).items():
+        if key not in _COMMAND_HISTORY_OUTPUTS:
+            parts.append(value if isinstance(value, str) else repr(value))
+    parts.extend(str(question) for question in data.get('questions') or [])
+    return permission_claim('\n'.join(parts))
+
+
 def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
     """Require separate completed invocations and a command-scoped approval.
 
