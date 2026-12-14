@@ -113,28 +113,46 @@ class PermissionEvidenceTests(unittest.TestCase):
         self.assertFalse(self.evidence([command(1, 'original'), prose, command(3, 'retry')])['verified'])
 
     def test_active_claim_ignores_recovered_command_history_only(self):
-        history = 'make test-python failed with PermissionError; approved retry passed'
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0)])
+        history = 'make test-python (cwd /repo) failed with PermissionError; approved retry passed'
         report = {'summary': 'Missing executable: eslint', 'outputs': {'commands': history},
                   'findings': [{'severity': 'note', 'text': history}],
                   'artifacts': {'commands': ['make test-python']}}
-        self.assertFalse(active_permission_claim(report))
-        for history_only in ({'artifacts': {'notes': 'PermissionError at s.bind, retry approved'}},
-                             {'outputs': {'permission_retry_evidence': '{"note": "sandbox PermissionError"}'}}):
+        self.assertFalse(active_permission_claim(report, evidence))
+        self.assertTrue(active_permission_claim(report, self.evidence([])))
+        for history_only in ({'artifacts': {'notes': history}},
+                             {'outputs': {'permission_retry_evidence': history}}):
             with self.subTest(history_only=history_only):
-                self.assertFalse(active_permission_claim({**report, **history_only}))
+                self.assertFalse(active_permission_claim({**report, **history_only}, evidence))
         for active in ({'summary': 'Socket binds blocked by the sandbox'},
                        {'outputs': {'not_run': 'make test-python: operation not permitted'}},
                        {'questions': ['May QA request sandbox permission for socket binds?']},
                        {'findings': [{'severity': 'blocker', 'text': 'PermissionError persisted'}]}):
             with self.subTest(active=active):
-                self.assertTrue(active_permission_claim({**report, **active}))
+                self.assertTrue(active_permission_claim({**report, **active}, evidence))
+
+    def test_recovered_events_do_not_clear_unmatched_or_unresolved_history(self):
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0)])
+        for text in ('make lint-css (cwd /repo): sandbox denied; approved retry passed',
+                     'make test-python (cwd /other): sandbox denied; approved retry passed',
+                     'make test-python (cwd /repo-other): sandbox denied; approved retry passed',
+                     'make test-python-extra (cwd /repo): sandbox denied; approved retry passed',
+                     'make test-python (cwd /repo): sandbox denied; approval unavailable',
+                     'make test-python (cwd /repo): sandbox denied; approved retry passed; '
+                     'make lint-css: sandbox denied; approval unavailable',
+                     'make test-python (cwd /repo): sandbox denied; approved retry passed. '
+                     'make lint-css: sandbox denied; approval unavailable'):
+            with self.subTest(text=text):
+                self.assertTrue(active_permission_claim({'outputs': {'commands': text}}, evidence))
 
 
 class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
-    def context(self, status='done', events=None, role='qa', summary=None, outputs=None, artifacts=None):
+    def context(self, status='done', events=None, role='qa', summary=None, outputs=None, artifacts=None, findings=None):
         text = '```orchestrator-result\n' + json.dumps({
             'status': status, 'summary': summary or ('Sandbox permission restriction' if status == 'blocked' else 'Checks passed'),
-            'outputs': outputs or {}, 'findings': [], 'artifacts': artifacts or {}, 'questions': [], 'next': None}) + '\n```'
+            'outputs': outputs or {}, 'findings': findings or [], 'artifacts': artifacts or {}, 'questions': [], 'next': None}) + '\n```'
         agent = SimpleNamespace(role=RoleConfig(name=role),
             send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text=text, token_usage={})),
             start_thread=AsyncMock(side_effect=[SimpleNamespace(thread_id='pass-one'), SimpleNamespace(thread_id='pass-two')]),
@@ -190,6 +208,25 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
         result = await checks_step().execute(ctx)
         self.assertTrue(result.output['qa_permission_stop']['verified'])
         self.assertEqual(result.output['qa_permission_stop']['evidence']['commands'][0]['retry'], 43)
+
+    async def test_history_only_claim_without_events_stops_with_continue(self):
+        restriction = 'make test-python: sandbox denied; approval unavailable'
+        for report in ({'outputs': {'commands': restriction}},
+                       {'outputs': {'permission_retry_evidence': restriction}},
+                       {'findings': [{'severity': 'note', 'text': restriction}]},
+                       {'artifacts': {'notes': restriction}}):
+            with self.subTest(report=report):
+                ctx, agent = self.context('blocked', summary='Checks could not finish', **report)
+                result = await checks_step().execute(ctx)
+                self.assertFalse(result.success)
+                self.assertIn('Continue', result.error)
+                self.assertFalse(result.output['qa_permission_stop']['verified'])
+                self.assertEqual(agent.send_message.await_count, 1)
+                service = SimpleNamespace(assess=AsyncMock())
+                with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock()) as snapshot:
+                    await recover_step(service, ctx, Workflow(name='custom'), checks_step(), result)
+                snapshot.assert_not_awaited()
+                self.assertEqual(service.assess.await_args.args[3]['boundary'], 'graph_checks')
 
     async def test_recovered_socket_check_preserves_an_unrelated_missing_tool_blocker(self):
         events = [command(41, 'original'), approval(42),

@@ -18,23 +18,57 @@ def permission_claim(text: str) -> bool:
     return bool(_RESTRICTION.search(text))
 
 
-# Command history: QA must report recovered originals and retries here, so it
-# never counts as an active claim. Saved events still classify real restrictions.
+# History is exempt only when it explicitly reports a successful retry for a
+# command and cwd whose recovery is established by this pass's saved events.
 _COMMAND_HISTORY_OUTPUTS = frozenset({'commands', 'permission_retry_evidence'})
+_RETRY_PASSED = re.compile(r'\bretry\s+(?:passed|succeeded)\b', re.I)
 
 
-def active_permission_claim(data: dict) -> bool:
-    """Classify the reported blocker, ignoring per-command history and artifacts."""
+def active_permission_claim(data: dict, evidence: dict) -> bool:
+    """Preserve permission claims unless matching events prove reported recovery."""
+    def unresolved_history(value):
+        text = value if isinstance(value, str) else repr(value)
+        # Do not let one recovered command hide a separate unresolved claim.
+        for part in re.split(r'\n|(?<=[.!?])\s+', text):
+            if not permission_claim(part):
+                continue
+            if any(item['command'] in part for item in evidence['outstanding_commands']):
+                return True
+            for item in evidence['recovered_commands']:
+                # Match complete command/cwd tokens, not prefixes of another
+                # command or directory. Unattributed history stays unresolved.
+                command = re.search(re.escape(item['command']) + r'(?![\w/.-])', part)
+                if not command or not item['cwd']:
+                    continue
+                retry = _RETRY_PASSED.search(part, command.end())
+                if not retry:
+                    continue
+                history = part[command.start():retry.end()]
+                if re.search(re.escape(item['cwd']) + r'(?![\w/.-])', history):
+                    part = part[:command.start()] + part[retry.end():]
+            if permission_claim(part):
+                return True
+        return False
+
     parts = [str(data.get('summary') or '')]
     for finding in data.get('findings') or []:
         if isinstance(finding, dict):
-            if finding.get('severity') != 'note':
-                parts.append(str(finding.get('text') or ''))
+            text = str(finding.get('text') or '')
+            if finding.get('severity') == 'note':
+                if unresolved_history(text):
+                    return True
+            else:
+                parts.append(text)
         else:
             parts.append(str(finding))
     for key, value in (data.get('outputs') or {}).items():
-        if key not in _COMMAND_HISTORY_OUTPUTS:
+        if key in _COMMAND_HISTORY_OUTPUTS:
+            if unresolved_history(value):
+                return True
+        else:
             parts.append(value if isinstance(value, str) else repr(value))
+    if unresolved_history(data.get('artifacts') or {}):
+        return True
     parts.extend(str(question) for question in data.get('questions') or [])
     return permission_claim('\n'.join(parts))
 
