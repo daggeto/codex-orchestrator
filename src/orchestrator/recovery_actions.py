@@ -175,13 +175,22 @@ async def recover_step(service, ctx, workflow, step, failure):
     if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
         # This is an explicit planning/protocol boundary, never a repairable source defect.
         return failure
+    if failure.output.get('qa_permission_stop'):
+        # The graph already checked persisted tool events. Do not let a generic
+        # assessment turn an unverified QA claim into an infrastructure diagnosis.
+        await service.assess(ctx, step.step_id, failure.error or 'QA stopped',
+            {'boundary': 'graph_checks', 'executor': 'src/orchestrator/workflows/graph.py',
+             'qa_permission_stop': failure.output['qa_permission_stop']})
+        return failure
     if ctx.variables.get('validation_stop'):
         # Final QA owns its own bounded repair policy and explicit continuation.
         await service.assess(ctx, step.step_id, failure.error or 'Validation stopped', {'boundary': 'validation_stop'})
         return failure
     snapshot = await task_snapshot(ctx, require_clean=False)
+    execution = ({'executor': 'src/orchestrator/workflows/graph.py', 'node': step.node}
+                 if isinstance(step, GraphNodeStep) else {})
     decision = await service.assess(ctx, step.step_id, failure.error or 'Step failed',
-        {'boundary': 'step_failure', 'snapshot': snapshot}, allow_repair=True)
+        {'boundary': 'step_failure', 'snapshot': snapshot, **execution}, allow_repair=True)
     incident = decision['incident_id']
     row = await ctx.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (incident,))
     if row['attempts'] > 1 or row['status'] in {'recovered', 'replanning', 'awaiting_approval', 'superseded'}:
@@ -211,7 +220,7 @@ async def recover_step(service, ctx, workflow, step, failure):
                     (now(), previous_incident))
                 snapshot = current_snapshot
                 decision = await service.assess(ctx, step.step_id, failure.error or 'Step failed',
-                    {'boundary': 'step_failure', 'snapshot': snapshot,
+                    {'boundary': 'step_failure', 'snapshot': snapshot, **execution,
                      'supersedes': previous_incident}, allow_repair=True)
                 incident = decision['incident_id']
                 row = await ctx.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (incident,))

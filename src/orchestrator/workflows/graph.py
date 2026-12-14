@@ -587,6 +587,14 @@ class GraphNodeStep(Step):
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
         primary = agent
+        qa_checks = self.role == 'qa' and not self.caller
+        # A legacy graph or saved checkpoint must get the same isolation as a
+        # newly seeded graph. Keep thread keys and completed checkpoint work.
+        event_cursor = 0
+        if qa_checks and ctx.variables.get('task_id'):
+            cursor = await ctx.store.one('SELECT COALESCE(MAX(id),0) AS id FROM task_events WHERE task_id=?',
+                                         (ctx.variables['task_id'],))
+            event_cursor = cursor['id']
         using_fallback = False
         primary_error = None
         fb = node_fallback(self.node.get("fallback", INHERIT), primary.role)
@@ -595,6 +603,14 @@ class GraphNodeStep(Step):
             agent = await self._fallback_agent(ctx, primary, fb)
             using_fallback = True
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
+        if qa_checks:
+            # Saved tasks can retain an older QA role snapshot.
+            assignment += ('\n\nThis assignment is a fresh checks pass. Report only commands you run in this pass. '
+                           'A permission failure permits one scoped retry of that exact command in the same cwd '
+                           'through the execution approval mechanism. Reap the original invocation first. '
+                           'Never cite earlier turns or passes as retry evidence. Include command, cwd, '
+                           'permission request and retry outcome with tool item IDs. Honor repository restrictions '
+                           'and approval denials; never change sandbox configuration yourself.')
         if self.caller:
             assignment += "\n\nYou are advising another agent. Do not edit files; return status done with your advice in summary and outputs."
         declared = self.node.get("outputs") or []
@@ -610,8 +626,9 @@ class GraphNodeStep(Step):
             message += checkout_instructions(ctx)
         cwd = ctx.variables.get("cwd")
         thread_key = f"{self.thread_key}:fallback" if using_fallback else self.thread_key
-        fresh = bool(self.node.get("fresh_thread"))
+        fresh = qa_checks or bool(self.node.get("fresh_thread"))
         thread = await ctx.acquire_thread(agent, thread_key, cwd=cwd, fresh=fresh)
+        pass_threads = [thread]
         await ctx.persist_step_thread(agent, thread)
 
         envelope, text, error = None, "", None
@@ -652,6 +669,7 @@ class GraphNodeStep(Step):
                                    self.step_id, switch["from"], switch["to"], primary_error)
                     using_fallback = True
                     thread = await ctx.acquire_thread(agent, f"{self.thread_key}:fallback", cwd=cwd, fresh=fresh)
+                    pass_threads.append(thread)
                     await ctx.persist_step_thread(agent, thread)
                     edits = agent.role.sandbox != "read-only" and not self.caller
                     message = full_message + (checkout_instructions(ctx) if edits else "")
@@ -695,6 +713,18 @@ class GraphNodeStep(Step):
             else:
                 summaries.pop(self.step_id, None)
         data = envelope.to_dict()
+        qa_stop = None
+        if qa_checks and envelope.status == 'blocked':
+            from orchestrator.workflows.qa_evidence import permission_claim, saved_permission_retry
+            if permission_claim(json.dumps(data)):
+                evidence = await saved_permission_retry(ctx, event_cursor, pass_threads)
+                verified = evidence['verified']
+                reason = (f"{label} blocked: saved command events confirm the permission restriction persisted."
+                          if verified else 'QA did not attempt the permitted retry in this pass, or its saved command evidence is incomplete.')
+                qa_stop = {'step': self.step_id, 'verified': verified, 'reason': reason,
+                           'evidence': evidence, 'threads': pass_threads,
+                           'action': 'Inspect this pass\'s command evidence, then use Continue to authorize a fresh QA pass. Completed steps are retained.'}
+                data['outputs']['permission_retry_evidence'] = json.dumps(evidence)
         if edits and ctx.variables.get("task_worktree"):
             from orchestrator.workflows.merge_request import _run
             try:
@@ -715,6 +745,9 @@ class GraphNodeStep(Step):
             output["_graph_summaries"] = summaries
         if self.caller:
             return StepResult(True, output=output)
+        if qa_stop:
+            output['qa_permission_stop'] = qa_stop
+            return StepResult(False, output=output, error=qa_stop['reason'] + ' ' + qa_stop['action'])
         target = self.table.get(envelope.status)
         if target:
             return StepResult(True, output=output, next_step=target)

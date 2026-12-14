@@ -22,6 +22,7 @@ _DESIGN_FILE_MARKER = "workflow_design_file_inputs"
 _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
 _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
+_QA_CHECKS_MARKER = "workflow_fresh_qa_checks"
 
 
 class Conflict(Exception):
@@ -168,6 +169,41 @@ class WorkflowDefService:
                 await self._revision(row["name"], version, data)
                 logger.info("Workflow %s now reads design folders instead of Pencil files", row["name"])
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_FOLDER_MARKER, now()))
+        await self.reload()
+
+    async def adopt_fresh_qa_checks(self) -> None:
+        """Once, isolate seeded checks conversations without replacing edited nodes."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_QA_CHECKS_MARKER,)):
+            return
+        from orchestrator.workflows.feature_graph import FEATURE_GRAPH
+        from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
+        for seed in (FEATURE_GRAPH, FEATURE_DESIGNED_GRAPH):
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (seed['name'],))
+            if not row:
+                continue
+            data = row['definition']
+            source = next(node for node in seed['nodes'] if node['id'] == 'checks')
+            # Compare normalized nodes: stored definitions include parser defaults.
+            def shape(node):
+                graph, errors = parse_graph({'nodes': [node]})
+                if errors:
+                    return None
+                return {key: value for key, value in graph.to_dict()['nodes'][0].items()
+                        if key not in {'fresh_thread', 'position'}}
+            expected = shape(source)
+            changed = False
+            for node in data.get('nodes', []):
+                if (node.get('id') == 'checks' and node.get('fresh_thread') is not True
+                        and shape(node) == expected):
+                    node['fresh_thread'] = True
+                    changed = True
+            if changed and not self.check(data)[1]:
+                version = row['version'] + 1
+                await self.store.write(
+                    "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                    (json.dumps(data), version, now(), row['name']))
+                await self._revision(row['name'], version, data)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_QA_CHECKS_MARKER, now()))
         await self.reload()
 
     async def adopt_split_design_system_build(self) -> None:

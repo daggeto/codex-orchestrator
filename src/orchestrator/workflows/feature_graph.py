@@ -120,6 +120,7 @@ FEATURE_GRAPH = {
          'fresh_thread': True,
          'position': {'x': 1240.0, 'y': 240.0}},
         {'id': 'checks', 'label': 'Automated Checks', 'kind': 'agent', 'profile': 'qa',
+         'fresh_thread': True,
          'instructions': 'Run the final automated checks for the approved commit in {{cwd}}.\n\n'
             'Request: {{task}}\nChecks the implementer reported: {{implement.outputs.checks_run}}\n\n'
             'Run the repository-defined tests, typecheck and lint that apply to the changed files, '

@@ -17,7 +17,10 @@ validation, run applicable repository-defined tests, typecheck and lint once per
 authorized pass. A repair followed by source approval or an explicit Continue
 authorizes a fresh pass, even for the same commit. Within a pass, a sandbox permission
 failure permits one scoped recovery retry of the exact command in the same cwd using
-the execution tool approval mechanism. Stop and reap the earlier invocation first.
+the execution tool approval mechanism. This retry covers only a command you ran in
+the current assignment. Never cite earlier turns or passes as retry evidence.
+Stop and reap the earlier invocation first. Report the original command, cwd,
+permission request and retry outcome from this pass, including tool item IDs.
 Honor task/repository restrictions and approval denials. Never change sandbox
 configuration or persistent permissions. If approval is unavailable or denied, or
 the retry remains restricted, report the unresolved blocker and recovery evidence.
@@ -42,4 +45,7 @@ and recovery actions; do not issue source approval or rejection markers.
 [role.features]
 
 [role.config]
+# Codex 0.171.0's managed allow_local_binding option requires network-enabled
+# permissions. Keep the existing workspace-write network policy and scoped
+# approval retry; enabling sandbox_workspace_write.network_access needs approval.
 model_reasoning_effort = '"high"'

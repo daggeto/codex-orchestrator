@@ -189,6 +189,7 @@ COMMANDS = (
             "Continuing that checkpoint does not authorize additional implementation. "
             "pr-completion starts implementer and reviewer, publishes committed changes, "
             "and monitors/repairs CI. feature is an editable graph seeded on first start: a Claude UX brief, a Codex technical plan, developer plan approval, Codex implementation reviewed by Claude (which can escalate one material question to the architect), automated checks whose failures return to implementation and review, an advisory Claude UX review, then developer acceptance. It never publishes; run pr-completion afterwards. "
+            "Each graph QA checks pass starts a fresh conversation. Permission-blocked reports require saved evidence of the original command, a scoped approval request and a restricted retry in that pass; missing evidence stops with Continue guidance rather than an infrastructure diagnosis. QA networking remains unchanged. "
             "The plan is shown before checkout validation, including recovery of saved planning output from a failed first approval entry. "
             "Section TL;DRs keep review compact, with Read more controls and the full saved document preserved for implementation. "
             "Feedback can return to planning even when checkout validation fails. "
