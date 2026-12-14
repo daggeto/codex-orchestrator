@@ -77,7 +77,7 @@ function PanelBody() {
       <select aria-label="Assistant effort" value={a.choice.effort} onChange={e => a.setChoice({ ...a.choice, effort: e.target.value })}><option value="">Default effort</option>{provider?.capabilities.reasoning_effort_levels.map(level => <option key={level}>{level}</option>)}</select>
       {key && <Button onClick={() => a.clear(key)}>Clear this chat</Button>}
     </Disclosure></div>}
-    {!session || !key ? <EmptyState title="No assistant for this page yet.">Open it from Investigate on a failed task or from the workflow builder.</EmptyState> : <>
+    {!session || !key ? <EmptyState title="No assistant for this page yet.">Open it from Chat on a workspace or task page, Investigate on a failed task, or the workflow builder.</EmptyState> : <>
       <div className="assistant-context" role="group" aria-labelledby="assistant-context-label"><span id="assistant-context-label" className="assistant-context-label">Context</span><ul className="assistant-chips">
         {visible.map((c, index) => <ChipRemovable key={c.id} id={c.id} label={c.label} prefix={c.prefix} value={c.value} mono={c.mono} detail={c.title} onRemove={() => {
           pendingChipFocus.current = visible[index + 1]?.id || visible[index - 1]?.id || '';
@@ -115,7 +115,7 @@ function PanelBody() {
         </>}
       {!!session.findings.trim() && mode?.final && <div className="assistant-final"><Button onClick={() => { const card = mode.final!.card(session); a.update(key, s => ({ ...s, cards: [...s.cards.map(c => c.kind === card.kind && c.status === 'waiting' ? { ...c, status: 'superseded' as const } : c), card] })); setTab('chat'); }}>{mode.final.label}</Button></div>}
         {tab !== 'findings' && <Chat key={`${key}:${session.clearVersion || 0}`} draftKey={`assistant-draft:${key}`} hideTranscript enterToSend footerStart={<small className="assistant-kbd-hint"><kbd className="kbd">⌘J</kbd> to close</small>} prefill={prefill.nonce && prefill.key === key ? prefill : undefined} messages={[]} label="Message the assistant" rows={2} placeholder={mode?.placeholder || 'Ask about this task or describe what you want'} emptyError="Type a message first." loading={busy} disabled={!mode} onSubmit={async text => { await a.send(key, text); }} />}
-        <small className="assistant-footnote">Chats and Findings are saved in this browser. Context uses saved API data. Files change only through approved tasks.</small>
+        <small className="assistant-footnote">{mode?.footnote || 'Chats and Findings are saved in this browser. Context uses saved API data. Files change only through approved tasks.'}</small>
       </div>
     </>}
     <div role="status" aria-live="polite" className="sr-only">{a.announcement} {session?.cards.filter(c => c.status === 'waiting').map(c => `Action waiting for your approval: ${c.title}.`).join(' ')}</div>

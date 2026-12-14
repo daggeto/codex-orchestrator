@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { WorkspaceChatButton } from '../assistant/WorkspaceChatButton';
 import { DevSetupSheet } from '../components/DevSetupSheet';
 import { WorkspaceDesignSystem } from '../components/WorkspaceDesignSystem';
 import { designSystemApi } from '../designSystem';
@@ -62,7 +63,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
     <PageHeader eyebrow={<><Link to={`/repositories/${encodeURIComponent(workspace.repository_id)}`}>{repository?.name || 'Repository'}</Link> › {workspace.branch || 'main'}</>}
       title={label} titleHint={label} titleClassName={`${workspace.kind === 'worktree' ? 'is-mono ' : ''}page-title-truncate`}
       description={workspace.kind === 'worktree' ? `from main${dirty.count > 0 ? ` · ${dirty.count} uncommitted` : ''}` : workspace.branch || 'main'}
-      actions={<><Badge variant={workspaceStatusTone(workspace.status)}>{workspaceStatusLabel(workspace.status)}</Badge><WorkspaceActionsMenu workspace={workspace} removal={removal} removalDisabled={removalDisabled} dirtyCount={dirty.count} /></>} />
+      actions={<><Badge variant={workspaceStatusTone(workspace.status)}>{workspaceStatusLabel(workspace.status)}</Badge><WorkspaceChatButton workspace={workspace} /><WorkspaceActionsMenu workspace={workspace} removal={removal} removalDisabled={removalDisabled} dirtyCount={dirty.count} /></>} />
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
     {hasRemovalStatus ? <RemovalStatus removal={removal} backToMain={backToMain} /> : <MergeNotice workspace={workspace} merge={merge} stale={!!error} showDetails={showDetails} backToMain={backToMain} testUrl={instance.data?.state === 'running' ? instance.data.url : undefined} />}
     <div className="workspace-hub"><div className="workspace-main">

@@ -1,7 +1,7 @@
 import type { AgentAdapter, ActionCard, AgentTurn } from './types';
 import type { BuilderReply } from '../types';
-export async function request<T>(path: string, body: unknown, signal: AbortSignal): Promise<T> {
-  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(300000)]) });
+export async function request<T>(path: string, body: unknown, signal: AbortSignal, timeoutMs = 300000): Promise<T> {
+  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status})`);
   return result;
@@ -15,4 +15,12 @@ export function builderAgent(kind: 'workflow' | 'profile', draft: unknown, editi
 }
 export function investigateAgent(taskId: string): AgentAdapter {
   return { send: ({ messages, include, findings, choice }, signal) => request<AgentTurn>('/api/assistant/investigate', { task_id: taskId, messages, include, findings, ...choice }, signal) };
+}
+export function workspaceAgent(workspaceId: string, taskId?: string): AgentAdapter {
+  return { async send({ messages, include, choice }, signal) {
+    const result = await request<{ reply: string; changed_files: string[] }>('/api/assistant/workspace', { workspace_id: workspaceId, task_id: taskId, messages, include, ...choice }, signal, 960000);
+    const files = result.changed_files || [];
+    const shown = files.slice(0, 20).map(f => `- \`${f}\``).join('\n') + (files.length > 20 ? `\n- …and ${files.length - 20} more` : '');
+    return { reply: files.length ? `${result.reply}\n\n**Files changed this turn**\n${shown}` : result.reply };
+  } };
 }
