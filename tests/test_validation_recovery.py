@@ -10,7 +10,7 @@ from orchestrator.workflows.steps import StepResult
 
 class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def recover(self, *, setup_blocker=None, qa_blocker=None, resume=False,
-                      persistent=False, commit_repair=True):
+                      persistent=False, commit_repair=True, repair_result=None):
         workflow = backend_feature_workflow()
         variables = dict(workflow.initial_variables, cwd='/repo',
                          review_decision='approved', review_commit='head')
@@ -57,6 +57,8 @@ class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn('Manifest and lockfile edits', step.message_template)
                 self.assertTrue(step.thread_key.startswith('validation-repair:'))
                 state['repairs'] += 1
+                if repair_result:
+                    return repair_result
                 if commit_repair:
                     state['head'] = f'repair-{state["repairs"]}'
                 return StepResult(True, output={'implementation': 'Dependency repair committed'})
@@ -78,6 +80,36 @@ class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
                                  'validation-prepare', 'validation-qa'])
         self.assertEqual(result.output['validation_commit'], 'repair-1')
         self.assertEqual(variables['validation_repairs_used'], 1)
+
+    async def test_repair_escalation_stops_for_scope_even_when_gate_fails(self):
+        text = 'Failures are outside the approved scope.\nSCOPE_ESCALATION'
+        gated = StepResult(False, output={
+            'implementation': text, 'scope_suggestions': [],
+            'scope_suggestions_error': 'The scope report did not include one structured task split'},
+            error='UX gate: Implementation raised a scope decision')
+        result, variables, steps, _, _ = await self.recover(qa_blocker='source_change', repair_result=gated)
+        self.assertFalse(result.success)
+        self.assertEqual(steps[-1], 'validation-repair')
+        self.assertEqual(variables['validation_stop']['kind'], 'scope')
+        self.assertEqual(variables['implementation'], text)
+        self.assertIn('structured task split', variables['scope_suggestions_error'])
+
+    def test_every_prompt_allowing_escalation_includes_split_instructions(self):
+        from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+        from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
+        from orchestrator.workflows.small_change import SMALL_CHANGE_INSTRUCTIONS
+        from orchestrator.workflows.ux_contract import protocol
+        repair = next(s for s in backend_feature_workflow().get_step('validate').sub_steps
+                      if s.step_id == 'validation-repair')
+        prompts = {
+            'validation-repair': repair.message_template,
+            'small-change': SMALL_CHANGE_INSTRUCTIONS,
+            'scope-options': BUILTIN_WORKFLOWS['scope-options'].steps[0].message_template,
+            'ux-applicability': protocol('applicability'),
+        }
+        for name, prompt in prompts.items():
+            with self.subTest(prompt=name):
+                self.assertIn(SCOPE_PROPOSAL_INSTRUCTIONS, prompt)
 
     async def test_qa_manifest_blocker_returns_to_source_repair(self):
         result, _, steps, _, _ = await self.recover(qa_blocker='source_change')
