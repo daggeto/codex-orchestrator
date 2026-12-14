@@ -9,6 +9,8 @@ Codex (qa) runs the checks and Claude reviews the experience at the end.
 """
 from __future__ import annotations
 
+from orchestrator.workflows.handoff import HOW_TO_RUN_INSTRUCTIONS, HOW_TO_RUN_SECTION
+
 FEATURE_WORKFLOW = 'feature'
 
 NO_EDITS = '\n\nDo not edit files, run checks, push, publish, merge or restart services.'
@@ -87,9 +89,9 @@ FEATURE_GRAPH = {
             'all task changes on the selected branch; uncommitted code is not completion. Respect '
             'repository validation rules: a later step runs the repository\'s tests, typecheck and lint. '
             'Do not push or open a PR/MR. If the plan cannot work, return blocked with the concrete '
-            'blocker and do not claim delivery.',
+            'blocker and do not claim delivery.' + HOW_TO_RUN_INSTRUCTIONS,
          'allowed_statuses': ['done', 'blocked'],
-         'outputs': ['changes', 'criteria_mapping', 'checks_run', 'known_issues'],
+         'outputs': ['changes', 'criteria_mapping', 'checks_run', 'known_issues', 'how_to_run'],
          # Feature work is the expensive part to redo, so it gets the deeper pass.
          'effort': 'high',
          'position': {'x': 940.0, 'y': 40.0}},
@@ -154,6 +156,7 @@ FEATURE_GRAPH = {
          'position': {'x': 1840.0, 'y': 40.0}},
         {'id': 'acceptance', 'label': 'Developer Acceptance', 'kind': 'human',
          'instructions': 'The feature passed code review and automated checks and is ready for your acceptance.\n\n'
+            + HOW_TO_RUN_SECTION +
             'Worktree: {{cwd}}\n\n'
             'Reported changes: {{implement.outputs.changes}}\n'
             'Known issues: {{implement.outputs.known_issues}}\n\n'

@@ -2,6 +2,8 @@
 an advisory source review and a human acceptance step. Local only."""
 from __future__ import annotations
 
+from orchestrator.workflows.handoff import HOW_TO_RUN_INSTRUCTIONS, HOW_TO_RUN_SECTION
+
 FEATURE_LITE_WORKFLOW = 'feature-lite'
 
 MANUAL_ONLY = (
@@ -83,9 +85,9 @@ FEATURE_LITE_GRAPH = {
             'Preserve unrelated edits and commit all task changes. Do not silently expand scope. '
             'Report the built behavior, exclusions, shortcuts, checks not run, and short manual '
             'acceptance steps including essential failure cases. If the plan cannot work, return '
-            'blocked with the concrete blocker and do not claim delivery.' + MANUAL_ONLY,
+            'blocked with the concrete blocker and do not claim delivery.' + HOW_TO_RUN_INSTRUCTIONS + MANUAL_ONLY,
          'allowed_statuses': ['done', 'blocked'],
-         'outputs': ['changes', 'exclusions', 'checks_not_run', 'manual_acceptance_steps'],
+         'outputs': ['changes', 'exclusions', 'checks_not_run', 'manual_acceptance_steps', 'how_to_run'],
          'position': {'x': 940.0, 'y': 40.0}},
         {'id': 'advisory-review', 'label': 'Advisory MVP Review', 'kind': 'agent', 'profile': 'advisory-reviewer',
          'instructions': ADVISORY_REVIEW + '\n\nRequest: {{task}}\n\n'
@@ -98,6 +100,7 @@ FEATURE_LITE_GRAPH = {
          'position': {'x': 1240.0, 'y': 40.0}},
         {'id': 'acceptance', 'label': 'Manual acceptance', 'kind': 'human',
          'instructions': 'The MVP is implemented and ready for your manual acceptance.\n\n'
+            + HOW_TO_RUN_SECTION +
             'Worktree: {{cwd}}\n\n'
             'Manual acceptance steps:\n{{implement.outputs.manual_acceptance_steps}}\n\n'
             'Checks not run: {{implement.outputs.checks_not_run}}\n'

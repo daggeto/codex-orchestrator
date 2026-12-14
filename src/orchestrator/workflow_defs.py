@@ -22,6 +22,7 @@ _DESIGN_FILE_MARKER = "workflow_design_file_inputs"
 _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
 _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
+_HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
 
 
 class Conflict(Exception):
@@ -201,6 +202,35 @@ class WorkflowDefService:
                     await self._revision(name, version, data)
                     logger.info("Workflow %s now builds the foundation and components in separate steps", name)
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_SYSTEM_SPLIT_MARKER, now()))
+        await self.reload()
+
+    async def adopt_how_to_run(self) -> None:
+        """Once, give stored implementation graphs the "how to run it" handoff.
+
+        Implement nodes gain the required how_to_run output and its prompt paragraph,
+        and the acceptance node shows it first. Edited wording is kept: the handoff is
+        added, never substituted. The previous definition stays in the revision history."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_HOW_TO_RUN_MARKER,)):
+            return
+        from orchestrator.workflows.handoff import ACCEPTANCE_NODES, adopt
+        for name in ACCEPTANCE_NODES:
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (name,))
+            if not row:
+                continue
+            data = row["definition"]
+            if not adopt(name, data):
+                continue
+            errors = self.check(data, name=name)[1]
+            if errors:
+                logger.warning("Workflow %s kept its handoff unchanged: %s", name, errors)
+                continue
+            version = row["version"] + 1
+            await self.store.write(
+                "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                (json.dumps(data), version, now(), name))
+            await self._revision(name, version, data)
+            logger.info("Workflow %s now reports how to run the work at acceptance", name)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_HOW_TO_RUN_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:

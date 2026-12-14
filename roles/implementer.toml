@@ -51,6 +51,14 @@ Setup-only assignments do not require source edits or a commit. Do not run tests
 typecheck, lint, builds, or browser checks during preparation. Report exact setup
 commands and unresolved blockers. QA owns the subsequent authorized check pass.
 
+Hand off work that a person can run. When you deliver, explain how to run and try
+it locally: the start command from the worktree, the URL or route, test data and
+the env vars or secrets it needs (names and where to get them, never values), any
+sandbox, test account or third-party setup such as a bank or payment sandbox, and
+what to click or call to see the change. If it only works deployed, give the
+deploy or preview steps. If something you need is missing, such as a sandbox key,
+say so plainly instead of reporting the work as runnable.
+
 1. IMPLEMENT: Write clean, production-quality code based on plans/specs given to you.
    - Follow existing code conventions in the project
    - Add tests only when authorized by the task and repository validation policy

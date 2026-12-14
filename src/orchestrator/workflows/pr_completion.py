@@ -8,7 +8,9 @@ import logging
 import os
 import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlparse
+from urllib.request import Request, urlopen
 
 from orchestrator.state.models import now
 
@@ -272,8 +274,45 @@ def _check_status(checks: list[dict], required: set[str]) -> tuple[str, str]:
     return "green", "All reported CI checks passed; named required checks passed"
 
 
+PREVIEW_TIMEOUT_SECONDS = 15
+
+
+def _probe(url: str) -> str | None:
+    """Return why the preview URL does not respond, or None when it does."""
+    try:
+        with urlopen(Request(url, headers={"User-Agent": "orchestrator-preview-check"}),
+                     timeout=PREVIEW_TIMEOUT_SECONDS):
+            return None
+    except HTTPError as exc:
+        # Protected previews (Vercel deployment protection) answer 401/403 while up.
+        if exc.code in {401, 403}:
+            return None
+        return f"Preview {url} returned HTTP {exc.code}"
+    except (URLError, OSError, ValueError) as exc:
+        return f"Preview {url} did not respond: {getattr(exc, 'reason', exc)}"
+
+
+async def _preview(v: dict, sha: str) -> tuple[str, str | None]:
+    """Return the commit's preview URL and why it is not ready yet, if it is not.
+
+    Only GitHub commits with a deployment need a preview; others return ("", None)."""
+    from orchestrator.github import preview_deployment, remote_slug
+    slug = remote_slug(v["mr_remote_url"]) if v["mr_provider"] == "github" else None
+    if not slug:
+        return "", None
+    deployed, url = await preview_deployment(v["mr_repo"], slug, sha)
+    if not deployed:
+        return "", None
+    if not url:
+        return "", "The preview deployment has not published a URL yet"
+    return url, await asyncio.to_thread(_probe, url)
+
+
 class MonitorCompletionStep(Step):
-    """Poll provider JSON without consuming model turns; route failures to repair."""
+    """Poll provider JSON without consuming model turns; route failures to repair.
+
+    Green also needs the commit's preview URL to respond when the commit has a
+    GitHub deployment. The URL is recorded as mr_preview_url."""
 
     async def execute(self, ctx) -> StepResult:
         v = ctx.variables
@@ -281,6 +320,7 @@ class MonitorCompletionStep(Step):
         missing_since = None
         required = {name.strip() for name in str(v["required_checks"]).split(",") if name.strip()}
         last_report = None
+        last_preview_problem = None
         try:
             while True:
                 if await _run(v["mr_repo"], "git", "branch", "--show-current") != v.get("mr_checkout_branch", v["mr_branch"]):
@@ -304,11 +344,25 @@ class MonitorCompletionStep(Step):
                     # Re-read provider state immediately before accepting success.
                     final_sha, final_checks = await _snapshot(v)
                     final_status, _ = _check_status(final_checks, required)
-                    if final_sha == sha and final_status == "green":
-                        if await _run(v["mr_repo"], "git", "rev-parse", "HEAD") != sha:
-                            return _blocked("Local work changed before completion; commit and resume for review")
+                    if final_sha != sha or final_status != "green":
+                        continue
+                    if await _run(v["mr_repo"], "git", "rev-parse", "HEAD") != sha:
+                        return _blocked("Local work changed before completion; commit and resume for review")
+                    preview, problem = await _preview(v, sha)
+                    output["mr_preview_url"] = preview
+                    if not problem:
                         return StepResult(success=True, output=output, next_step="__end__")
-                    continue
+                    # CI is green but the preview is not up yet: wait like missing checks.
+                    status, reason = "missing", problem
+                    output["mr_ci_status"] = "pending"
+                    if problem != last_preview_problem:
+                        output["mr_ci_report"] = json.dumps({"url": v["mr_url"], "sha": sha, "status": "pending",
+                                                             "reason": reason, "checks": checks}, indent=2)
+                        await _checkpoint(ctx, self.step_id, output)
+                        logger.info("PR completion %s: waiting for preview (%s)", ctx.run_id, reason)
+                        last_preview_problem = problem
+                else:
+                    last_preview_problem = None
                 if status == "failed":
                     return StepResult(success=True, output={**output, "completion_repair_reason": "ci"}, next_step="repair")
                 if status == "blocked":
@@ -316,7 +370,8 @@ class MonitorCompletionStep(Step):
                 if status == "missing":
                     missing_since = missing_since or time.monotonic()
                     if time.monotonic() - missing_since >= v["checks_grace_seconds"]:
-                        return _blocked(reason + "; CI evidence is unavailable", **output)
+                        unavailable = "the preview is not available" if last_preview_problem else "CI evidence is unavailable"
+                        return _blocked(f"{reason}; {unavailable}", **output)
                 else:
                     missing_since = None
                 if v["monitor_timeout"] and time.monotonic() - started >= v["monitor_timeout"]:
