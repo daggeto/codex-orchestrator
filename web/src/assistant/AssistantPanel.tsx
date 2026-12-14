@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { LoaderCircle, MessageSquare, Settings, X } from 'lucide-react';
+import { Eraser, ListCollapse, LoaderCircle, MessageSquare, Settings, X } from 'lucide-react';
 import { useAssistant } from './AssistantProvider';
 import { Chat } from '../components/Chat';
 import { MessageContent } from '../components/MessageContent';
@@ -65,6 +65,8 @@ function PanelBody() {
   function selectTab(value: string) { setTab(value); if (key && value === 'findings') a.update(key, s => ({ ...s, unseen: false })); }
   return <div ref={root} tabIndex={-1} className="assistant-panel-body" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); a.close(); } }}>
     <header className="assistant-header"><div className="assistant-header-row"><h2 className="assistant-title">{session?.title || 'Assistant'}</h2><div className="assistant-header-actions">
+      {key && session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Compact chat" disabled={busy || !mode || session.messages.length < 2} onClick={() => void a.compact(key)} />}><ListCollapse size={16} aria-hidden /></TooltipTrigger><TooltipContent>Compact: replace the history with a summary</TooltipContent></Tooltip>}
+      {key && session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Clear chat" disabled={!session.messages.length && !session.cards.length && !session.findings} onClick={() => { if (window.confirm('Clear this chat, its action cards and findings?')) a.clear(key); }} />}><Eraser size={16} aria-hidden /></TooltipTrigger><TooltipContent>Clear chat</TooltipContent></Tooltip>}
       <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Settings" aria-expanded={settings} onClick={() => setSettings(!settings)} />}><Settings size={16} aria-hidden /></TooltipTrigger><TooltipContent>Settings</TooltipContent></Tooltip>
       <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close assistant" onClick={a.close} />}><X size={16} aria-hidden /></TooltipTrigger><TooltipContent>Close assistant (⌘J)</TooltipContent></Tooltip></div></div>
       {session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="sm" className="chip assistant-agent" aria-expanded={settings} aria-label={`Agent: ${agentLabel}. Change in settings`} onClick={() => setSettings(s => !s)} />}><span className="assistant-chip-label">{agentLabel}</span></TooltipTrigger><TooltipContent>{agentLabel}</TooltipContent></Tooltip>}
@@ -75,7 +77,6 @@ function PanelBody() {
       <select aria-label="Assistant provider" value={a.choice.provider} onChange={e => a.setChoice({ provider: e.target.value, model: '', effort: '' })}>{providers.data?.providers.map(p => <option key={p.id} value={p.id} disabled={!p.available}>{p.display_name}{p.available ? '' : ' (not installed)'}</option>)}</select>
       <select aria-label="Assistant model" value={a.choice.model} onChange={e => a.setChoice({ ...a.choice, model: e.target.value })}><option value="">Default model</option>{provider?.models.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>
       <select aria-label="Assistant effort" value={a.choice.effort} onChange={e => a.setChoice({ ...a.choice, effort: e.target.value })}><option value="">Default effort</option>{provider?.capabilities.reasoning_effort_levels.map(level => <option key={level}>{level}</option>)}</select>
-      {key && <Button onClick={() => a.clear(key)}>Clear this chat</Button>}
     </Disclosure></div>}
     {!session || !key ? <EmptyState title="No assistant for this page yet.">Open it from Investigate on a failed task or from the workflow builder.</EmptyState> : <>
       <div className="assistant-context" role="group" aria-labelledby="assistant-context-label"><span id="assistant-context-label" className="assistant-context-label">Context</span><ul className="assistant-chips">

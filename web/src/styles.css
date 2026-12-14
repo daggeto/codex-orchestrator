@@ -1128,7 +1128,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-panel-body .assistant-suggestion-list > li { min-width: 0; max-width: 100%; }
 .assistant-panel-body .assistant-suggestion { height: auto; max-width: 100%; white-space: normal; min-height: 28px; border-radius: var(--radius-full); font-size: 13px; }
 .assistant-panel-body .assistant-thinking { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--fg-muted); font-size: 13px; }
-.assistant-panel-body .assistant-message.is-user { background: var(--surface-raised); border-radius: var(--radius-lg); padding: var(--space-3); }
+.assistant-panel-body .assistant-message.is-user { background: var(--interactive-soft); color: var(--fg); border: 1px solid color-mix(in oklch, var(--interactive) 30%, transparent); border-radius: var(--radius-lg); padding: var(--space-3); }
 .assistant-panel-body .assistant-message.is-assistant { background: none; }
 .assistant-panel-body .assistant-action { margin: 0; padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .assistant-panel-body .assistant-action.is-waiting { border-color: var(--status-waiting); }
