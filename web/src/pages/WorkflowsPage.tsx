@@ -1,3 +1,4 @@
+import { fixedWorkflowProposal } from '../fixedWorkflowProposal';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowRight, Bot, Eye, LoaderCircle, MessageSquareText, Palette, Plus, Save, Sparkles, Trash2, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
@@ -280,7 +281,16 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
   async function applyProposal(proposal: BuilderProposal) {
+    if (fixed) {
+      const next = fixedWorkflowProposal(baseline, proposal);
+      setDraft(next);
+      setSelected(null); setPreviews(null);
+      return;
+    }
     if (!proposal.workflow) throw new Error('This proposal has no workflow');
+    if (proposal.workflow.settings !== undefined || proposal.workflow.nodes.some(node => node.kind === 'step')) {
+      throw new Error('This proposal belongs to a fixed workflow. Open that workflow before applying it.');
+    }
     const created: string[] = [];
     for (const config of proposal.profiles || []) {
       if (profiles.some(item => item.name === config.name)) continue;
@@ -302,7 +312,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   const linkFrom = link && draft.nodes.find(node => node.id === link.from);
   const nodeCount = draft.nodes.length;
 
-  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
+  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: fixed ? ['Improve the workflow description', 'Adjust the step limit', 'Arrange the existing cards'] : ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
   return <div className="wf-builder">
     <header className="wf-topbar">
       <div className="wf-title">

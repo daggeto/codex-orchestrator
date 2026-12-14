@@ -184,3 +184,59 @@ class StoredMigrationTests(unittest.IsolatedAsyncioTestCase):
         for seed in self.seeds:
             revisions = await self.service.revisions(seed['name'])
             self.assertEqual([r['version'] for r in revisions], [1])
+
+    async def test_recreated_definition_cannot_replace_historical_progress(self):
+        from orchestrator.api.workflow_progress import presentation
+        original = self.orch.workflows['small-change']
+        await self.service.delete('small-change')
+        for new_id in ('new', 'review'):
+            with self.subTest(replacement_step=new_id):
+                await self.service.create({'name': 'small-change', 'prepare_worktree': False,
+                    'nodes': [{'id': new_id, 'label': 'Replacement label', 'kind': 'human', 'instructions': 'Continue?'}]})
+                run = {'workflow_name': 'small-change', 'run_id': 'old', 'status': 'paused',
+                       'created_at': '2000-01-01T00:00:00+00:00',
+                       'state': {'current_step': 'revise', 'checkpoint': {'next_step': 'revise'}}}
+                executions = [dict(run_id='old', step_id=step, parent_id=None, agent_id='old-agent',
+                                   status='completed', created_at='2000-01-01T00:00:00+00:00')
+                              for step in ('implement', 'review', 'revise')]
+                # A nested operation and an unrelated run must not become progress rows.
+                executions += [dict(executions[0], parent_id='parent', step_id='child'),
+                               dict(executions[0], run_id='other', step_id='other')]
+                result = await presentation(self.orch, {'kind': 'workflow', 'task_id': 'task', 'status': 'interrupted'},
+                                            run, [], executions)
+                self.assertEqual([s['step_id'] for s in result['steps']], ['implement', 'review', 'revise'])
+                self.assertEqual([s['label'] for s in result['steps']],
+                                 [original.get_step(step).name for step in ('implement', 'review', 'revise')])
+                self.assertEqual(result['steps'][-1]['status'], 'paused')
+                self.assertTrue(result['steps'][-1]['current'])
+                self.assertEqual(result['steps'][0]['agent_id'], 'old-agent')
+                await self.service.delete('small-change')
+
+    async def test_progress_retains_execution_order_and_appends_compatible_pending_steps(self):
+        from orchestrator.api.workflow_progress import presentation
+        run = {'workflow_name': 'small-change', 'run_id': 'old', 'status': 'paused',
+               'created_at': '2000-01-01T00:00:00+00:00',
+               'state': {'current_step': 'validate', 'checkpoint': {'next_step': 'validate'}}}
+        executions = [dict(run_id='old', step_id=step, parent_id=None, agent_id=None,
+                           status=status, created_at='2000-01-01T00:00:00+00:00')
+                      for step, status in [('review', 'completed'), ('revise', 'completed'), ('review', 'failed')]]
+        result = await presentation(self.orch, {'kind': 'workflow', 'task_id': 'task', 'status': 'interrupted'},
+                                    run, [], executions)
+        self.assertEqual([s['step_id'] for s in result['steps'][:2]], ['review', 'revise'])
+        self.assertEqual(result['steps'][0]['status'], 'failed')
+        self.assertEqual(len(result['steps']), len(self.orch.workflows['small-change'].steps))
+        self.assertIn('validate', [s['step_id'] for s in result['steps']])
+
+    async def test_run_started_after_recreation_uses_recreated_labels(self):
+        from orchestrator.api.workflow_progress import presentation
+        await self.service.delete('small-change')
+        await self.service.create({'name': 'small-change', 'prepare_worktree': False,
+            'nodes': [{'id': 'review', 'label': 'New review', 'kind': 'human', 'instructions': 'Continue?'}]})
+        run = {'workflow_name': 'small-change', 'run_id': 'new-run', 'status': 'paused',
+               'created_at': '9999-01-01T00:00:00+00:00',
+               'state': {'current_step': 'review', 'checkpoint': {'next_step': 'review'}}}
+        execution = dict(run_id='new-run', step_id='review', parent_id=None, agent_id=None,
+                         status='completed', created_at=run['created_at'])
+        result = await presentation(self.orch, {'kind': 'workflow', 'task_id': 'task', 'status': 'interrupted'},
+                                    run, [], [execution])
+        self.assertEqual(result['steps'][0]['label'], 'New review')
