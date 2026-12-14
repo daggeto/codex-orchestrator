@@ -115,7 +115,8 @@ class PermissionEvidenceTests(unittest.TestCase):
     def test_active_claim_ignores_recovered_command_history_only(self):
         evidence = self.evidence([command(1, 'original'), approval(),
             command(3, 'retry', restricted=False, exit_code=0)])
-        history = 'make test-python (cwd /repo) failed with PermissionError; approved retry passed'
+        history = ('make test-python (cwd /repo) failed with '
+                   'PermissionError: Operation not permitted; approved retry passed')
         report = {'summary': 'Missing executable: eslint', 'outputs': {'commands': history},
                   'findings': [{'severity': 'note', 'text': history}],
                   'artifacts': {'commands': ['make test-python']}}
@@ -146,6 +147,30 @@ class PermissionEvidenceTests(unittest.TestCase):
                      'make lint-css: sandbox denied; approval unavailable'):
             with self.subTest(text=text):
                 self.assertTrue(active_permission_claim({'outputs': {'commands': text}}, evidence))
+
+    def test_history_recovery_requires_a_complete_exact_entry(self):
+        evidence = self.evidence([command(1, 'original'), approval(),
+            command(3, 'retry', restricted=False, exit_code=0)])
+        entry = ('make test-python (cwd /repo) failed with '
+                 'PermissionError: Operation not permitted; approved retry passed')
+        self.assertFalse(active_permission_claim({'outputs': {'commands': entry}}, evidence))
+        for text in (entry.replace('make test-python', 'make test-python -k sockets'),
+                     entry.replace('/repo', '/repo -k sockets'),
+                     entry.replace('; approved retry', '; make lint-css: sandbox denied; approved retry'),
+                     entry.replace('; approved retry', ' and make lint-css: sandbox denied; approved retry'),
+                     entry.replace('PermissionError:', 'PermissionError: new restriction:'),
+                     entry.replace('(cwd /repo)', '(cwd /repo, item unrelated)'),
+                     entry + '\nmake lint-css: sandbox denied; approval unavailable'):
+            with self.subTest(text=text):
+                self.assertTrue(active_permission_claim({'outputs': {'commands': text}}, evidence))
+
+    def test_history_can_match_saved_commands_with_arguments(self):
+        cmd = 'make test-python -k sockets'
+        evidence = self.evidence([command(1, 'original', cmd=cmd), approval(cmd=cmd),
+            command(3, 'retry', cmd=cmd, restricted=False, exit_code=0)])
+        entry = (cmd + ' (cwd /repo) failed with '
+                 'PermissionError: Operation not permitted; approved retry passed')
+        self.assertFalse(active_permission_claim({'outputs': {'commands': entry}}, evidence))
 
 
 class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
@@ -228,11 +253,40 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
                 snapshot.assert_not_awaited()
                 self.assertEqual(service.assess.await_args.args[3]['boundary'], 'graph_checks')
 
+    async def test_unmatched_history_cannot_borrow_another_commands_recovery(self):
+        events = [command(41, 'original'), approval(42),
+                  command(43, 'retry', restricted=False, exit_code=0)]
+        for history in (
+            'make test-python -k sockets (cwd /repo): sandbox denied; approved retry passed',
+            'make test-python -k sockets (cwd /repo) failed with '
+            'PermissionError: Operation not permitted; approved retry passed',
+            'make test-python (cwd /repo) failed with PermissionError: Operation not permitted; '
+            'make lint-css: sandbox denied; approved retry passed',
+        ):
+            for report in ({'outputs': {'commands': history}},
+                           {'findings': [{'severity': 'note', 'text': history}]}):
+                with self.subTest(history=history, report=report):
+                    ctx, agent = self.context('blocked', events, summary='Checks could not finish', **report)
+                    result = await checks_step().execute(ctx)
+                    self.assertFalse(result.success)
+                    self.assertIn('Continue', result.error)
+                    stop = result.output['qa_permission_stop']
+                    self.assertFalse(stop['verified'])
+                    self.assertEqual(stop['evidence']['outstanding_commands'], [])
+                    self.assertEqual(agent.send_message.await_count, 1)
+                    service = SimpleNamespace(assess=AsyncMock())
+                    with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock()) as snapshot:
+                        await recover_step(service, ctx, Workflow(name='custom'), checks_step(), result)
+                    snapshot.assert_not_awaited()
+                    self.assertEqual(service.assess.await_args.args[3]['boundary'], 'graph_checks')
+
     async def test_recovered_socket_check_preserves_an_unrelated_missing_tool_blocker(self):
         events = [command(41, 'original'), approval(42),
                   command(43, 'retry', restricted=False, exit_code=0),
                   command(44, 'missing-tool', cmd='eslint .', restricted=False, exit_code=127)]
         events[-1]['payload']['item']['aggregatedOutput'] = 'eslint: command not found'
+        events[0]['payload']['item']['aggregatedOutput'] = (
+            'PermissionError: [Errno 1] Operation not permitted at s.bind')
         summary = 'Missing executable: eslint'
         history = ('make test-python (cwd /repo, item original) initially failed with '
                    'PermissionError: [Errno 1] Operation not permitted at s.bind; sandbox '

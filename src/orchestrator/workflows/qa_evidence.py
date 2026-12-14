@@ -21,12 +21,29 @@ def permission_claim(text: str) -> bool:
 # History is exempt only when it explicitly reports a successful retry for a
 # command and cwd whose recovery is established by this pass's saved events.
 _COMMAND_HISTORY_OUTPUTS = frozenset({'commands', 'permission_retry_evidence'})
-_RETRY_PASSED = re.compile(r'\bretry\s+(?:passed|succeeded)\b', re.I)
 
 
 def active_permission_claim(data: dict, evidence: dict) -> bool:
     """Preserve permission claims unless matching events prove reported recovery."""
+    recovered_entries = []
+    for item in evidence['recovered_commands']:
+        if not item['cwd'] or not item.get('original_output'):
+            continue
+        # A complete entry has an exact command/cwd header, the saved original
+        # error, and its own retry outcome. No wildcard may span another claim.
+        recovered_entries.append(re.compile(
+            re.escape(item['command']) + r' \(cwd ' + re.escape(item['cwd'])
+            + r'(?:, item ' + re.escape(item['original_item_id']) + r')?\) '
+            + r'(?:initially )?failed with ' + re.escape(item['original_output'])
+            + r'; (?:sandbox permissionRequest approved \(item '
+            + re.escape(item['retry_item_id']) + r'\); )?approved retry (?:passed|succeeded)\.?'))
+
     def unresolved_history(value):
+        if isinstance(value, dict):
+            return any(permission_claim(str(key)) or unresolved_history(item)
+                       for key, item in value.items())
+        if isinstance(value, (list, tuple)):
+            return any(unresolved_history(item) for item in value)
         text = value if isinstance(value, str) else repr(value)
         # Do not let one recovered command hide a separate unresolved claim.
         for part in re.split(r'\n|(?<=[.!?])\s+', text):
@@ -34,19 +51,7 @@ def active_permission_claim(data: dict, evidence: dict) -> bool:
                 continue
             if any(item['command'] in part for item in evidence['outstanding_commands']):
                 return True
-            for item in evidence['recovered_commands']:
-                # Match complete command/cwd tokens, not prefixes of another
-                # command or directory. Unattributed history stays unresolved.
-                command = re.search(re.escape(item['command']) + r'(?![\w/.-])', part)
-                if not command or not item['cwd']:
-                    continue
-                retry = _RETRY_PASSED.search(part, command.end())
-                if not retry:
-                    continue
-                history = part[command.start():retry.end()]
-                if re.search(re.escape(item['cwd']) + r'(?![\w/.-])', history):
-                    part = part[:command.start()] + part[retry.end():]
-            if permission_claim(part):
+            if not any(pattern.fullmatch(part.strip()) for pattern in recovered_entries):
                 return True
         return False
 
@@ -81,7 +86,7 @@ def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
     not evidence. Successful scoped retries resolve the original restriction for
     blocker classification. Unknown tool formats fail closed to a protocol stop.
     """
-    commands, approvals = {}, []
+    commands, approvals, command_outputs = {}, [], {}
     for event in events:
         payload = event.get('payload') or {}
         item = payload.get('item') or {}
@@ -91,6 +96,7 @@ def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
             command = item.get('command')
             if not item_id or not isinstance(command, str) or not command.strip():
                 continue
+            command_outputs.setdefault(item_id, item.get('aggregatedOutput') or '')
             commands.setdefault(item_id, {
                 'item_id': item_id, 'event_id': event['id'], 'command': command,
                 'cwd': item.get('cwd') or cwd, 'exit_code': item.get('exitCode'),
@@ -134,7 +140,9 @@ def permission_retry_evidence(events: list[dict], cwd: str | None) -> dict:
         if (approval and retry['exit_code'] == 0 and retry['status'] not in {'failed', 'declined'}):
             recovered.append({'command': original['command'], 'cwd': original['cwd'],
                               'original': original['event_id'], 'approval': approval['event_id'],
-                              'retry': retry['event_id'], 'exit_code': 0})
+                              'retry': retry['event_id'], 'exit_code': 0,
+                              'original_item_id': original['item_id'], 'retry_item_id': retry['item_id'],
+                              'original_output': command_outputs[original['item_id']]})
         else:
             outstanding.append(original)
     pairs = []
