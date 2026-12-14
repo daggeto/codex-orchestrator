@@ -12,9 +12,10 @@ interface API {
   register(mode: AssistantMode): () => void; open(key?: string): void; close(): void; toggle(): void;
   renameSession(from: string, to: string): void; removeSession(key: string): void;
   update(key: string, fn: (s: AssistantSession) => AssistantSession): void;
-  send(key: string, text?: string): Promise<void>; execute(key: string, card: ActionCard): Promise<void>; clear(key: string): void;
+  send(key: string, text?: string): Promise<void>; compact(key: string): Promise<void>; execute(key: string, card: ActionCard): Promise<void>; clear(key: string): void;
   busy: string[]; choice: ModelChoice; setChoice(choice: ModelChoice): void; announcement: string;
 }
+const COMPACT_PROMPT = 'Summarize our conversation so far so it can replace the full history. Keep decisions, confirmed facts, open questions, and anything still waiting on me. Write it as a short Markdown summary only, with no proposal and no new findings.';
 const Context = createContext<API | null>(null);
 export function useAssistant() { const value = useContext(Context); if (!value) throw new Error('AssistantProvider is required'); return value; }
 export function AssistantProvider({ children }: { children: ReactNode }) {
@@ -66,6 +67,23 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, error: reason instanceof Error ? reason.message : String(reason) })); }
     finally { if (flights.current.get(target()) === controller) { flights.current.delete(target()); setBusy([...flights.current.keys()]); } turnTargets.current.delete(controller); }
   }
+  /** Replace the transcript with an agent-written summary so later turns send less history. Waiting cards and findings stay. */
+  async function compact(key: string) {
+    const mode = registry.current.get(key) || retained.current.get(key);
+    const session = current.current.sessions[key];
+    if (!mode || !session || flights.current.has(key) || session.messages.length < 2) return;
+    const controller = new AbortController(); turnTargets.current.set(controller, key); flights.current.set(key, controller); setBusy([...flights.current.keys()]);
+    const target = () => turnTargets.current.get(controller) || key;
+    try {
+      const turn = await mode.agent.send({ messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', content: COMPACT_PROMPT }], include: session.include, findings: session.findings, choice }, controller.signal);
+      if (flights.current.get(target()) !== controller) return;
+      const id = crypto.randomUUID();
+      update(target(), s => ({ ...s, error: undefined, messages: [{ id, role: 'assistant', content: `**Earlier conversation (compacted)**\n\n${turn.reply}` }],
+        cards: s.cards.filter(c => ['waiting', 'failed'].includes(c.status)).map(c => ({ ...c, afterMessageId: id })) }));
+      announce({ key: target(), text: 'Conversation compacted.' });
+    } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, error: `compacting failed: ${reason instanceof Error ? reason.message : String(reason)}` })); }
+    finally { if (flights.current.get(target()) === controller) { flights.current.delete(target()); setBusy([...flights.current.keys()]); } turnTargets.current.delete(controller); }
+  }
   function open(key?: string) {
     if (!current.current.open || (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.assistant-panel-body'))) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     key ||= pageSessionKey(pathname, current.current.activeKey, current.current.sessions, registry.current.values());
@@ -109,7 +127,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     finally { locks.current.delete(card.id); }
   }
   const visibleState = panelOnPage(pathname, state.activeKey, state.sessions) ? state : { ...state, open: false };
-  const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, close, toggle, send, execute,
+  const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, close, toggle, send, compact, execute,
     register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); return () => { registry.current.delete(mode.key); }; },
     renameSession(from, to) { const flight = flights.current.get(from); if (flight) { flights.current.delete(from); flights.current.set(to, flight); turnTargets.current.set(flight, to); setBusy([...flights.current.keys()]); } change(s => { const old = s.sessions[from]; if (!old) return s; const sessions = { ...s.sessions, [to]: { ...old, key: to, origin: { ...old.origin, path: old.origin.path.replace(/\/new$/, `/${to.split(':').slice(1).join(':')}`) } } }; delete sessions[from]; return { ...s, sessions, activeKey: s.activeKey === from ? to : s.activeKey }; }); },
     removeSession(key) { flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); change(s => { const sessions = { ...s.sessions }; delete sessions[key]; return { ...s, sessions, activeKey: s.activeKey === key ? null : s.activeKey }; }); },

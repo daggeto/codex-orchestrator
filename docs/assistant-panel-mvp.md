@@ -134,3 +134,13 @@ Manual browser acceptance:
 4. Override `--assistant-width` in devtools to 360, 420 and 640px. Test the sheet at 1279px and the terminal-open breakpoint around 1680px (1600px with terminal must use the sheet). With 40 messages, long Findings and settings open at 884px height, confirm header/chips/tabs/bottom controls remain visible, only the log or Findings scrolls, and nothing overlaps. At about 600px height, confirm body scrolling keeps all content reachable. Confirm docked behavior above the terminal breakpoint too.
 5. Confirm 28px suggestion chips, muted 13px thinking line, static spinner under reduced motion, and action-card title/badge alignment, padding and waiting border without a left accent.
 6. Confirm Esc closes, ⌘J toggles, focus returns to the opener, sheet initially focuses the composer, Enter sends and Shift+Enter inserts a newline. Check General and builder shared chrome; DesignBriefPage chat must remain unchanged.
+
+## Revision 3: workspace chat
+
+A **Chat** button on every workspace page and every task page opens a chat that works directly in that checkout. Investigate and the builders are unchanged and stay read-only.
+
+- Endpoint `POST /api/assistant/workspace` (`src/orchestrator/workspace_assistant.py`). Body: `workspace_id`, optional `task_id` (must belong to the workspace), `messages`, `include` (`workspace`, `task`), `provider`, `model`, `effort`.
+- The CLI runs with the checkout as its working directory. Claude gets `--permission-mode acceptEdits` and file, shell and web tools, and loads the user's normal settings and `CLAUDE.md`, so the user's own deny rules still apply. Codex runs with `--sandbox workspace-write`.
+- The system prompt allows edits and commands on request. It forbids switching branches, rebasing, resetting, merging, pushing or deleting unless the user explicitly asks, and it commits only when asked.
+- The server refuses a turn with 409 while a runtime agent has an active turn inside the checkout, or while another chat turn runs there. Workflow role agents keep their own profiles and sandboxes.
+- Each reply lists files whose git status or contents changed during the turn. Turns time out after 15 minutes. The chat is stateless on the server: the browser resends the conversation each turn.
