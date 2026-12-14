@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode, MutableRefObject } from 'react';
 import type { BuilderMessage, BuilderProposal } from '../types';
-import type { ActionCard, AssistantMode, AssistantSession, ModelChoice } from './types';
+import type { ActionCard, AgentTurn, AssistantMode, AssistantSession, ModelChoice } from './types';
 import { prune, readJson, reconcile, removeStored, STORAGE_KEY, writeJson } from './storage';
 import { request } from './agents';
 import { useLocation } from 'react-router';
@@ -53,18 +53,29 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     if (!mode || !session || flights.current.has(key)) return;
     const messages = text ? [...session.messages, { id: crypto.randomUUID(), role: 'user' as const, content: text }] : session.messages;
     if (messages.at(-1)?.role !== 'user') return;
+    const turnId = crypto.randomUUID();
+    update(key, s => ({ ...s, messages: messages.slice(-100), error: undefined, pendingTurn: mode.agent.resume ? turnId : undefined }));
+    await runTurn(key, signal => mode.agent.send({ messages, include: session.include, findings: session.findings, choice, turnId }, signal));
+  }
+  /** Reattach to a turn the server kept running while the page reloaded. */
+  function resume(key: string) {
+    const mode = registry.current.get(key) || retained.current.get(key);
+    const turnId = current.current.sessions[key]?.pendingTurn;
+    if (!turnId || !mode?.agent.resume || flights.current.has(key)) return;
+    void runTurn(key, signal => mode.agent.resume!(turnId, signal));
+  }
+  async function runTurn(key: string, start: (signal: AbortSignal) => Promise<AgentTurn>) {
     const controller = new AbortController(); turnTargets.current.set(controller, key); flights.current.set(key, controller); setBusy([...flights.current.keys()]);
-    update(key, s => ({ ...s, messages: messages.slice(-100), error: undefined }));
     const target = () => turnTargets.current.get(controller) || key;
     try {
-      const turn = await mode.agent.send({ messages, include: session.include, findings: session.findings, choice }, controller.signal);
+      const turn = await start(controller.signal);
       if (flights.current.get(target()) !== controller) return;
       const id = crypto.randomUUID();
-      update(target(), s => ({ ...s, messages: [...s.messages, { id, role: 'assistant' as const, content: turn.reply }].slice(-100),
+      update(target(), s => ({ ...s, pendingTurn: undefined, messages: [...s.messages, { id, role: 'assistant' as const, content: turn.reply }].slice(-100),
         cards: [...s.cards.map(c => c.status === 'waiting' && turn.cards?.some(n => n.kind === c.kind) ? { ...c, status: 'superseded' as const } : c), ...(turn.cards || []).map(c => ({ ...c, payload: structuredClone(c.payload), afterMessageId: id }))],
         ...(turn.findings != null ? { findings: turn.findings, findingsUpdatedAt: new Date().toISOString(), unseen: true } : {}) }));
       announce({ key: target(), text: `${turn.reply}${turn.cards?.length ? ' Action waiting for your approval.' : ''}` });
-    } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, error: reason instanceof Error ? reason.message : String(reason) })); }
+    } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, pendingTurn: undefined, error: reason instanceof Error ? reason.message : String(reason) })); }
     finally { if (flights.current.get(target()) === controller) { flights.current.delete(target()); setBusy([...flights.current.keys()]); } turnTargets.current.delete(controller); }
   }
   /** Replace the transcript with an agent-written summary so later turns send less history. Waiting cards and findings stay. */
@@ -75,7 +86,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController(); turnTargets.current.set(controller, key); flights.current.set(key, controller); setBusy([...flights.current.keys()]);
     const target = () => turnTargets.current.get(controller) || key;
     try {
-      const turn = await mode.agent.send({ messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', content: COMPACT_PROMPT }], include: session.include, findings: session.findings, choice }, controller.signal);
+      const turn = await mode.agent.send({ messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', content: COMPACT_PROMPT }], include: session.include, findings: session.findings, choice, turnId: crypto.randomUUID() }, controller.signal);
       if (flights.current.get(target()) !== controller) return;
       const id = crypto.randomUUID();
       update(target(), s => ({ ...s, error: undefined, messages: [{ id, role: 'assistant', content: `**Earlier conversation (compacted)**\n\n${turn.reply}` }],
@@ -128,10 +139,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   }
   const visibleState = panelOnPage(pathname, state.activeKey, state.sessions) ? state : { ...state, open: false };
   const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, close, toggle, send, compact, execute,
-    register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); return () => { registry.current.delete(mode.key); }; },
+    register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); resume(mode.key); return () => { registry.current.delete(mode.key); }; },
     renameSession(from, to) { const flight = flights.current.get(from); if (flight) { flights.current.delete(from); flights.current.set(to, flight); turnTargets.current.set(flight, to); setBusy([...flights.current.keys()]); } change(s => { const old = s.sessions[from]; if (!old) return s; const sessions = { ...s.sessions, [to]: { ...old, key: to, origin: { ...old.origin, path: old.origin.path.replace(/\/new$/, `/${to.split(':').slice(1).join(':')}`) } } }; delete sessions[from]; return { ...s, sessions, activeKey: s.activeKey === from ? to : s.activeKey }; }); },
     removeSession(key) { flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); change(s => { const sessions = { ...s.sessions }; delete sessions[key]; return { ...s, sessions, activeKey: s.activeKey === key ? null : s.activeKey }; }); },
-    clear(key) { const mode = registry.current.get(key) || retained.current.get(key); if (mode?.beforeClear && !mode.beforeClear()) return; flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); removeStored(`assistant-draft:${key}`); update(key, s => ({ ...s, clearVersion: (s.clearVersion || 0) + 1, messages: [], cards: [], findings: '', error: undefined, unseen: false })); mode?.onClear?.(); }
+    clear(key) { const mode = registry.current.get(key) || retained.current.get(key); if (mode?.beforeClear && !mode.beforeClear()) return; flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); removeStored(`assistant-draft:${key}`); update(key, s => ({ ...s, clearVersion: (s.clearVersion || 0) + 1, messages: [], cards: [], findings: '', error: undefined, pendingTurn: undefined, unseen: false })); mode?.onClear?.(); }
   };
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

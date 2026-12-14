@@ -1,4 +1,5 @@
 """Workspace chat contracts. CLI execution is mocked."""
+import asyncio
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,3 +53,21 @@ class WorkspaceChatTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(wa, '_run', AsyncMock(return_value=(0, '{"result": "ok"}', ''))) as run:
             self.assertEqual(await wa.chat(orch_for(self.path), BODY), {'reply': 'ok', 'changed_files': []})
         self.assertEqual(run.call_args.args[1], self.path)
+
+    async def test_turn_survives_disconnect_and_can_be_reattached(self):
+        release = asyncio.Event()
+
+        async def slow_run(*args):
+            await release.wait()
+            return 0, '{"result": "late"}', ''
+        with patch.object(wa, '_run', slow_run):
+            first = asyncio.create_task(wa.chat(orch_for(self.path), {**BODY, 'turn_id': 't1'}))
+            await asyncio.sleep(0)
+            first.cancel()  # The browser reloaded mid-turn.
+            self.assertEqual(await wa.wait_turn('t1', 0.01), {'status': 'running'})
+            with self.assertRaises(wa.WorkspaceBusy):
+                await wa.chat(orch_for(self.path), {**BODY, 'turn_id': 't2'})
+            release.set()
+            self.assertEqual(await wa.wait_turn('t1', 1), {'reply': 'late', 'changed_files': []})
+        with self.assertRaises(LookupError):
+            await wa.wait_turn('unknown', 0)

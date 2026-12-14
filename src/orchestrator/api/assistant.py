@@ -22,8 +22,12 @@ async def _answer(handler, request):
     body = await _body(request)
     if isinstance(body, web.Response):
         return body
+    return await _respond(handler(request.app["orch"], body))
+
+
+async def _respond(pending):
     try:
-        return web.json_response(await handler(request.app["orch"], body))
+        return web.json_response(await pending)
     except ValueError as exc:
         return web.json_response({"error": str(exc)}, status=400)
     except LookupError as exc:
@@ -42,6 +46,12 @@ async def workspace_chat(request):
     return await _answer(workspace_assistant.chat, request)
 
 
+async def workspace_turn(request):
+    """Reattach to a workspace chat turn after a reload; long-polls while it runs."""
+    return await _respond(workspace_assistant.wait_turn(request.match_info["turn_id"], 25))
+
+
 def register(app):
     app.router.add_post("/api/assistant/investigate", assistant)
     app.router.add_post("/api/assistant/workspace", workspace_chat)
+    app.router.add_get("/api/assistant/workspace/turns/{turn_id}", workspace_turn)

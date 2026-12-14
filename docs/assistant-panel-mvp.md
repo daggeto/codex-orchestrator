@@ -139,8 +139,9 @@ Manual browser acceptance:
 
 A **Chat** button on every workspace page and every task page opens a chat that works directly in that checkout. Investigate and the builders are unchanged and stay read-only.
 
-- Endpoint `POST /api/assistant/workspace` (`src/orchestrator/workspace_assistant.py`). Body: `workspace_id`, optional `task_id` (must belong to the workspace), `messages`, `include` (`workspace`, `task`), `provider`, `model`, `effort`.
+- Endpoint `POST /api/assistant/workspace` (`src/orchestrator/workspace_assistant.py`). Body: `workspace_id`, optional `task_id` (must belong to the workspace), `messages`, `include` (`workspace`, `task`), `provider`, `model`, `effort`, optional `turn_id`.
 - The CLI runs with the checkout as its working directory. Claude gets `--permission-mode acceptEdits` and file, shell and web tools, and loads the user's normal settings and `CLAUDE.md`, so the user's own deny rules still apply. Codex runs with `--sandbox workspace-write`.
 - The system prompt allows edits and commands on request. It forbids switching branches, rebasing, resetting, merging, pushing or deleting unless the user explicitly asks, and it commits only when asked.
 - The server refuses a turn with 409 while a runtime agent has an active turn inside the checkout, or while another chat turn runs there. Workflow role agents keep their own profiles and sandboxes.
 - Each reply lists files whose git status or contents changed during the turn. Turns time out after 15 minutes. The chat is stateless on the server: the browser resends the conversation each turn.
+- Turns survive a page reload. The browser saves the pending `turn_id` with the session, and the server keeps the turn running after the request disconnects and holds its result for an hour. After a reload the panel reattaches through `GET /api/assistant/workspace/turns/{turn_id}` (long-polls 25 seconds per request) and shows the reply. A turn lost to a server restart reports a 404 with a Resend option.

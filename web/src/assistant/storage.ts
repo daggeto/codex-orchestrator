@@ -26,5 +26,5 @@ export function prune(sessions: Record<string, AssistantSession>) {
   return Object.fromEntries(Object.values(sessions).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20).map(s => [s.key, { ...s, messages: s.messages.slice(-100) }]));
 }
 export function reconcile(s: AssistantSession): AssistantSession {
-  return { ...s, cards: s.cards.map(c => c.status === 'running' ? { ...c, status: 'failed', error: 'Interrupted before it finished. Retry is safe.' } : c), error: s.messages.at(-1)?.role === 'user' ? 'the page reloaded before a reply arrived' : s.error };
+  return { ...s, cards: s.cards.map(c => c.status === 'running' ? { ...c, status: 'failed', error: 'Interrupted before it finished. Retry is safe.' } : c), error: s.messages.at(-1)?.role === 'user' && !s.pendingTurn ? 'the page reloaded before a reply arrived' : s.error };
 }

@@ -8,6 +8,10 @@ Workflow role agents are unaffected: they keep their own profiles and sandboxes.
 Each turn is one headless CLI run that gets the whole conversation, so the chat
 is stateless on the server. A turn is refused while a pipeline agent is working
 in the same checkout, and only one chat turn runs per workspace at a time.
+
+Turns run as background tasks keyed by a client-chosen turn id, so a page reload
+does not orphan them: the browser reattaches with ``wait_turn`` and still gets
+the reply. Finished turns are kept in memory for ``KEEP_SECONDS``.
 """
 from __future__ import annotations
 
@@ -16,6 +20,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +31,9 @@ TIMEOUT_SECONDS = 900
 INCLUDE = {'workspace', 'task'}
 CLAUDE_TOOLS = 'Read,Grep,Glob,LS,Edit,MultiEdit,Write,NotebookEdit,Bash,WebFetch,WebSearch,TodoWrite'
 
+KEEP_SECONDS = 3600
 _locks: dict[str, asyncio.Lock] = {}
+_turns: dict[str, tuple[asyncio.Task, list[float]]] = {}
 
 
 class WorkspaceBusy(Exception):
@@ -136,7 +143,38 @@ def command(provider: str, model: str | None, effort: str | None, system: str, p
     raise AssistantError(f"The workspace chat does not support provider '{provider}' yet")
 
 
+def _prune() -> None:
+    now = time.monotonic()
+    for turn_id, (task, finished) in list(_turns.items()):
+        if task.done() and finished and now - finished[0] > KEEP_SECONDS:
+            del _turns[turn_id]
+
+
+def _turn_id(body: dict[str, Any]) -> str | None:
+    turn_id = body.get('turn_id')
+    if turn_id is not None and (not isinstance(turn_id, str) or not 0 < len(turn_id) <= 100):
+        raise ValueError('turn_id must be a short string')
+    return turn_id
+
+
+async def wait_turn(turn_id: str, timeout: float) -> dict[str, Any]:
+    """Reattach to a turn: its result, its error, or ``{'status': 'running'}`` after ``timeout``."""
+    _prune()
+    entry = _turns.get(turn_id)
+    if not entry:
+        raise LookupError('This chat turn is no longer on the server, probably because it restarted. Resend to try again.')
+    task = entry[0]
+    await asyncio.wait({task}, timeout=timeout)
+    if not task.done():
+        return {'status': 'running'}
+    return task.result()
+
+
 async def chat(orch, body: dict[str, Any]) -> dict[str, Any]:
+    _prune()
+    turn_id = _turn_id(body)
+    if turn_id and turn_id in _turns:
+        return await asyncio.shield(_turns[turn_id][0])
     messages = _clean_messages(body.get('messages'))
     include = body.get('include', sorted(INCLUDE))
     if not isinstance(include, list) or any(i not in INCLUDE for i in include):
@@ -166,11 +204,26 @@ async def chat(orch, body: dict[str, Any]) -> dict[str, Any]:
     lock = _locks.setdefault(os.path.realpath(path), asyncio.Lock())
     if lock.locked():
         raise WorkspaceBusy('Another chat turn is already working in this checkout. Wait for it to finish.')
-    async with lock:
+    await lock.acquire()
+    try:
         agents = await busy_agents(orch, path)
         if agents:
             raise WorkspaceBusy(f"{', '.join(agents)} is working in this checkout right now. "
                                 'Wait for it to finish or cancel the task, then try again.')
+    except BaseException:
+        lock.release()
+        raise
+    finished: list[float] = []
+    turn = asyncio.create_task(_turn(orch, workspace, task, include, messages, provider, body, lock, finished))
+    if turn_id:
+        _turns[turn_id] = (turn, finished)
+    # The turn keeps running if the browser disconnects, so a reload can reattach to it.
+    return await asyncio.shield(turn)
+
+
+async def _turn(orch, workspace, task, include, messages, provider, body, lock, finished) -> dict[str, Any]:
+    path = workspace['path']
+    try:
         system = system_prompt(workspace)
         prompt = transcript(await build_context(orch, workspace, task, include), messages)
         before = await snapshot(path)
@@ -186,4 +239,7 @@ async def chat(orch, body: dict[str, Any]) -> dict[str, Any]:
                 raise AssistantError(f'The chat did not finish within {TIMEOUT_SECONDS // 60} minutes') from None
             reply = _reply_text(provider, code, stdout, stderr, out)
         files = changed(before, await snapshot(path))
-    return {'reply': reply or 'Done.', 'changed_files': files}
+        return {'reply': reply or 'Done.', 'changed_files': files}
+    finally:
+        lock.release()
+        finished.append(time.monotonic())
