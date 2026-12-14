@@ -44,7 +44,7 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((role.backend, role.sandbox, role.approval_policy), ('codex', 'read-only', 'never'))
         self.assertIn('senior-ux-designer', specialist_steps_fixture().required_roles)
         prompt = build_system_prompt(role.name, role.system_prompt)
-        for requirement in ('keyboard', 'permission', 'destructive', 'file and line', 'source alone'):
+        for requirement in ('keyboard', 'actions are unavailable', 'recovery states', 'file:line evidence', 'outstanding validation', 'read-only'):
             self.assertIn(requirement, prompt)
 
     async def test_revision_returns_directly_to_code_review_with_both_plans(self):

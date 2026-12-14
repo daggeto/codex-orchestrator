@@ -12,7 +12,7 @@ from orchestrator.workflows.feedback import feedback_analysis_workflow
 from orchestrator.workflows.scope import scope_options_workflow
 from orchestrator.workflows.engine import Workflow, continuation_checkpoint
 from orchestrator.workflows.graph import GraphError, compile_graph, parse_graph
-from orchestrator.workflows.step_types import build_steps
+from orchestrator.workflows.step_types import build_steps, serialize_step, STEP_TYPES
 
 
 def profiles(seed):
@@ -27,6 +27,23 @@ def compile_seed(seed):
 
 
 class SeedParityTests(unittest.TestCase):
+    def test_instruction_metadata_preserves_type_ids_for_top_level_and_embedded_steps(self):
+        from orchestrator.workflows.steps import AssignStep, ReviewStep, ParallelStep
+        from orchestrator.workflows.ux_contract import UXApplicabilityStep
+        assignment = AssignStep('assign', role='implementer', message_template='Implement')
+        review = ReviewStep('review', role='reviewer', review_template='Review')
+        applicability = UXApplicabilityStep()
+        for step, expected in ((assignment, 'assign'), (review, 'review'),
+                               (applicability, 'ux-applicability')):
+            with self.subTest(step=expected):
+                serialized = serialize_step(step, {})
+                self.assertEqual(serialized['step'], expected)
+                self.assertIn(serialized['step'], STEP_TYPES)
+        parallel = serialize_step(ParallelStep('parallel', sub_steps=[assignment, review]), {})
+        self.assertEqual(parallel['step'], 'parallel')
+        self.assertEqual([child['$step']['step'] for child in parallel['args']['sub_steps']], ['assign', 'review'])
+        self.assertIn('message_template', serialize_step(applicability, {})['attrs'])
+
     def test_all_nine_factories_keep_their_contract(self):
         factories = [builtins.small_change_workflow, builtins.ui_small_workflow,
                      builtins.backend_feature_workflow, builtins.bugfix_workflow,

@@ -89,9 +89,9 @@ def serialize_step(step, top):
     attrs = {key: value for key, value in vars(step).items()
              if not hasattr(rebuilt, key) or _describe(value) != _describe(getattr(rebuilt, key))}
     # Preserve constructor-owned instructions for the read-only inspector too.
-    for key in ('message_template', 'review_template'):
-        if hasattr(step, key) and key not in args:
-            attrs[key] = getattr(step, key)
+    for field in ('message_template', 'review_template'):
+        if hasattr(step, field) and field not in args:
+            attrs[field] = getattr(step, field)
 
     def encode(value):
         if isinstance(value, Step):

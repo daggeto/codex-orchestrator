@@ -259,3 +259,52 @@ approval QA must run the full Python suite once from the newly exported commit,
 retain the printed source origin and final exit status, and use permitted local
 socket operations. Frontend QA previously passed 180 tests and typecheck at
 c7e090f; it is separate evidence. All browser acceptance gates remain pending.
+
+
+## QA repair revision 5
+
+Recovered the complete loopback-capable retry from persisted task event 333918
+read-only, saving it at
+`/private/tmp/workflow-migration-python-qa-5d2c3b3-retry.log`. The run printed the
+expected export import origin and ended with 367 tests, 6 failures, 46 errors.
+No test command ran during this repair stage.
+
+F1 root-cause dispositions:
+
+- Serializer / AC1, AC3–5, AC10, AC14, AC16–18: the instruction metadata loop in
+  serialize_step reused the variable holding the whitelist type id. After that
+  loop every serialized type was review_template, including embedded research
+  children. Renamed the metadata loop variable. This resolves the supported cause
+  of 22 unknown-type errors, 12 missing-runnable-workflow errors and the missing-QA
+  assertion failure. Added a focused type-id/embedded-step regression while
+  retaining complete factory-signature, catalog, save and continuation coverage.
+  Constructors, step order, settings and seeding ownership are unchanged.
+- Fake Docker CLI: its logs handler checked all arguments for -f, which always
+  includes Compose's configuration-file flag. Finite log-tail commands therefore
+  slept like follow mode, causing five timeouts. The fixture now checks only
+  flags following logs. Existing lifecycle, log, cleanup and timeout assertions
+  are retained, and the production runner is unchanged.
+- Retry fixture / AC12–15: replaced the incomplete workflow SimpleNamespace with
+  a real Workflow containing its implementer assignment. This supplies design_input
+  and the full workflow contract, resolving the seven supported missing-property
+  errors and their downstream zero-task-count assertion. Identity, path-spelling,
+  duplicate acceptance and task-count assertions are unchanged.
+- Recovery / AC12, AC15: updated the two obsolete generic refusal expectations
+  to the approved named missing-workflow error and the distinct no-longer-stopped
+  error. Presentation and acceptance must still agree exactly for every refusal.
+- UX role fixture: prompt assertions now use the shipped role's current concepts:
+  keyboard access, unavailable actions, recovery states, file:line evidence,
+  outstanding validation and read-only ownership. No role instructions changed.
+- Preview security fixture: percent-encoded traversal segments now reach the
+  intended file endpoint rather than being normalized by the HTTP client to a
+  different route. The exact 404 body and no-store requirements remain intact;
+  the server's traversal rejection and response contracts are unchanged.
+
+All six reported assertion failures and all 46 errors have a source-supported
+repair disposition above; this is not a claim that the suite now passes. No new
+UX or technical-plan deviation was introduced. The seven unrelated working edits
+remain excluded. After source approval QA owns the next full Python pass against
+this commit's clean export with permitted loopback sockets, retaining the import
+origin and final exit status. Frontend source is unchanged; the reported 180 web
+tests and typecheck pass are prior QA evidence. Browser acceptance remains a
+separate pending gate under the original criteria and prior repair handoffs.

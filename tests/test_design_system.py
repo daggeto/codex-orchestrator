@@ -222,10 +222,12 @@ class DesignSystemFilesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Main', await response.text())
 
     async def test_missing_and_unsafe_files(self):
+        # Encode dot segments so the client sends them to this endpoint instead
+        # of resolving the URL to a different route before the request.
         cases = [
             ('missing.html', 'wt', 'repo'), ('preview.html', 'unknown', 'repo'),
             ('preview.html', 'other-wt', 'repo'), ('preview.html', 'wt', 'other'),
-            ('..%2F..%2Fsecret.html', 'wt', 'repo'), ('project/../../secret.html', 'wt', 'repo'),
+            ('..%2F..%2Fsecret.html', 'wt', 'repo'), ('project/%2e%2e/%2e%2e/secret.html', 'wt', 'repo'),
             ('%2Fetc%2Fpasswd', 'wt', 'repo'), ('%5Cetc%5Cpasswd', 'wt', 'repo'),
             ('bad%00.html', 'wt', 'repo'), ('escape.html', 'wt', 'repo'),
             ('alias.html', 'wt', 'repo'), ('secret.py', 'wt', 'repo'),

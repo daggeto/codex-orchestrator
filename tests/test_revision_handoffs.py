@@ -15,6 +15,7 @@ from orchestrator.workflows.merge_request import (
 )
 from builtin_graph_fixtures import specialist_steps_fixture
 from orchestrator.workflows.steps import AssignStep, ReviewStep, task_snapshot
+from orchestrator.workflows.engine import Workflow
 
 
 class WorktreeTests(unittest.IsolatedAsyncioTestCase):
@@ -257,8 +258,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         await self.store.register_project(str(self.directory))
         await self.store.write("INSERT INTO repositories VALUES ('repo','Repo',?,'git',1,'now','now')", (str(self.directory),))
         await self.store.write("INSERT INTO workspaces VALUES ('main','repo','main',?,'main','sha','active','now','now')", (str(self.directory),))
-        self.orch.workflows = {'feature': SimpleNamespace(name='feature', publication_policy='optional',
-                                                        required_roles=['implementer'], role_overrides={})}
+        self.orch.workflows = {'feature': Workflow(name='feature', publication_policy='optional',
+            steps=[AssignStep('implement', role='implementer', message_template='Implement')])}
         self.orch.roles = {'implementer': RoleConfig(name='implementer')}
         self.orch.workspaces.register = AsyncMock()
         self.orch.tasks.execute = AsyncMock()
