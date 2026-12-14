@@ -166,13 +166,13 @@ def _command(provider: str, model: str | None, effort: str | None, system: str, 
     raise AssistantError(f"The assistant does not support provider '{provider}' yet")
 
 
-async def _run(cmd: list[str], cwd: str) -> tuple[int, str, str]:
+async def _run(cmd: list[str], cwd: str, timeout: float = TIMEOUT_SECONDS) -> tuple[int, str, str]:
     proc = await asyncio.create_subprocess_exec(
         *cmd, cwd=cwd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE, start_new_session=True,
         env={**os.environ, "NO_COLOR": "1"})
     try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), TIMEOUT_SECONDS)
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout)
     except (asyncio.TimeoutError, asyncio.CancelledError):
         proc.kill()
         await proc.wait()
