@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from orchestrator.workflows.steps import AssignStep, Step, StepResult
 from orchestrator.workflows.merge_request import _run
+from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
 from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS, source_revision_failure
 
 DEFER_CHECKS = (
@@ -124,6 +125,7 @@ class FinalValidationStep(Step):
                     'UX plan: {ux_assessment}\nArchitecture plan: {plan}\n'
                     'Reviewer findings: {review_text}\n'
                     'Validation results: {validation_report}' + DEFER_CHECKS
+                    + '\n\n' + SCOPE_PROPOSAL_INSTRUCTIONS
                 )), *reviews]
 
     async def execute(self, ctx):
@@ -370,12 +372,13 @@ class FinalValidationStep(Step):
                     thread_key=f'validation-repair:{attempt_id}',
                 ))
                 v.update(repair.output)
+                # Escalation outranks the UX gate failure it triggers; stop for a scope choice.
+                if 'SCOPE_ESCALATION' in str(repair.output.get('implementation', '')):
+                    return await stop('scope', 'Validation repair requires a scope decision.',
+                                      ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
                 if not repair.success:
                     return await stop('repair', repair.error or 'The implementer could not complete the repair.',
                                       ['Inspect the implementer response, resolve its blocker, then choose Continue.'], checks)
-                if 'SCOPE_ESCALATION' in v.get('implementation', ''):
-                    return await stop('scope', 'Validation repair requires a scope decision.',
-                                      ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
                 if await identity() == head:
                     return await stop('no_progress', 'The repair produced no new committed changes.',
                                       ['Inspect the implementer response and failing checks; provide a concrete repair before continuing.'], checks)
@@ -416,8 +419,11 @@ class FinalValidationStep(Step):
                             ),
                         ))
                         v.update(revised.output)
-                        if not revised.success or 'SCOPE_ESCALATION' in v.get('implementation', ''):
-                            return await stop('review', revised.error or 'Source revision requires a scope decision.',
+                        if 'SCOPE_ESCALATION' in str(revised.output.get('implementation', '')):
+                            return await stop('scope', 'Validation source revision requires a scope decision.',
+                                              ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
+                        if not revised.success:
+                            return await stop('review', revised.error or 'The source revision failed.',
                                               ['Inspect the implementer report and resolve its blocker before continuing.'], checks)
                 await ctx.persist()
             return await stop('repair_limit', 'Validation exhausted its bounded QA passes.',

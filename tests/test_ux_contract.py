@@ -212,6 +212,18 @@ class UXScopeAndConsultationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.output['ux_contract']['artifacts'][0]['outcome'], 'blocked')
         self.assertNotIn('active_plan_id', {k: v for k, v in result.output['ux_contract'].items() if v})
 
+    async def test_implementation_escalation_without_split_keeps_report_as_scope_stop(self):
+        await self.exempt()
+        step = SimpleNamespace(step_id='validation-repair', output_key='implementation', role='implementer')
+        aid = await begin_attempt(self.ctx, step, 'implementation_mapping')
+        text = 'The failing suites are outside this task scope.\nSCOPE_ESCALATION'
+        result = await finish_attempt(self.ctx, step, 'implementation_mapping', aid,
+                                      StepResult(True, {'implementation': text}))
+        self.assertFalse(result.success)
+        self.assertEqual(result.output['implementation'], text)
+        self.assertEqual(result.output['scope_suggestions'], [])
+        self.assertIn('structured task split', result.output['scope_suggestions_error'])
+
     async def test_incomplete_consultation_does_not_set_repeat_protection(self):
         await self.exempt()
         step = SimpleNamespace(step_id='ux-consult', output_key='ux_consultation')

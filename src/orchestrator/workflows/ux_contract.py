@@ -431,7 +431,14 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
             raise ValueError(result.error or 'Assignment unavailable')
         if kind == 'implementation_mapping' and re.search(r'(?m)^SCOPE_ESCALATION\s*$', result.output[step.output_key]):
             from orchestrator.workflows.scope import extract_proposals
-            result.output['scope_suggestions'] = extract_proposals(result.output[step.output_key], ctx.variables['_ux_workflow'])
+            # A valid escalation without a usable split is still a scope stop;
+            # keep the report and the reason instead of failing the step.
+            result.output['scope_suggestions'] = []
+            result.output['scope_suggestions_error'] = ''
+            try:
+                result.output['scope_suggestions'] = extract_proposals(result.output[step.output_key], ctx.variables['_ux_workflow'])
+            except (ValueError, TypeError) as exc:
+                result.output['scope_suggestions_error'] = str(exc)
             raise ValueError('Implementation raised a scope decision; preserve its report and choose a workflow')
         record = parse_ux_record(result.output[step.output_key], {'plan', 'applicability'} if kind == 'plan' else kind)
         attempt['record'] = record
