@@ -145,3 +145,21 @@ Revision validation: source inspection only. Added tests are unexecuted; QA owns
 tests/typecheck/lint. Browser acceptance remains pending and must include old-run
 progress after delete/recreate and applying compatible/incompatible assistant
 proposals (including saved cards and profiles), alongside the original UX gates.
+
+
+## Review revision 2
+
+F4 / AC5, UX5–6: fixed assistant application now merges proposed coordinates
+into the current local layout, independently of the stored structural baseline.
+Empty or omitted positions from a description-only response without draft context
+preserve all local card coordinates; partial positions change only the supplied
+axis. Application then runs the existing automatic layout, which now fills either
+missing axis while retaining supplied coordinates. Fixed structure validation and
+profile-creation guards remain in place. Added unexecuted coverage for fresh-seed
+responses without draft context, multiple cards, unsaved local positions and
+omitted/empty/partial coordinates. No approved scope or editing-policy deviations.
+
+Validation for this revision is source inspection only. No tests, typecheck, lint,
+builds or browser checks ran. QA owns automated checks; browser acceptance must
+include a fresh fixed workflow, moved cards, removal of assistant draft context,
+and application of a description-only proposal without collapsing the layout.

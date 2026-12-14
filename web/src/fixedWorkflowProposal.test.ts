@@ -58,4 +58,29 @@ describe('fixed workflow assistant application', () => {
     next.workflow!.settings = { publication_policy: 'none', template: 'small-change', format: 1 };
     expect(fixedWorkflowProposal(current, next).settings).toBe(current.settings);
   });
+
+  it('preserves local layout for a description-only proposal without draft context on a fresh seed', () => {
+    const seed = structuredClone(current);
+    seed.nodes.push({ ...structuredClone(seed.nodes[0]), id: 'verify', label: 'Verify' });
+    seed.nodes.forEach(node => { node.position = {}; });
+    // The editor lays out the seed and permits dragging without saving it.
+    const layout = structuredClone(seed);
+    layout.nodes[0].position = { x: 120, y: 80 };
+    layout.nodes[1].position = { x: 440, y: 160 };
+    const response = { workflow: structuredClone(seed), profiles: [] };
+    response.workflow.description = 'Description changed without draft context';
+    const result = fixedWorkflowProposal(seed, response, layout);
+    expect(result.description).toBe(response.workflow.description);
+    expect(result.nodes.map(node => node.position)).toEqual(layout.nodes.map(node => node.position));
+    expect(result.nodes[0].position).not.toEqual(result.nodes[1].position);
+    expect(seed.nodes.map(node => node.position)).toEqual([{}, {}]);
+  });
+
+  it.each([undefined, {}, { x: 0 }, { y: 0 }])('merges omitted or partial coordinates into the current layout: %j', position => {
+    const next = proposal();
+    next.workflow!.nodes[0].position = position;
+    const result = fixedWorkflowProposal(current, next);
+    expect(result.nodes[0].position).toEqual({ ...current.nodes[0].position, ...position });
+  });
+
 });

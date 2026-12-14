@@ -93,7 +93,13 @@ function autoLayout(def: GraphDefinition, force = false): GraphDefinition {
     rows.set(col, row + 1);
     positions.set(node.id, { x: PAD + col * COL, y: PAD + row * ROW });
   }
-  return { ...def, nodes: def.nodes.map(node => ({ ...node, position: force || node.position?.x === undefined ? positions.get(node.id) : node.position })) };
+  return { ...def, nodes: def.nodes.map(node => {
+    const generated = positions.get(node.id)!;
+    return { ...node, position: {
+      x: force ? generated.x : node.position?.x ?? generated.x,
+      y: force ? generated.y : node.position?.y ?? generated.y,
+    } };
+  }) };
 }
 
 function edgeGeometry(edge: GraphEdge, from: Point, to: Point) {
@@ -282,8 +288,8 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   }
   async function applyProposal(proposal: BuilderProposal) {
     if (fixed) {
-      const next = fixedWorkflowProposal(baseline, proposal);
-      setDraft(next);
+      const next = fixedWorkflowProposal(baseline, proposal, draft);
+      setDraft(autoLayout(next));
       setSelected(null); setPreviews(null);
       return;
     }

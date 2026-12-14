@@ -13,7 +13,7 @@ function structure(definition: GraphDefinition) {
 }
 
 /** Validate before any profile creation or draft mutation, including saved cards. */
-export function fixedWorkflowProposal(current: GraphDefinition, proposal: BuilderProposal): GraphDefinition {
+export function fixedWorkflowProposal(current: GraphDefinition, proposal: BuilderProposal, layout: GraphDefinition = current): GraphDefinition {
   const next = proposal.workflow;
   if (proposal.profiles?.length || !next || !Array.isArray(next.nodes)
       || JSON.stringify(structure(current)) !== JSON.stringify(structure(next))) {
@@ -26,5 +26,8 @@ export function fixedWorkflowProposal(current: GraphDefinition, proposal: Builde
     throw new Error('The proposed description, step limit or card positions are invalid.');
   }
   return { ...current, description: next.description, max_iterations: next.max_iterations,
-    nodes: current.nodes.map((node, index) => ({ ...node, position: next.nodes[index].position ?? node.position })) };
+    nodes: current.nodes.map((node, index) => ({ ...node, position: {
+      ...(layout.nodes.find(item => item.id === node.id)?.position ?? node.position),
+      ...next.nodes[index].position,
+    } })) };
 }
