@@ -381,14 +381,20 @@ class CodexAgent(Agent):
 
         if is_approval:
             decision = self._resolve_approval(req)
-            response = {"id": req.id, "result": {"decision": decision}}
-            await self._send_raw(response)
-
             event = StreamEvent(
                 method=req.method,
                 params={**req.params, "_decision": decision},
                 request_id=req.id,
             )
+            if req.method == "item/commandExecution/requestApproval":
+                # The observed thread stream owns task-event persistence. Queue
+                # the request and decision before unblocking the command, so its
+                # completion cannot overtake the approval evidence.
+                queue = self._event_queues.get(event.thread_id)
+                if queue is not None:
+                    await queue.put(event)
+            response = {"id": req.id, "result": {"decision": decision}}
+            await self._send_raw(response)
             try:
                 self._global_events.put_nowait(event)
             except asyncio.QueueFull:

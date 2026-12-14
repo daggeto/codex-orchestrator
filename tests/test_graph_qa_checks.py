@@ -1,6 +1,7 @@
 """QA passes own their conversations and permission evidence, including on Continue."""
 from copy import deepcopy
 from dataclasses import asdict
+import asyncio
 import json
 from pathlib import Path
 import tempfile
@@ -8,10 +9,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
+from orchestrator.agents.base import ThreadInfo
+from orchestrator.agents.codex import CodexAgent
+from orchestrator.protocol.events import StreamEvent
+from orchestrator.protocol.jsonrpc import JSONRPCRequest
 from orchestrator.recovery import WorkflowRecovery
 from orchestrator.recovery_actions import recover_step
 from orchestrator.roles.loader import RoleConfig, load_all_roles
-from orchestrator.state.store import StateStore
+from orchestrator.state.store import AgentRecord, StateStore
 from orchestrator.tasks import TaskService
 from orchestrator.workflow_defs import WorkflowDefService
 from orchestrator.workflows.engine import Workflow, WorkflowContext, continuation_checkpoint
@@ -81,9 +86,9 @@ class PermissionEvidenceTests(unittest.TestCase):
 
 
 class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
-    def context(self, status='done', events=None, role='qa'):
+    def context(self, status='done', events=None, role='qa', summary=None):
         text = '```orchestrator-result\n' + json.dumps({
-            'status': status, 'summary': 'Sandbox permission restriction' if status == 'blocked' else 'Checks passed',
+            'status': status, 'summary': summary or ('Sandbox permission restriction' if status == 'blocked' else 'Checks passed'),
             'outputs': {}, 'findings': [], 'artifacts': {}, 'questions': [], 'next': None}) + '\n```'
         agent = SimpleNamespace(role=RoleConfig(name=role),
             send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text=text, token_usage={})),
@@ -141,6 +146,86 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.output['qa_permission_stop']['verified'])
         self.assertEqual(result.output['qa_permission_stop']['evidence']['commands'][0]['retry'], 43)
 
+    async def test_permission_wording_and_saved_restrictions_cannot_bypass_verification(self):
+        cases = [
+            ('Insufficient permissions to bind sockets', []),
+            ('Permission to bind sockets was denied', []),
+            ('Checks could not finish', [command(41, 'original')]),
+        ]
+        for summary, events in cases:
+            with self.subTest(summary=summary):
+                ctx, agent = self.context('blocked', events, summary=summary)
+                result = await checks_step().execute(ctx)
+                self.assertFalse(result.success)
+                self.assertIn('QA did not attempt the permitted retry', result.error)
+                self.assertIn('Continue', result.error)
+                self.assertFalse(result.output['qa_permission_stop']['verified'])
+                self.assertEqual(agent.send_message.await_count, 1)
+
+    async def test_saved_permission_wording_is_a_restriction_even_with_a_vague_report(self):
+        for output in ('Insufficient permissions to bind sockets', 'Permission to bind sockets was denied'):
+            with self.subTest(output=output):
+                events = [command(41, 'original'), approval(42), command(43, 'retry')]
+                for event in (events[0], events[2]):
+                    event['payload']['item']['aggregatedOutput'] = output
+                ctx, _ = self.context('blocked', events, summary='Checks could not finish')
+                result = await checks_step().execute(ctx)
+                self.assertTrue(result.output['qa_permission_stop']['verified'])
+
+    async def test_saved_recovery_with_empty_failure_output_retains_deterministic_stop(self):
+        ctx, _ = self.context('blocked', [command(41, 'original')])
+        failed_pass = await checks_step().execute(ctx)
+        ctx.variables.update(failed_pass.output)
+        # TaskService reconstructs a failure from the saved checkpoint and incident.
+        reconstructed = StepResult(False, error='Saved incident summary')
+        service = SimpleNamespace(assess=AsyncMock())
+        with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock()) as snapshot:
+            result = await recover_step(service, ctx, Workflow(name='custom'), checks_step(), reconstructed)
+        self.assertFalse(result.success)
+        self.assertIn('QA did not attempt the permitted retry', result.error)
+        self.assertIn('Continue', result.error)
+        self.assertEqual(result.output['qa_permission_stop'], failed_pass.output['qa_permission_stop'])
+        snapshot.assert_not_awaited()
+        self.assertEqual(service.assess.await_args.args[3]['boundary'], 'graph_checks')
+        self.assertNotIn('allow_repair', service.assess.await_args.kwargs)
+
+    async def test_saved_stop_cannot_guard_a_different_step(self):
+        ctx, _ = self.context('blocked', [command(41, 'original')])
+        failed_pass = await checks_step().execute(ctx)
+        ctx.variables.update(failed_pass.output)
+        other = checks_step()
+        other.step_id = 'other-checks'
+        ctx.store.one = AsyncMock(return_value={'attempts': 2})
+        service = SimpleNamespace(assess=AsyncMock(return_value={'incident_id': 'incident'}))
+        with patch('orchestrator.recovery_actions.task_snapshot', AsyncMock(return_value='snapshot')):
+            await recover_step(service, ctx, Workflow(name='custom'), other, StepResult(False, error='Other failure'))
+        self.assertEqual(service.assess.await_args.args[3]['boundary'], 'step_failure')
+        self.assertNotIn('qa_permission_stop', service.assess.await_args.args[3])
+
+    async def test_fresh_pass_clears_and_persists_old_stop_before_even_an_early_failure(self):
+        ctx, _ = self.context('blocked', [command(41, 'original')])
+        failed_pass = await checks_step().execute(ctx)
+        ctx.variables.update(failed_pass.output)
+        snapshots = []
+        async def persist():
+            snapshots.append(deepcopy(ctx.variables))
+        ctx.persist = AsyncMock(side_effect=persist)
+        ctx.get_agent_for_role = lambda role: None
+        result = await checks_step().execute(ctx)
+        self.assertFalse(result.success)
+        self.assertNotIn('qa_permission_stop', ctx.variables)
+        self.assertNotIn('qa_permission_stop', snapshots[0])
+        self.assertNotIn('qa_permission_stop', result.output)
+
+    async def test_fresh_pass_replaces_previous_permission_stop(self):
+        ctx, _ = self.context('blocked', [command(41, 'original')])
+        first = await checks_step().execute(ctx)
+        ctx.variables.update(first.output)
+        second = await checks_step().execute(ctx)
+        self.assertEqual(second.output['qa_permission_stop']['threads'], ['pass-two'])
+        self.assertEqual(first.output['qa_permission_stop']['threads'], ['pass-one'])
+        self.assertNotIn('qa_permission_stop', ctx.variables)
+
     async def test_permission_recovery_is_deterministic_without_an_assessment_agent(self):
         for verified in (False, True):
             with self.subTest(verified=verified):
@@ -171,6 +256,75 @@ class GraphQAChecksTests(unittest.IsolatedAsyncioTestCase):
         record = SimpleNamespace(status='failed', config={'workflow_signature': 'old-definition'},
                                  state={'checkpoint': deepcopy(saved)})
         self.assertEqual(continuation_checkpoint(workflow, record), {**saved, 'ux_policy_version': 0})
+
+
+class CommandApprovalPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_native_approval_is_saved_by_observed_stream_and_verifies_a_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = StateStore(Path(directory) / 'state.db')
+            await store.init()
+            try:
+                role = RoleConfig(name='qa')
+                agent = CodexAgent('qa-agent', role, port=9999)
+                agent.store = store
+                agent.task_id = 'task'
+                await store.write("INSERT INTO repositories VALUES ('repo','Repo',?,'git',1,'now','now')", (directory,))
+                await store.write("INSERT INTO workspaces VALUES ('workspace','repo','worktree',?,'task','sha','active','now','now')", (directory,))
+                await store.write("INSERT INTO tasks (task_id,workspace_id,title,prompt,kind,settings_json,fingerprint,created_at,updated_at) VALUES ('task','workspace','Checks','Checks','workflow','{}','','now','now')")
+                await store.save_agent(AgentRecord('qa-agent', 'qa', 'codex', config=asdict(role)))
+                agent._threads['thread'] = ThreadInfo('thread', 'qa-agent', '/repo')
+                original_saved = asyncio.Event()
+                append_events = store.append_events
+                async def record(events):
+                    await append_events(events)
+                    if any(row[4] == 'original' and row[5] == 'item/completed' for row in events):
+                        original_saved.set()
+                store.append_events = record
+                approval_request = JSONRPCRequest('item/commandExecution/requestApproval', {
+                    'threadId': 'thread', 'turnId': 'turn', 'itemId': 'retry',
+                    'command': 'make test-python', 'cwd': '/repo'})
+                async def respond(response):
+                    queue = agent._event_queues['thread']
+                    # Completion arrives immediately after the approval reply.
+                    # The request must already be ahead of it in the thread queue.
+                    self.assertEqual(queue.qsize(), 1)
+                    self.assertEqual(response['result']['decision'], 'approve')
+                    await queue.put(StreamEvent('item/completed', command(0, 'retry')['payload']))
+                    await queue.put(StreamEvent('turn/completed', {'turn': {'status': 'completed'}}))
+                agent._send_raw = AsyncMock(side_effect=respond)
+                producer = None
+                async def start_turn(method, params, timeout):
+                    nonlocal producer
+                    self.assertEqual(method, 'turn/start')
+                    await agent._event_queues['thread'].put(StreamEvent('item/completed', command(0, 'original')['payload']))
+                    async def request_approval():
+                        await original_saved.wait()
+                        await agent._handle_server_request(approval_request)
+                    producer = asyncio.create_task(request_approval())
+                    return {'turn': {'id': 'turn'}}
+                agent._request = AsyncMock(side_effect=start_turn)
+                try:
+                    async with asyncio.timeout(5):
+                        result = await agent.send_message('thread', 'Run checks')
+                        await producer
+                finally:
+                    if producer:
+                        if not producer.done():
+                            producer.cancel()
+                        await asyncio.gather(producer, return_exceptions=True)
+                self.assertTrue(result.ok)
+                saved = await store.rows('SELECT * FROM task_events WHERE agent_id=? ORDER BY id', ('qa-agent',))
+                requests = [row for row in saved if row['kind'] == approval_request.method]
+                self.assertEqual(len(requests), 1)
+                self.assertEqual(requests[0]['payload']['_decision'], 'approve')
+                self.assertEqual(requests[0]['payload']['command'], 'make test-python')
+                self.assertEqual(requests[0]['task_id'], 'task')
+                self.assertEqual(requests[0]['thread_id'], 'thread')
+                self.assertEqual(requests[0]['item_id'], 'retry')
+                self.assertFalse(any(row['kind'] == 'item/autoApprovalReview/completed' for row in saved))
+                self.assertTrue(permission_retry_evidence(saved, '/repo')['verified'])
+            finally:
+                await store.close()
 
 
 class QADefinitionAdoptionTests(unittest.IsolatedAsyncioTestCase):

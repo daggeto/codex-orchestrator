@@ -5,10 +5,12 @@ import re
 
 
 _RESTRICTION = re.compile(
-    r'sandbox|permission(?:error| denied| restriction| blocker)|operation not permitted|'
+    r'sandbox|\bpermissions?\b|permissionerror|operation not permitted|'
     r'\beperm\b|\beacces\b|approval (?:denied|unavailable)', re.I)
 _COMMAND_RESTRICTION = re.compile(
     r'PermissionError|permission denied|operation not permitted|\beperm\b|\beacces\b|'
+    r'(?:insufficient|missing|denied|lack(?:s|ing)?).{0,80}\bpermissions?\b|'
+    r'\bpermissions?\b.{0,80}(?:denied|insufficient|restrict|block)|'
     r'sandbox.{0,80}(?:denied|restrict|block)|(?:denied|restrict|block).{0,80}sandbox', re.I)
 
 

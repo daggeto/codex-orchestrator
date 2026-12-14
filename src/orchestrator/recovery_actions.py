@@ -175,12 +175,17 @@ async def recover_step(service, ctx, workflow, step, failure):
     if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
         # This is an explicit planning/protocol boundary, never a repairable source defect.
         return failure
-    if failure.output.get('qa_permission_stop'):
+    qa_stop = failure.output.get('qa_permission_stop') or ctx.variables.get('qa_permission_stop')
+    if (isinstance(qa_stop, dict) and qa_stop.get('step') == step.step_id
+            and isinstance(step, GraphNodeStep) and step.role == 'qa'):
         # The graph already checked persisted tool events. Do not let a generic
-        # assessment turn an unverified QA claim into an infrastructure diagnosis.
+        # assessment turn an unverified QA claim into an infrastructure diagnosis,
+        # including recovery that reconstructs a failure without its output.
+        failure.output['qa_permission_stop'] = qa_stop
+        failure.error = qa_stop['reason'] + ' ' + qa_stop['action']
         await service.assess(ctx, step.step_id, failure.error or 'QA stopped',
             {'boundary': 'graph_checks', 'executor': 'src/orchestrator/workflows/graph.py',
-             'qa_permission_stop': failure.output['qa_permission_stop']})
+             'qa_permission_stop': qa_stop})
         return failure
     if ctx.variables.get('validation_stop'):
         # Final QA owns its own bounded repair policy and explicit continuation.

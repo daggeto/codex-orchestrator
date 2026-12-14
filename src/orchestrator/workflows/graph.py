@@ -574,6 +574,11 @@ class GraphNodeStep(Step):
         return agent
 
     async def execute(self, ctx) -> StepResult:
+        qa_checks = self.role == 'qa' and not self.caller
+        if qa_checks and ctx.variables.pop('qa_permission_stop', None) is not None:
+            # Continue starts a new pass. Even an early failure or interruption
+            # must not revive the previous pass's diagnosis on saved recovery.
+            await ctx.persist()
         for advisor in self.sub_steps:
             result = await ctx.execute_step(advisor)
             ctx.variables.update(result.output)
@@ -587,7 +592,6 @@ class GraphNodeStep(Step):
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
         primary = agent
-        qa_checks = self.role == 'qa' and not self.caller
         # A legacy graph or saved checkpoint must get the same isolation as a
         # newly seeded graph. Keep thread keys and completed checkpoint work.
         event_cursor = 0
@@ -716,8 +720,9 @@ class GraphNodeStep(Step):
         qa_stop = None
         if qa_checks and envelope.status == 'blocked':
             from orchestrator.workflows.qa_evidence import permission_claim, saved_permission_retry
-            if permission_claim(json.dumps(data)):
-                evidence = await saved_permission_retry(ctx, event_cursor, pass_threads)
+            evidence = await saved_permission_retry(ctx, event_cursor, pass_threads)
+            if (permission_claim(json.dumps(data))
+                    or any(command['restricted'] for command in evidence['observed_commands'])):
                 verified = evidence['verified']
                 reason = (f"{label} blocked: saved command events confirm the permission restriction persisted."
                           if verified else 'QA did not attempt the permitted retry in this pass, or its saved command evidence is incomplete.')
