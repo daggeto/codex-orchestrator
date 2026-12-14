@@ -23,6 +23,8 @@ _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
 _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 _QA_CHECKS_MARKER = "workflow_fresh_qa_checks"
+_CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
+_OLD_CHECKS_TEXT = "Do not edit source, install dependencies or perform browser acceptance."
 
 
 class Conflict(Exception):
@@ -265,6 +267,38 @@ class WorkflowDefService:
                     await self._revision(name, version, data)
                     logger.info("Workflow %s now builds the foundation and components in separate steps", name)
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_SYSTEM_SPLIT_MARKER, now()))
+        await self.reload()
+
+    async def adopt_checks_setup(self) -> None:
+        """Once, let the stored feature graphs' checks steps prepare their checkout.
+
+        The earlier seed forbade installing dependencies, so a fresh worktree
+        without .venv or node_modules always ended blocked. Only a checks node
+        that still carries that exact seeded text gets the current instructions.
+        The previous definition stays in the revision history."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_CHECKS_SETUP_MARKER,)):
+            return
+        from orchestrator.workflows.feature_graph import FEATURE_GRAPH
+        from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
+        source = next(node for node in FEATURE_GRAPH["nodes"] if node["id"] == "checks")
+        for seed in (FEATURE_GRAPH, FEATURE_DESIGNED_GRAPH):
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (seed["name"],))
+            if not row:
+                continue
+            data = row["definition"]
+            changed = False
+            for node in data.get("nodes", []):
+                if node.get("id") == "checks" and _OLD_CHECKS_TEXT in (node.get("instructions") or ""):
+                    node["instructions"] = source["instructions"]
+                    changed = True
+            if changed and not self.check(data)[1]:
+                version = row["version"] + 1
+                await self.store.write(
+                    "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                    (json.dumps(data), version, now(), row["name"]))
+                await self._revision(row["name"], version, data)
+                logger.info("Workflow %s checks now prepare checkout dependencies", row["name"])
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_CHECKS_SETUP_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:

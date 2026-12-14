@@ -117,7 +117,7 @@ COMMANDS = (
             "Waiting tasks remain visible in the sidebar. Revisions return directly to code review; "
             "material decisions can request specialist consultation, and substantial UI work can receive a final advisory UX report. "
             "Source inspection leaves visual/usability validation outstanding. "
-            "feature is an editable graph that stays local. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
+            "feature is an editable graph that stays local; its Automated Checks step first installs missing declared dependencies into checkout-local .venv and node_modules, then runs the checks. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
             "draft PR/MR publication after current code approval, plus CI verification. Final UX findings are advisory follow-up work. pr-completion includes publication. "
             "Ctrl+C closes the client while submitted work remains running. Failed tasks return a nonzero exit status. "
             "This command does not start or stop an orchestrator service.",
@@ -254,7 +254,7 @@ COMMANDS = (
             "Worktree removal remains a separate confirmed operation. The toolbar can start, stop, or restart this checkout's backend on port 8420 while Vite stays running. "
             "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Stop and restart interrupt active tasks. "
             "Backend launches write to .backend.log; stop/start retains launch arguments while Vite stays running, and restart preserves the current CLI arguments. "
-            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports with that same interpreter before stopping the current process. "
+            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; agent processes it starts drop that entry so checks in other checkouts import their own sources; restart checks backend imports with that same interpreter before stopping the current process. "
             "The development server proxies /api and /health to that API. Task home defaults to small-change "
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
@@ -288,7 +288,7 @@ COMMANDS = (
             "Needs only Node, not installed dependencies.",
             ("make lint-css",)),
     Command("test-python", "Run Python tests with unittest discovery.", "python", ("scripts/run_python_tests.py",),
-            "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
+            "Uses .venv/bin/python if installed, otherwise the catalog interpreter, with this checkout's src first on PYTHONPATH. ARGS adds unittest "
             "discovery options, such as -p to select a filename pattern. The runner verifies and prints this checkout or export as the orchestrator import origin before discovery.",
             ("make test-python", """make test-python ARGS='-p "test_api*.py"'""")),
 )
@@ -334,7 +334,13 @@ def run(command: Command) -> int:
             argv = [str(local), "-m", "pip", "install", "-e", ".", *args]
         else:
             argv = [str(local) if local.exists() else sys.executable, *command.argv, *args]
-    return subprocess.call(argv, cwd=cwd)
+    env = os.environ.copy()
+    if command.backend != "npm":
+        # An inherited PYTHONPATH can point at another checkout's src and
+        # shadow this one, so this checkout's sources always come first.
+        source = str(ROOT / "src")
+        env["PYTHONPATH"] = source + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return subprocess.call(argv, cwd=cwd, env=env)
 
 
 def main() -> int:

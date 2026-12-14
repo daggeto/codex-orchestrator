@@ -13,6 +13,7 @@ import websockets
 import websockets.client
 
 from orchestrator.agents.base import (
+    agent_environment,
     Agent,
     AgentStatus,
     HealthStatus,
@@ -153,6 +154,7 @@ class CodexAgent(Agent):
             start_new_session=True,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=agent_environment(),
         )
         # WebSocket mode still writes process/MCP diagnostics to these pipes.
         # Drain both continuously so a full pipe cannot stall the app-server.
