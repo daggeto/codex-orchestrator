@@ -25,7 +25,7 @@ export function ChipRemovable({ label, prefix, value, mono, detail, onRemove, id
   const hovered = useRef(false);
   const focused = useRef(false);
   return <Tooltip open={open} onOpenChange={setOpen}>
-    <TooltipTrigger nativeButton={false} tabIndex={-1} role="listitem" render={<li className="chip assistant-chip" data-chip-id={id} />}
+    <TooltipTrigger tabIndex={-1} role="listitem" render={<li className="chip assistant-chip" data-chip-id={id} />}
       onPointerEnter={() => { hovered.current = true; setOpen(true); }}
       onPointerLeave={() => { hovered.current = false; setOpen(focused.current); }}>
       <span className="assistant-chip-label">{value !== undefined ? <>{prefix && <><span className="chip-leading">{prefix}</span>{' '}</>}<span className={mono ? 'assistant-chip-mono' : undefined}>{value}</span></> : <span className={mono ? 'assistant-chip-mono' : undefined}>{label}</span>}</span>

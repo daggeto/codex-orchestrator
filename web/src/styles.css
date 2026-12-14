@@ -1105,6 +1105,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-panel-body .assistant-header-actions { display: flex; gap: var(--space-1); flex: none; }
 .assistant-panel-body .assistant-origin { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .assistant-panel-body .chip.assistant-chip, .assistant-panel-body .chip.assistant-agent { height: 24px; min-height: 24px; max-width: 100%; padding: 0 2px 0 var(--space-2); gap: 6px; border-radius: var(--radius-full); white-space: nowrap; font-size: 12px; line-height: 16px; }
+.assistant-panel-body .chip.assistant-chip[data-popup-open], .assistant-panel-body .chip.assistant-agent[data-popup-open] { border-color: var(--border); }
 .assistant-panel-body .chip.assistant-chip { background: var(--surface-raised); cursor: default; }
 .assistant-panel-body .chip.assistant-agent { background: transparent; color: var(--fg-muted); padding: 0 var(--space-2); align-self: flex-start; }
 .assistant-panel-body .assistant-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 80ch; }
@@ -1116,7 +1117,8 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-panel-body .assistant-context { display: flex; align-items: flex-start; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
 .assistant-panel-body .assistant-context-label { font: 400 12px/24px var(--font-sans); color: var(--fg-subtle); flex: none; }
 .assistant-panel-body .assistant-chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; min-width: 0; }
-.assistant-panel-body .chip-more { color: var(--fg-muted); background: transparent; }
+.assistant-panel-body .chip-more { position: relative; height: 24px; min-height: 24px; border-radius: var(--radius-full); color: var(--fg-muted); background: transparent; }
+.assistant-panel-body .chip-more::after { content: ''; position: absolute; inset: -2px; }
 .assistant-panel-body .assistant-tabs { display: flex; gap: var(--space-4); border-bottom: 1px solid var(--border); }
 .assistant-panel-body .assistant-tabs [role=tab] { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--fg-muted); font: 500 13px/18px var(--font-sans); cursor: pointer; }
 .assistant-panel-body .assistant-tabs [aria-selected=true] { color: var(--fg); border-bottom-color: var(--interactive); }
@@ -1124,7 +1126,7 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-panel-body .assistant-tab-note { font: 400 12px/16px var(--font-sans); color: var(--interactive-fg); }
 .assistant-panel-body .assistant-suggestion-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; list-style: none; margin: 0; padding: 0; }
 .assistant-panel-body .assistant-suggestion-list > li { min-width: 0; max-width: 100%; }
-.assistant-panel-body .assistant-suggestion { max-width: 100%; white-space: normal; min-height: 28px; border-radius: var(--radius-full); font-size: 13px; }
+.assistant-panel-body .assistant-suggestion { height: auto; max-width: 100%; white-space: normal; min-height: 28px; border-radius: var(--radius-full); font-size: 13px; }
 .assistant-panel-body .assistant-thinking { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--fg-muted); font-size: 13px; }
 .assistant-panel-body .assistant-message.is-user { background: var(--surface-raised); border-radius: var(--radius-lg); padding: var(--space-3); }
 .assistant-panel-body .assistant-message.is-assistant { background: none; }
@@ -1146,8 +1148,8 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .app-shell.assistant-open.terminal-open .usage-widget { right: calc(var(--assistant-width) + var(--terminal-width, 560px) + 130px); }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none !important; } }
 @media (pointer: coarse) {
-  .assistant-panel-body button:not(.chip-remove) { min-height: 44px; }
-  .assistant-panel-body .chip-remove::after { inset: -12px; }
+  .assistant-panel-body button:not(.chip-remove):not(.chip-more) { min-height: 44px; }
+  .assistant-panel-body .chip-remove::after, .assistant-panel-body .chip-more::after { inset: -12px; }
 }
 
 /* Claude Design: task progress and the design approval panel. */

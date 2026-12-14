@@ -115,6 +115,17 @@ Design-system follow-up: ContextChip (ChipRemovable), assistant Tabs and Kbd wer
 
 No tests, typecheck, lint, build or browser checks were run, as required by the implementation testing boundary. Browser acceptance must be performed by a person on task-local ports and temporary data, without touching the live application. Feedback capture strips the panel's `[data-feedback-widget]`, so use direct observation.
 
+Review revision 1 resolves F1–F4 without changing the approved plan or its criterion IDs:
+
+| Finding | Resolution and criterion | Source |
+| --- | --- | --- |
+| F1 | Removed the unsupported TooltipTrigger `nativeButton` prop that caused the reported type error and DOM prop leak. Controlled hover/focus tooltip behavior is retained (AC-2, AC-3). | `web/src/components/ui/Chip.tsx` |
+| F2 | Suggestions keep a 28px minimum but use automatic height so wrapped text stays inside the pill (AC-5). | `web/src/styles.css` |
+| F3 | Open tooltips retain the neutral chip border; the existing focus-visible ring is unchanged (AC-2, AC-5, AC-6). | `web/src/styles.css` |
+| F4 | +N uses a 24px radius-full chip, with an enlarged pseudo-element hit area and exemption from the coarse-pointer height override (AC-3, AC-5). | `web/src/styles.css` |
+
+AC-1 and AC-4 source mappings remain unchanged. AC-7 remains pending person-run browser acceptance. This revision ran no tests, typecheck, lint, build or browser checks; the reported type error was addressed from the review's source evidence. Include wrapped suggestions at 360px, neutral borders during hover/focus, and +N geometry on fine/coarse pointers in the manual pass below.
+
 Manual browser acceptance:
 
 1. At 1792×884, Investigate a failed task. Confirm a single-row title/actions, single-line 24px agent/context chips, raised context surfaces and rounded shape. Use a 100-character task title and branch `orch/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`: confirm ellipsis and full tooltip on hover and remover focus, including task ID. Check agent tooltip and settings toggle; step/branch values are mono, task label sans.
