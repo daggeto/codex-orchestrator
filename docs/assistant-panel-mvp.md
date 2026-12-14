@@ -60,3 +60,66 @@ Criterion mapping for this revision:
 Written regression cases in `navigation.test.ts` cover destination registration selection, unregistered destinations, same-origin reload/resume, returning from another active session and different task origins. No tests, typecheck, lint, builds, browser checks or dependency installs were run.
 
 Revision acceptance: open the assistant on Workflow A, navigate to the feedback-loop workflow, then reopen. The panel must close during navigation and show only feedback-loop context after reopening. Repeat with `/feedback`: reopening must show the unregistered empty state. Return to Workflow A and confirm its transcript and unsent draft remain. Repeat while an agent request is pending, with delayed success and delayed failure; the result must appear only in Workflow A's saved chat. Reload on the destination with a saved foreign-origin active session and confirm it is not shown. Recheck Cmd/Ctrl+J and Investigate on two different tasks.
+
+## Revision 3: Investigate panel design fidelity
+
+Source audit against `design/assistant-panel/BRIEF.md` (general anatomy, lines 82–110; Investigate, lines 112–148; ContextChip, line 247) and the `assistant-panel-investigate-*.html` screens. Designs were read as direction; their markup was not copied. “Fixed” below describes implemented source, with browser acceptance still pending.
+
+| Element | Status | Reason |
+| --- | --- | --- |
+| Dock and responsive sheet | matches | Existing 420px dock and 1280px / 1680px terminal breakpoints are retained. |
+| Header title and icon actions | fixed | One truncating title row, with Settings and Close on the right; labelled controls retain tooltips. |
+| Agent chip | fixed | Focusable, single-line chip capped at 40ch; full-label tooltip and settings toggle with expanded state. |
+| Context label and removable chips | fixed | Visible Context label; surface-raised, radius-full, 24px chips with truncating labels, full-value tooltips on hover/focus and compact named removers. Step and branch values use mono-sm while their prefixes remain sans. Saved labels remain compatible. |
+| Five-chip limit and +N | fixed | Counts included context items; expansion focuses the first revealed remover, and removal focuses a neighbour or the selected tab/composer. |
+| Chat / Findings tabs and unread state | fixed | Token-based underline, unread dot and Updated word; existing tab keyboard handling retained. |
+| User and agent turns | matches | User turns use surface-raised; agent turns have no fill. Panel overrides remain scoped away from the design interview chat. |
+| Action-card header, spacing and waiting state | fixed | Title left, status badge right, 12/16px padding, radius-lg and waiting border without a left accent. Existing action bodies and semantics retained. |
+| Suggestions and thinking line | fixed | Rounded suggestion chips and muted thinking text with existing reduced-motion spinner handling. |
+| Composer shape | matches | Existing radius-xl form retained. |
+| Composer placement and Kbd hint | fixed | Composer moved outside the tabpanel scroller into the pinned bottom group; existing Kbd styling supplies “⌘J to close”. |
+| Fix from findings | fixed | Existing action and button variant retained, right-aligned in the bottom group. |
+| Findings textarea and Updated caption | matches | Existing editable textarea and timestamp retained; textarea is now the Findings scroll region. |
+| Footer note | matches | MVP browser-storage copy retained; the screens' “Saved on Task #142” would misrepresent storage. |
+| Clipping and settings expansion | fixed | Non-view sections keep their height; log or Findings scrolls. A minimum usable view and body overflow provide last-resort scrolling on short screens instead of clipping. |
+| History and Expand view | deferred | Existing MVP deferrals in this document, line 33; no history UI or expanded view added. |
+| Drag resizing, 360–640px | deferred | Dock remains 420px; width acceptance uses a local CSS variable override. Resizing is outside this revision's presentation repair. |
+| Image attachment and Attach this page / + page | deferred | Attachments are deferred by the MVP scope, line 33. |
+| Read-activity line | deferred | Tool activity is deferred by the MVP scope, line 33. |
+| Settings popover and its Agent field | deferred | Current model-choice Disclosure retained; extra settings are deferred at line 33. |
+| Allow changes without asking and auto-approve badge | deferred | Automatic approval is deferred at line 33. |
+| Mode icon | deferred | Out of scope for the approved header revision; existing session title retained. |
+| Diff preview with Show all N lines | deferred | Out of scope: retains current proposal previews and action semantics; no new preview capability. See MVP action limits and deferrals above. |
+| New reply pill | deferred | Out of scope for this revision; existing log auto-scroll retained. See MVP scope above. |
+| Markdown-rendered Findings | deferred | Out of scope: preserves the MVP textarea editor and stored Findings format. |
+| 3 failed checks chip | deferred | Out of scope: adding it would change context-building, which this revision excludes. |
+| Answer mode | deferred | Explicit MVP deferral at line 33. |
+
+Criterion mapping (approved acceptance IDs):
+
+| Criterion | Source outcome | Remaining uncertainty |
+| --- | --- | --- |
+| AC-1 | This audit covers anatomy, Investigate states and ContextChip, including deliberate deferrals. | Visual comparison pending. |
+| AC-2 | `ChipRemovable` in `Chip.tsx`, agent/header markup in `AssistantPanel.tsx`, and scoped CSS enforce one line and ellipsis; full values are retained in tooltips. `types.ts` and `InvestigateButton.tsx` split mono values from prefixes. | Actual truncation and hover/focus tooltip behavior require browser acceptance. |
+| AC-3 | `AssistantPanel.tsx` filters before counting, expands +N, and restores removal/expansion focus. `Chip.tsx` names each compact remover. | Keyboard and touch acceptance pending. |
+| AC-4 | `AssistantPanel.tsx` pins the bottom group outside the view; `styles.css` preserves chrome size, confines normal scrolling to log/Findings and allows body scrolling at short heights. | Width, height, sheet, settings and long-content matrix pending. |
+| AC-5 | Scoped CSS and existing Button/Card/Badge/Tooltip components implement tabs, unread indicator, suggestions, action heads and thinking hierarchy. | Visual fidelity pending. |
+| AC-6 | Esc, sheet focus selectors, tab arrow/Home/End handler, Chat key/draftKey and enterToSend remain unchanged; provider shortcut logic is untouched. | Complete keyboard pass pending. |
+| AC-7 | No browser acceptance claimed. Source evidence and manual acceptance are separated here. | Person-run acceptance below. |
+
+Existing UX-2, UX-4, UX-8, UX-10 and UX-12 receive the presentation changes above; UX-3 retains its composer behavior. Other existing UX/backend criteria remain unchanged. No backend, provider logic, context-building, action semantics, design source or design-system files changed.
+
+Deliberate departures: truncation caps use 80ch for context and 40ch for the agent instead of 240px, matching the brief's approximate character targets while still fitting available width. Fix from findings keeps its current button variant.
+
+Design-system follow-up: ContextChip (ChipRemovable), assistant Tabs and Kbd were built locally from BRIEF.md:247 and tokens because design-system/project/inventory.md does not exist. Kbd reuses the existing `.kbd` class. Add these patterns to design-system/ through a design-system workflow task.
+
+No tests, typecheck, lint, build or browser checks were run, as required by the implementation testing boundary. Browser acceptance must be performed by a person on task-local ports and temporary data, without touching the live application. Feedback capture strips the panel's `[data-feedback-widget]`, so use direct observation.
+
+Manual browser acceptance:
+
+1. At 1792×884, Investigate a failed task. Confirm a single-row title/actions, single-line 24px agent/context chips, raised context surfaces and rounded shape. Use a 100-character task title and branch `orch/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`: confirm ellipsis and full tooltip on hover and remover focus, including task ID. Check agent tooltip and settings toggle; step/branch values are mono, task label sans.
+2. Remove each chip by keyboard: only that chip disappears and focus moves next, previous, then selected tab/composer. With at least six context items, confirm +N, its accessible name and focus on the first newly shown remover.
+3. Confirm the selected-tab underline and Findings dot plus Updated, cleared on selection. Check tab arrows, Home and End.
+4. Override `--assistant-width` in devtools to 360, 420 and 640px. Test the sheet at 1279px and the terminal-open breakpoint around 1680px (1600px with terminal must use the sheet). With 40 messages, long Findings and settings open at 884px height, confirm header/chips/tabs/bottom controls remain visible, only the log or Findings scrolls, and nothing overlaps. At about 600px height, confirm body scrolling keeps all content reachable. Confirm docked behavior above the terminal breakpoint too.
+5. Confirm 28px suggestion chips, muted 13px thinking line, static spinner under reduced motion, and action-card title/badge alignment, padding and waiting border without a left accent.
+6. Confirm Esc closes, ⌘J toggles, focus returns to the opener, sheet initially focuses the composer, Enter sends and Shift+Enter inserts a newline. Check General and builder shared chrome; DesignBriefPage chat must remain unchanged.

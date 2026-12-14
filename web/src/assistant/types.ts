@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { BuilderProposal } from '../types';
-export interface ContextItem { id: string; label: string; mono?: boolean; title?: string }
+export interface ContextItem { id: string; label: string; prefix?: string; value?: string; mono?: boolean; title?: string }
 export interface ModelChoice { provider: string; model: string; effort: string }
 export type ActionKind = 'apply-proposal' | 'start-task';
 export type CardStatus = 'waiting' | 'running' | 'finished' | 'failed' | 'skipped' | 'superseded';
