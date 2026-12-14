@@ -65,7 +65,7 @@ class DesignSystemTests(unittest.TestCase):
         self.assertNotIn('error', system)
         self.assertEqual((system['title'], system['path']), ('Acme Design System', 'design-system'))
         self.assertEqual([doc['id'] for doc in system['docs']], ['rules', 'patterns', 'changes'])
-        self.assertEqual(system['counts'], {'colors': 1, 'type': 1, 'components': 1, 'docs': 3})
+        self.assertEqual(system['counts'], {'colors': 1, 'type': 1, 'components': 1, 'planned': 0, 'docs': 3})
         self.assertEqual(system['tokens']['type'][0]['family'], 'sans')
         self.assertEqual(system['last_change']['by'], 'Claude')
 
@@ -119,6 +119,7 @@ class DesignSystemTests(unittest.TestCase):
     def test_hand_written_folder_and_none(self):
         self.assertIsNone(load_design_system(self.root))
         make_system(self.root, manifest=False)
+        (self.root / 'design-system' / 'README.md').write_text('# Design system\nHand-written rules.')
         self.assertTrue(find_design_system(self.root).is_dir())
         system = load_design_system(self.root)
         self.assertEqual(system['title'], 'Design system')

@@ -337,7 +337,7 @@ class PersistedLifecycleRevisionTests(unittest.IsolatedAsyncioTestCase):
     async def test_publication_is_persisted_before_checkout_provisioning(self):
         settings = {'isolate': True, 'workflow': 'feature', 'variables': {'create_mr': True}}
         await self.store.write("UPDATE tasks SET kind='workflow',settings_json=?,owner_pid=NULL,owner_started=NULL WHERE task_id='live'", (json.dumps(settings),))
-        self.orch.workflows = {'feature': SimpleNamespace(publication_policy='optional')}
+        self.orch.workflows = {'feature': SimpleNamespace(name='feature', publication_policy='optional')}
         selected = {'branch': 'source', 'base': 'release', 'url': 'existing'}
         async def provision(task_id, isolate):
             saved = await self.store.task(task_id)
@@ -349,6 +349,19 @@ class PersistedLifecycleRevisionTests(unittest.IsolatedAsyncioTestCase):
             await self.service.execute('live')
         resolve.assert_awaited_once_with('/repo/live', {'create_mr': True, 'publication_source': selected})
         self.orch.workspaces.ensure_task_workspace.assert_awaited_once_with('live', True)
+
+    async def test_feedback_publication_is_rejected_before_selection_or_provisioning(self):
+        settings = {'isolate': True, 'workflow': 'feature', 'feedback_safety': True,
+                    'variables': {'create_mr': True}}
+        await self.store.write("UPDATE tasks SET kind='workflow',settings_json=?,owner_pid=NULL,owner_started=NULL WHERE task_id='live'", (json.dumps(settings),))
+        self.orch.workflows = {'feature': SimpleNamespace(name='feature', publication_policy='optional')}
+        self.orch.workspaces = SimpleNamespace(ensure_task_workspace=AsyncMock())
+        with patch('orchestrator.tasks.resolve_publication_identity', AsyncMock()) as resolve:
+            await self.service.execute('live')
+        resolve.assert_not_awaited()
+        self.orch.workspaces.ensure_task_workspace.assert_not_awaited()
+        self.assertEqual('failed', (await self.store.task('live'))['status'])
+
 
 
 class ProcessOwnerTests(unittest.TestCase):

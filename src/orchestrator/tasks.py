@@ -372,11 +372,11 @@ class TaskService:
             await self.store.write('UPDATE tasks SET last_turn_json=NULL WHERE task_id=?', (task_id,))
             if continuation is None and task['kind'] == 'workflow' and str(settings.get('variables', {}).get('create_mr', True)).lower() not in {'false','0','no'}:
                 workflow = self._workflow(settings['workflow'])
-                if workflow.publication_policy in {'required', 'optional'}:
-                    source = await self.store.workspace_record(task['workspace_id'])
-                    variables = settings.setdefault('variables', {})
+                variables = settings.setdefault('variables', {})
                 if (workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('Feedback successors never publish')
+                if workflow.publication_policy in {'required', 'optional'}:
+                    source = await self.store.workspace_record(task['workspace_id'])
                     if not variables.get('publication_source'):
                         variables['publication_source'] = await resolve_publication_identity(source['path'], variables)
                         await self.store.write('UPDATE tasks SET settings_json=? WHERE task_id=?', (json.dumps(settings), task_id))

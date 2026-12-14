@@ -287,9 +287,9 @@ COMMANDS = (
             "color-mix() of tokens and relative colors built from a token are allowed. Each problem prints with its file and line. "
             "Needs only Node, not installed dependencies.",
             ("make lint-css",)),
-    Command("test-python", "Run Python tests with unittest discovery.", "python", ("-m", "unittest", "discover", "-s", "tests", "-v"),
+    Command("test-python", "Run Python tests with unittest discovery.", "python", ("scripts/run_python_tests.py",),
             "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
-            "discovery options, such as -p to select a filename pattern.",
+            "discovery options, such as -p to select a filename pattern. The runner verifies and prints this checkout or export as the orchestrator import origin before discovery.",
             ("make test-python", """make test-python ARGS='-p "test_api*.py"'""")),
 )
 

@@ -115,14 +115,12 @@ Python and web checks according to the command catalog. Browser acceptance is a
 separate gate: UX2/3/6/7/8 visually, UX4 in the composer, UX5/10 with real runs in
 isolated data and ports. No push, publication or merge was performed.
 
-Source inspection found a pre-existing validation issue: test_feature_ux.py and
-test_plan_approval.py import `feature_workflow`, which baseline builtins.py no
-longer exports. Their historical Python-feature assertions also predate the
-existing saved feature graph. This migration does not restore an unregistered
-production workflow or rewrite that unrelated historical test contract. QA must
-report that separately from migration regressions. The four tests that imported
-BUILTIN_WORKFLOWS now use test-local compiled-seed fixtures; existing tests that
-already use supported factories remain factory-based.
+Source inspection originally found stale feature_workflow imports in historical
+Python feature/approval tests. QA repair revision 4 replaces them with an explicit
+test-only shared-step composition, without restoring a production registration.
+The four tests that imported BUILTIN_WORKFLOWS use compiled-seed fixtures; tests
+already using supported factories retain those factories.
+
 
 ## Review revision 1
 
@@ -203,3 +201,61 @@ Source-stage validation: no tests, typecheck, lint, builds or browser checks ran
 Earlier QA results remain failed/incomplete, not reclassified as passed. Browser
 acceptance remains separate and should include discussion that refreshes without
 closing approval, alongside the original workflow and assistant-layout gates.
+
+
+## QA repair revision 4
+
+The complete QA command output was recovered read-only from persisted task event
+328677 (`item/completed`, exit 2) and saved at
+`/private/tmp/workflow-migration-python-qa-c7e090f.log`. This was evidence retrieval,
+not another test run. The report's 298 tests, 6 failures and 75 errors are retained
+as failed results. Tracebacks import production modules from
+`/Users/arturingelevic/Projects/codex-orchestrator/src`, while tests come from the
+c7e090f export. The prior export therefore did not establish Python validation of
+c7e090f. The saved-step assertion, for example, saw the old generic error from
+that other source, not this implementation's named error. Its assertions remain
+unchanged.
+
+F1 dispositions:
+
+- Source ownership / AC19–20: `make test-python` now invokes a dedicated runner
+  that places the selected checkout/export src first, verifies and prints the
+  orchestrator import origin, and propagates it to child Python processes before
+  discovery. It preserves unittest discovery arguments and exit semantics. New
+  regression coverage exercises source precedence and fail-closed origin checks.
+  The existing uncommitted catalog/environment edits are not adopted by this fix.
+- Publication / AC3, AC7, AC12: repaired unreachable publication selection beneath
+  the feedback rejection branch. Feedback publication is still rejected before
+  provisioning; optional/required publication identity is persisted before
+  checkout creation. Corrected the publication fixture's missing workflow name
+  and added rejection-order coverage. No new publication route is authorized.
+- UX validation: the missing-dimension test now removes required states_recovery
+  rather than optional actions, matching REQUIRED_DIMENSIONS. Concrete placeholder,
+  duplicate-id and unknown-criterion assertions stay intact. Added coverage for
+  omission of optional dimensions without losing required criteria.
+- Stale test contracts: expected design-system counts now include planned=0;
+  the handwritten fixture supplies the documented root discovery README; canonical
+  checkout comparison resolves macOS /var aliases; the split design-system review
+  expects build-foundation. Agent doubles supply real role fallback fields, token
+  usage and readable process pipes; task doubles explicitly set draining=False.
+  Port and cancellation/ownership assertions remain intact.
+- The three tests importing removed feature_workflow now use a test-only
+  composition of existing shared specialist and generic approval classes. This
+  does not register or restore a production feature workflow. The feature graph
+  stays unchanged. Selective UX capture is explicitly retained before reporting.
+- Environment: 50 errors are PermissionError from actual loopback socket binds,
+  including the previously unexplained port-restart case. QA needs an execution
+  environment permitting its local test sockets. No bind checks, permissions or
+  assertions are changed to hide that blocker.
+
+These are bounded source/fixture repairs supporting the original parity,
+publication, durable-approval and validation contracts, with no UX policy or
+architecture deviation. The seven unrelated edits stay outside the repair commit,
+including unrelated parts of scripts/commands.py.
+
+This revision ran no tests, typecheck, lint, builds or browser checks. Source
+inspection does not establish that the revised Python suite passes. After source
+approval QA must run the full Python suite once from the newly exported commit,
+retain the printed source origin and final exit status, and use permitted local
+socket operations. Frontend QA previously passed 180 tests and typecheck at
+c7e090f; it is separate evidence. All browser acceptance gates remain pending.

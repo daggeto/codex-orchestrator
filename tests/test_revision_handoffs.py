@@ -13,7 +13,7 @@ from orchestrator.tasks import Conflict
 from orchestrator.workflows.merge_request import (
     CreateMergeRequestStep, PrepareMergeRequestStep, PrepareWorktreeStep, _run,
 )
-from orchestrator.workflows.builtins import feature_workflow
+from builtin_graph_fixtures import specialist_steps_fixture
 from orchestrator.workflows.steps import AssignStep, ReviewStep, task_snapshot
 
 
@@ -63,7 +63,7 @@ class WorktreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(checkout, agent.send_message.call_args.args[1])
         agent.send_message.return_value.full_text = 'APPROVED'
         self.ctx.variables.update(plan='Fix plan', implementation='Committed', implementation_files=['file'])
-        result = await feature_workflow().get_step('review').execute(self.ctx)
+        result = await specialist_steps_fixture().get_step('review').execute(self.ctx)
         self.assertTrue(result.success)
         self.assertEqual(result.output['review_commit'], await _run(checkout, 'git', 'rev-parse', 'HEAD'))
         self.assertEqual(self.ctx.acquire_thread.call_args.kwargs['cwd'], checkout)
@@ -171,7 +171,7 @@ class WorktreeTests(unittest.IsolatedAsyncioTestCase):
         agent = SimpleNamespace(start_thread=AsyncMock(return_value=SimpleNamespace(thread_id='thread')),
                                 send_message=AsyncMock())
         self.ctx.get_agent_for_role = lambda role: agent
-        result = await feature_workflow().get_step('review').execute(self.ctx)
+        result = await specialist_steps_fixture().get_step('review').execute(self.ctx)
         self.assertFalse(result.success)
         self.assertIn('changed since implementation', result.error)
         agent.send_message.assert_not_awaited()
@@ -207,7 +207,7 @@ class WorktreeTests(unittest.IsolatedAsyncioTestCase):
         agent = SimpleNamespace(start_thread=AsyncMock(return_value=SimpleNamespace(thread_id='review-thread')),
                                 send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text='APPROVED')))
         self.ctx.get_agent_for_role = lambda role: agent
-        review = await feature_workflow().get_step('review').execute(self.ctx)
+        review = await specialist_steps_fixture().get_step('review').execute(self.ctx)
         self.assertTrue(review.success, review.error)
         prompt = agent.send_message.call_args.args[1]
         self.assertIn('Selected PR/MR: https://github.com/example/repo/pull/1', prompt)

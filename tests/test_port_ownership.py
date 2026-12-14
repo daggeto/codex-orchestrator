@@ -109,7 +109,7 @@ class ListenerOwnershipTests(unittest.IsolatedAsyncioTestCase):
     async def test_exited_backend_never_accepts_an_existing_listener(self):
         agent = CodexAgent('agent', RoleConfig(name='writer'), 15000)
         agent.stop = AsyncMock()
-        proc = SimpleNamespace(pid=1234, returncode=1)
+        proc = SimpleNamespace(pid=1234, returncode=1, stdout=SimpleNamespace(read=AsyncMock(return_value=b'')), stderr=SimpleNamespace(read=AsyncMock(return_value=b'')))
         with patch('orchestrator.agents.codex.asyncio.create_subprocess_exec', AsyncMock(return_value=proc)), \
              patch('orchestrator.agents.codex.asyncio.sleep', AsyncMock()), \
              patch('orchestrator.agents.codex.process_owns_listener', AsyncMock(return_value=True)) as ownership, \
@@ -123,7 +123,7 @@ class ListenerOwnershipTests(unittest.IsolatedAsyncioTestCase):
     async def test_foreign_listener_rejects_startup_before_websocket_handshake(self):
         agent = CodexAgent('agent', RoleConfig(name='writer'), 15000)
         agent.stop = AsyncMock()
-        proc = SimpleNamespace(pid=1234, returncode=None)
+        proc = SimpleNamespace(pid=1234, returncode=None, stdout=SimpleNamespace(read=AsyncMock(return_value=b'')), stderr=SimpleNamespace(read=AsyncMock(return_value=b'')))
         with patch('orchestrator.agents.codex.asyncio.create_subprocess_exec', AsyncMock(return_value=proc)), \
              patch('orchestrator.agents.codex.asyncio.sleep', AsyncMock()), \
              patch('orchestrator.agents.codex.process_owns_listener', AsyncMock(side_effect=RuntimeError('another process'))), \

@@ -39,7 +39,7 @@ class ReviewHelpersTests(unittest.TestCase):
         from orchestrator.workflows.feature_graph import FEATURE_GRAPH
         from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
         from orchestrator.workflows.feedback import FEEDBACK_GRAPH
-        cases = [(DESIGN_SYSTEM_GRAPH, {'direction-approval': 'discover', 'acceptance': 'build'}),
+        cases = [(DESIGN_SYSTEM_GRAPH, {'direction-approval': 'discover', 'acceptance': 'build-foundation'}),
                  (FEATURE_GRAPH, {'plan-approval': 'plan', 'acceptance': 'implement'}),
                  (FEATURE_LITE_GRAPH, {'plan-approval': 'plan', 'acceptance': 'implement'}),
                  (FEEDBACK_GRAPH, {'human-review': 'implement'})]

@@ -30,6 +30,7 @@ class TaskAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.role = RoleConfig(name='writer')
         self.orch = Orchestrator.__new__(Orchestrator)
         self.orch.store = self.store
+        self.orch.engine = SimpleNamespace(draining=False)
         self.orch.recovery = WorkflowRecovery(self.orch)
         self.orch.config = SimpleNamespace(effective_project_dir=self.root)
         self.orch.workspaces = WorkspaceService(self.orch)

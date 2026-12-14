@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 from orchestrator.workflows.engine import _execution
 from orchestrator.workflows.steps import StepResult
 from orchestrator.workflows.ux_contract import (
-    DIMENSIONS, UXApplicabilityStep, begin_attempt, finish_attempt,
+    DIMENSIONS, REQUIRED_DIMENSIONS, UXApplicabilityStep, begin_attempt, finish_attempt,
     parse_ux_record, require_ux_ready, source_refs, validate_criterion_mapping,
     validate_ux_plan, validate_consultation_dispositions, validate_readonly_roles,
 )
@@ -40,7 +40,7 @@ class UXRecordTests(unittest.TestCase):
 
     def test_invalid_dimensions_ids_and_placeholders(self):
         for mutate in (
-            lambda p: p['dimensions'].pop('actions'),
+            lambda p: p['dimensions'].pop('states_recovery'),
             lambda p: p['criteria'].append(copy.deepcopy(p['criteria'][0])),
             lambda p: p['dimensions']['proposal'].update(criterion_ids=['UX-99']),
             lambda p: p['dimensions']['components'].update(decision='TODO'),
@@ -50,6 +50,12 @@ class UXRecordTests(unittest.TestCase):
             mutate(record)
             with self.assertRaises(ValueError):
                 validate_ux_plan(record)
+
+    def test_optional_dimensions_may_be_omitted_without_losing_required_criteria(self):
+        record = plan_record()
+        for key in set(DIMENSIONS) - set(REQUIRED_DIMENSIONS):
+            record['dimensions'].pop(key)
+        self.assertEqual(validate_ux_plan(record)[0]['id'], 'UX-1')
 
     def test_mapping_requires_every_known_id(self):
         record = {'kind': 'architecture_mapping', 'criteria': []}
