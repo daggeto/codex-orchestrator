@@ -16,8 +16,15 @@ REVISION_REVIEW_INSTRUCTIONS = (
     "Use the available revision history to distinguish recurring findings from newly found "
     "issues; do not invent causes when the evidence is insufficient. If the decision is "
     "unclear, explain what information prevents approval. This explanation will be shown "
-    "to the developer when the workflow stops."
+    "to the developer when the workflow stops.\n"
+    "Revision churn: when requesting changes, check whether this round's blocking finding "
+    "is new, was introduced by the previous revision's own fix in the same code area, and "
+    "the two rounds before it followed the same pattern (three consecutive rounds). If so, "
+    "the approach is not converging: explain the design change that would resolve the whole "
+    "class of findings, then put a standalone " + "REVISION_CHURN line immediately before the "
+    "final decision line. Do not use that marker for recurring, unrelated, or first-time findings."
 )
+REVISION_CHURN_MARKER = re.compile(r"(?m)^[ \t]*REVISION_CHURN[ \t]*\r?$")
 
 
 def source_revision_failure(ctx, decision_keys):
@@ -44,6 +51,14 @@ def source_revision_failure(ctx, decision_keys):
 class SmallChangeRevisionGate(Step):
     async def execute(self, ctx):
         count = ctx.variables.get("source_revision_count", 0)
+        review = ctx.variables.get("review_text", "")
+        if count >= 3 and REVISION_CHURN_MARKER.search(review):
+            reason = (
+                f"Review is not converging after {count} revision rounds: each fix introduced a new "
+                "blocking finding in the same code area. Decide on a design change before revising "
+                "again. The reviewer reported:\n\n" + review.strip()
+            )
+            return StepResult(success=False, output={"summary": reason, "checkpoint_reason": reason}, error=reason)
         if count >= MAX_SOURCE_REVISIONS:
             return source_revision_failure(ctx, ["review_decision"])
         return StepResult(success=True, output={"source_revision_count": count + 1}, next_step="revise")
