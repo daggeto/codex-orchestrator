@@ -40,3 +40,23 @@ Manual acceptance:
 4. Review the frozen fix prompt and branch. Approve with rapid double clicks. Simulate a lost response and retry, including after reload: the same accepted task must be linked. Confirm a 400/409 keeps Findings and explains the failed card. Adjust through the composer or skip.
 5. Simulate missing CLI, timeout and reload during a turn. Confirm readable failure, resend, model changes and retained drafts. Switch sessions while a reply is delayed; it must appear only in its originating session. Repeat with a builder renamed during the turn.
 6. Complete the flow with keyboard and a screen reader. Confirm one finished-reply announcement, action announcement without focus movement, tab navigation, reduced-motion behavior and touch targets.
+
+## Revision 2: page navigation context
+
+Acceptance feedback: opening the workflow assistant and navigating to the feedback-loop page left the old workflow context visible. Root cause: toolbar opening preferred `activeKey` regardless of origin, and route changes did not close the panel.
+
+`AssistantProvider.tsx` now closes the panel when the pathname changes, without aborting turns or moving focus back to the departed page. A render-time origin guard hides stale context before that effect runs, including when restoring localStorage on a different route. Toolbar and Cmd/Ctrl+J reopening choose only the current page's saved active session or registration. An unregistered destination opens the existing empty state. Live reply announcements are also scoped to the visible session, so opening another page cannot announce the previous chat. Sessions, Findings, drafts and pending replies stay attached to their original keys; returning to the origin and opening the assistant resumes them.
+
+Criterion mapping for this revision:
+
+- UX-1: toolbar and shortcut reopen using the current pathname. Their toggle behavior is retained.
+- UX-4 and UX-5: workflow/profile context and form callbacks remain bound to their own registrations; navigation to another workflow does not resume the old workflow.
+- UX-6 and UX-7: Investigate auto-start remains an explicit open event; its saved chat and Findings resume on its own task page.
+- UX-11: revised in response to acceptance feedback. The panel closes on page navigation instead of displaying the origin chat across pages. Saved chats survive; the destination page determines the next open. The original cross-page origin-link flow is superseded by returning to the origin page and reopening its saved chat.
+- F6: delayed success and failure still target the sending session; navigation does not cancel or retarget requests.
+- F7, UX-9: reload reconciliation and action idempotency are unchanged. No storage-event listener or cross-tab synchronization was added; a restored foreign-origin panel is hidden on each tab independently.
+- UX-2, UX-3, UX-8, UX-10, UX-12, B1–B4, F8, F9 and R1: no source behavior changed by this revision. Manual acceptance remains pending.
+
+Written regression cases in `navigation.test.ts` cover destination registration selection, unregistered destinations, same-origin reload/resume, returning from another active session and different task origins. No tests, typecheck, lint, builds, browser checks or dependency installs were run.
+
+Revision acceptance: open the assistant on Workflow A, navigate to the feedback-loop workflow, then reopen. The panel must close during navigation and show only feedback-loop context after reopening. Repeat with `/feedback`: reopening must show the unregistered empty state. Return to Workflow A and confirm its transcript and unsent draft remain. Repeat while an agent request is pending, with delayed success and delayed failure; the result must appear only in Workflow A's saved chat. Reload on the destination with a saved foreign-origin active session and confirm it is not shown. Recheck Cmd/Ctrl+J and Investigate on two different tasks.

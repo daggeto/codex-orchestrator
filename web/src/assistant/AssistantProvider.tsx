@@ -4,6 +4,8 @@ import type { BuilderMessage, BuilderProposal } from '../types';
 import type { ActionCard, AssistantMode, AssistantSession, ModelChoice } from './types';
 import { prune, readJson, reconcile, removeStored, STORAGE_KEY, writeJson } from './storage';
 import { request } from './agents';
+import { useLocation } from 'react-router';
+import { pageSessionKey, panelOnPage } from './navigation';
 interface State { open: boolean; activeKey: string | null; sessions: Record<string, AssistantSession> }
 interface API {
   state: State; activeKey: string | null; registry: MutableRefObject<Map<string, AssistantMode>>; retained: MutableRefObject<Map<string, AssistantMode>>; opener: MutableRefObject<HTMLElement | null>;
@@ -16,6 +18,8 @@ interface API {
 const Context = createContext<API | null>(null);
 export function useAssistant() { const value = useContext(Context); if (!value) throw new Error('AssistantProvider is required'); return value; }
 export function AssistantProvider({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  const previousPath = useRef(pathname);
   const [state, setState] = useState<State>(() => {
     const saved = readJson<State>(() => localStorage, STORAGE_KEY);
     try { return saved ? { ...saved, sessions: prune(Object.fromEntries(Object.entries(saved.sessions).map(([k, s]) => [k, reconcile(s)]))) } : { open: false, activeKey: null, sessions: {} }; }
@@ -29,11 +33,19 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const flights = useRef(new Map<string, AbortController>());
   const locks = useRef(new Set<string>());
   const [busy, setBusy] = useState<string[]>([]);
-  const [announcement, announce] = useState('');
+  const [announcement, announce] = useState({ key: '', text: '' });
   const [choice, setChoice] = useState<ModelChoice>(() => readJson<ModelChoice>(() => localStorage, 'builder-assistant-model') || { provider: 'claude', model: '', effort: '' });
   function change(fn: (s: State) => State) { const next = fn(current.current); current.current = next; setState(next); writeJson(() => localStorage, STORAGE_KEY, { ...next, sessions: prune(next.sessions) }); }
   function update(key: string, fn: (s: AssistantSession) => AssistantSession) { change(s => s.sessions[key] ? { ...s, sessions: { ...s.sessions, [key]: { ...fn(s.sessions[key]), updatedAt: Date.now() } } } : s); }
   useEffect(() => writeJson(() => localStorage, 'builder-assistant-model', choice), [choice]);
+  useEffect(() => {
+    const navigated = previousPath.current !== pathname;
+    previousPath.current = pathname;
+    if (current.current.open && (navigated || !panelOnPage(pathname, current.current.activeKey, current.current.sessions))) {
+      // Do not abort turns or restore focus to the page we just left.
+      change(s => ({ ...s, open: false }));
+    }
+  }, [pathname]);
   async function send(key: string, text?: string) {
     const mode = registry.current.get(key) || retained.current.get(key);
     const session = current.current.sessions[key];
@@ -50,13 +62,13 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       update(target(), s => ({ ...s, messages: [...s.messages, { id, role: 'assistant' as const, content: turn.reply }].slice(-100),
         cards: [...s.cards.map(c => c.status === 'waiting' && turn.cards?.some(n => n.kind === c.kind) ? { ...c, status: 'superseded' as const } : c), ...(turn.cards || []).map(c => ({ ...c, payload: structuredClone(c.payload), afterMessageId: id }))],
         ...(turn.findings != null ? { findings: turn.findings, findingsUpdatedAt: new Date().toISOString(), unseen: true } : {}) }));
-      announce(`${turn.reply}${turn.cards?.length ? ' Action waiting for your approval.' : ''}`);
+      announce({ key: target(), text: `${turn.reply}${turn.cards?.length ? ' Action waiting for your approval.' : ''}` });
     } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, error: reason instanceof Error ? reason.message : String(reason) })); }
     finally { if (flights.current.get(target()) === controller) { flights.current.delete(target()); setBusy([...flights.current.keys()]); } turnTargets.current.delete(controller); }
   }
   function open(key?: string) {
     if (!current.current.open || (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.assistant-panel-body'))) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    key ||= current.current.activeKey || [...registry.current.keys()].at(-1);
+    key ||= pageSessionKey(pathname, current.current.activeKey, current.current.sessions, registry.current.values());
     const mode = key ? registry.current.get(key) : undefined;
     if (key && mode && !current.current.sessions[key]) {
       const legacyKey = `builder-chat:${key}`;
@@ -96,7 +108,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     } catch (reason) { patch({ status: 'failed', error: reason instanceof Error ? reason.message : String(reason) }); }
     finally { locks.current.delete(card.id); }
   }
-  const value: API = { state, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement, update, open, close, toggle, send, execute,
+  const visibleState = panelOnPage(pathname, state.activeKey, state.sessions) ? state : { ...state, open: false };
+  const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, close, toggle, send, execute,
     register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); return () => { registry.current.delete(mode.key); }; },
     renameSession(from, to) { const flight = flights.current.get(from); if (flight) { flights.current.delete(from); flights.current.set(to, flight); turnTargets.current.set(flight, to); setBusy([...flights.current.keys()]); } change(s => { const old = s.sessions[from]; if (!old) return s; const sessions = { ...s.sessions, [to]: { ...old, key: to, origin: { ...old.origin, path: old.origin.path.replace(/\/new$/, `/${to.split(':').slice(1).join(':')}`) } } }; delete sessions[from]; return { ...s, sessions, activeKey: s.activeKey === from ? to : s.activeKey }; }); },
     removeSession(key) { flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); change(s => { const sessions = { ...s.sessions }; delete sessions[key]; return { ...s, sessions, activeKey: s.activeKey === key ? null : s.activeKey }; }); },
