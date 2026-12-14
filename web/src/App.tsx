@@ -1,3 +1,4 @@
+import { AssistantProvider } from './assistant/AssistantProvider';
 import { HashRouter, Link, Navigate, Route, Routes } from 'react-router';
 import { FeedbackListPage, FeedbackPage } from './pages/FeedbackPage';
 import { Monitor } from './Monitor';
@@ -17,7 +18,7 @@ import { DesignBriefPage } from './pages/DesignBriefPage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
 
 export function App() {
-  return <HashRouter><NavigationProvider><TerminalProvider><AppShell><Routes>
+  return <HashRouter><NavigationProvider><TerminalProvider><AssistantProvider><AppShell><Routes>
     <Route path="/" element={<OverviewPage />} /><Route path="/repositories" element={<RepositoriesPage />} /><Route path="/home" element={<Navigate to="/" replace />} />
     <Route path="/repositories/:repositoryId" element={<RepositoryPage />} />
     <Route path="/repositories/:repositoryId/design-system" element={<DesignSystemPage />} />
@@ -34,5 +35,5 @@ export function App() {
     <Route path="/feedback/:feedbackId" element={<FeedbackPage />} />
     <Route path="/monitor" element={<Monitor />} />
     <Route path="*" element={<p>Page not found. <Link to="/">Overview</Link></p>} />
-  </Routes></AppShell></TerminalProvider></NavigationProvider></HashRouter>;
+  </Routes></AppShell></AssistantProvider></TerminalProvider></NavigationProvider></HashRouter>;
 }

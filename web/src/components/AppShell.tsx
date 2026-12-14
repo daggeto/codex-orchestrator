@@ -1,3 +1,4 @@
+import { AssistantPanel, AssistantToggle } from '../assistant/AssistantPanel';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router';
@@ -35,12 +36,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="shell-toolbar"><SheetTrigger ref={trigger} render={<Button className="mobile-menu" />} onClick={() => { destination.current = false; }}>Open navigation</SheetTrigger>
           <span className="shell-context">Workspace / <strong>{location.pathname === '/monitor' ? 'Service monitor' : 'Orchestrator'}</strong></span>
           <ShellMenu />
-          <TerminalToggle />
+          <TerminalToggle /><AssistantToggle />
         </div>
         <main id="page-content" className="repository-content" tabIndex={-1}>{children}</main>
       </div>
       <TerminalPanel />
     </Sheet>
+    <AssistantPanel terminalOpen={terminals.open && terminals.tabs.length > 0} />
     <UsageWidget />
     <FeedbackWidget />
   </SidebarProvider>;

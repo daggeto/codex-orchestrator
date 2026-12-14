@@ -11,6 +11,7 @@ import { AttachmentPicker } from './AttachmentPicker';
 import { MessageContent } from './MessageContent';
 
 interface Props {
+  hideTranscript?: boolean; enterToSend?: boolean; prefill?: { text: string; nonce: number };
   assistantLabel?: string; draftKey?: string; messages: ChatMessage[]; onSubmit: (message: string, attachments: AttachmentSubmission) => Promise<void>;
   attachmentContext?: AttachmentContext;
   attachmentLocked?: boolean; acceptedAttachmentDraft?: string;
@@ -21,7 +22,7 @@ interface Props {
   busyLabel?: string; submitHint?: ReactNode; focusAfterSubmit?: boolean;
   toolbar?: ReactNode; children?: ReactNode; rows?: number; hint?: string; resetKey?: number;
 }
-export function Chat({ assistantLabel = 'Agent', attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.', emptyError, validate, submitShortcut = false, labelHidden = false, afterPrompt, footerStart, submitVariant = 'primary', busyLabel = 'Sending…', submitHint, focusAfterSubmit = false }: Props) {
+export function Chat({ hideTranscript = false, enterToSend = false, prefill, assistantLabel = 'Agent', attachmentLocked = false, acceptedAttachmentDraft, attachmentContext, draftKey, messages, onSubmit, label, placeholder, submitLabel = 'Send', loading = false, disabled = false, submitDisabled = false, submitReason, error, toolbar, children, resetKey, rows = 5, hint = 'Use multiple lines for context. Submit with the button below.', emptyError, validate, submitShortcut = false, labelHidden = false, afterPrompt, footerStart, submitVariant = 'primary', busyLabel = 'Sending…', submitHint, focusAfterSubmit = false }: Props) {
   const id = useId();
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const [empty, setEmpty] = useState(false);
@@ -35,21 +36,23 @@ export function Chat({ assistantLabel = 'Agent', attachmentLocked = false, accep
   useEffect(() => { if (resetKey !== undefined) setDraft(''); setFailure(''); }, [resetKey]);
   useEffect(() => { if (draftKey) { try { sessionStorage.setItem(draftKey, draft); } catch { setDurable(false); } } }, [draftKey, draft]);
   useEffect(() => { if (acceptedAttachmentDraft) attachments.clear(acceptedAttachmentDraft); }, [acceptedAttachmentDraft]);
+  useEffect(() => { if (prefill) { version.current += 1; setDraft(prefill.text); promptRef.current?.focus(); } }, [prefill?.nonce]);
   const blocked = loading || sending || attachments.submitted;
   const cannotSubmit = disabled || submitDisabled || blocked;
   // A caller managing recovery can supply an empty error to clear transport failures.
   const shownError = error ?? failure;
   return <div className="chat" aria-busy={loading || sending}>
-    <div className="chat-transcript" role="log" aria-label={`${label} transcript`} aria-live="polite" aria-relevant="additions text" tabIndex={0}>
+    {!hideTranscript && <div className="chat-transcript" role="log" aria-label={`${label} transcript`} aria-live="polite" aria-relevant="additions text" tabIndex={0}>
       {messages.map(message => <article className={`chat-message ${message.role}`} key={message.id}>
         <strong>{message.role === 'user' ? 'You' : message.role === 'assistant' ? assistantLabel : 'Orchestrator'}</strong>
         <MessageContent text={message.content} />
       </article>)}
-    </div>
+    </div>}
     {attachments.acceptedTaskId && <p role="status">Your request was accepted. <Link to={`/tasks/${encodeURIComponent(attachments.acceptedTaskId)}`} onClick={() => {
       attachments.clear(attachments.payload.draft_id);
     }}>Open accepted task</Link> to view its progress and files.</p>}
     <form onKeyDownCapture={event => {
+      if (enterToSend && event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.target instanceof HTMLTextAreaElement) { event.preventDefault(); event.currentTarget.requestSubmit(); }
       if (submitShortcut && (event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.requestSubmit(); }
     }} onDragOver={event => { if (attachmentContext && event.dataTransfer.types.includes('Files')) event.preventDefault(); }} onDrop={event => { if (attachmentContext && event.dataTransfer.files.length) { event.preventDefault(); if (!blocked && !attachmentLocked) void attachments.select(event.dataTransfer.files); } }} onSubmit={async event => {
       event.preventDefault();

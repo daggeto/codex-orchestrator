@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { get, post, send } from '../api';
 import type { DevSetupChatReply, DevSetupListing, DevSetupMessage, DevSetupSaveResult } from '../types';
-import { readJson, removeStored, writeJson } from './BuilderAssistant';
+import { readJson, removeStored, writeJson } from '../assistant/storage';
 import { MessageContent } from './MessageContent';
 import { Button } from './ui/Button';
 

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Bot, Eye, Pencil, Shield, ShieldAlert } from 'lucide-react';
-import { BuilderAssistant } from '../components/BuilderAssistant';
+import { useBuilderMode } from '../assistant/useBuilderMode';
+import { useAssistant } from '../assistant/AssistantProvider';
 import { FallbackFields, describeFallback, initialFallback, profileFallback } from '../components/FallbackFields';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError, get, post, send } from '../api';
@@ -78,15 +79,18 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
     } finally { setBusy(false); }
   }
 
+  const { renameSession, removeSession } = useAssistant();
   const save = () => act(async () => {
     if (profile) await send('PUT', `/api/profiles/${profile.name}`, { config: draft, version: profile.version });
     else await post('/api/profiles', { config: draft });
+    if (!profile) renameSession('profile:new', `profile:${draft.name}`);
     onSaved();
     if (!profile) navigate(`/profiles/${draft.name}`);
   });
   const remove = () => act(async () => {
     if (!profile || !window.confirm(`Delete profile ${profile.name}? Workflows that use it stop offering it.`)) return;
     await send('DELETE', `/api/profiles/${profile.name}`);
+    removeSession(`profile:${profile.name}`);
     onSaved(); navigate('/profiles');
   });
   const reset = () => act(async () => {
@@ -102,6 +106,7 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
       sandbox: next?.capabilities.sandbox_modes.includes(proposal.profile!.sandbox) ? proposal.profile!.sandbox : current.sandbox }));
   }
 
+  const assistant = useBuilderMode({ kind: 'profile', name: profile?.name, draft, onApply: applyProposal, renderPreview: proposal => proposal.profile && <ProfileSummary config={proposal.profile} />, suggestions: ['A careful code reviewer that never edits files', 'A fast implementer for small, well-scoped fixes', 'A planner that breaks a task into steps and risks'] });
   return <div className="profile-workspace">
   <form className="profile-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <header className="profile-identity">
@@ -183,9 +188,7 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
     </div>
     {profile && <Revisions name={profile.name} version={profile.version} />}
   </form>
-  <BuilderAssistant kind="profile" storageKey={`builder-chat:profile:${profile?.name || 'new'}`} draft={draft} editing={profile?.name}
-    providers={providers} onApply={applyProposal} renderProposal={proposal => proposal.profile && <ProfileSummary config={proposal.profile} />}
-    suggestions={['A careful code reviewer that never edits files', 'A fast implementer for small, well-scoped fixes', 'A planner that breaks a task into steps and risks']} />
+  <Button onClick={assistant.open}>Plan with assistant</Button>
   </div>;
 }
 

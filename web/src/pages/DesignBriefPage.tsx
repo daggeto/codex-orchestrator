@@ -5,7 +5,7 @@ import { post } from '../api';
 import { useResource } from '../useResource';
 import { workspaceLabel } from '../workspaceLabel';
 import { designSystemPath } from '../designSystem';
-import { readJson, removeStored, writeJson } from '../components/BuilderAssistant';
+import { readJson, removeStored, writeJson } from '../assistant/storage';
 import { MessageContent } from '../components/MessageContent';
 import { AttachmentPicker, LocalPreview } from '../components/AttachmentPicker';
 import { useAttachments } from '../useAttachments';
