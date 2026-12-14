@@ -208,12 +208,14 @@ elif 'logs' in args:
         self.assertFalse(service.items)
         self.assertFalse(service.reservations._handles)
 
-    async def test_native_checkout_keeps_dependency_error(self):
+    async def test_orchestrator_checkout_uses_docker(self):
         path = Path(self.workspaces[self.wid]['path']) / 'src/orchestrator/cli.py'
         path.parent.mkdir(parents=True)
         path.touch()
-        with self.assertRaisesRegex(ValueError, 'Install frontend dependencies'):
-            await self.service.start(self.wid)
+        status = await self.service.start(self.wid)
+        self.assertEqual('docker', status['runner'])
+        await asyncio.wait_for(self.service.items[self.wid]['task'], 10)
+        await self.service.stop(self.wid)
 
     async def test_start_failures_release_ports_and_append_logs(self):
         for scenario in ('start-fail', 'exited'):
