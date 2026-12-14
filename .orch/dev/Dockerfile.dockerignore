@@ -1,0 +1,13 @@
+.git
+.orch
+**/node_modules
+**/__pycache__
+**/*.pyc
+.venv
+venv
+web/dist
+.backend.log
+*.log
+.env
+.env.*
+.DS_Store

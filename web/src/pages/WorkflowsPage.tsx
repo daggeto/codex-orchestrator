@@ -8,7 +8,9 @@ import { Button } from '../components/ui/Button';
 import { Disclosure } from '../components/ui/Disclosure';
 import { PageHeader } from '../components/ui/PageHeader';
 import { NativeSelect } from '../components/ui/primitives/native-select';
-import { BuilderAssistant, moveChat, readJson, removeStored, writeJson } from '../components/BuilderAssistant';
+import { readJson, removeStored, writeJson } from '../assistant/storage';
+import { useBuilderMode } from '../assistant/useBuilderMode';
+import { useAssistant } from '../assistant/AssistantProvider';
 import { FallbackFields, describeFallback, initialFallback, profileFallback } from '../components/FallbackFields';
 import type { AgentProfile, BuilderProposal, FallbackConfig, GraphDefinition, GraphEdge, GraphNode, GraphProblem, NodePreview, ProviderInfo, StoredWorkflow, SystemWorkflow, WorkflowMeta } from '../types';
 
@@ -109,7 +111,8 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   stored?: StoredWorkflow; profiles: AgentProfile[]; providers: ProviderInfo[]; meta: WorkflowMeta; onSaved: () => void; onProfilesChanged: () => void;
 }) {
   const navigate = useNavigate();
-  const chatKey = `builder-chat:workflow:${stored?.name || 'new'}`;
+  const chatKey = `workflow:${stored?.name || 'new'}`;
+  const { renameSession, removeSession } = useAssistant();
   const draftKey = `builder-draft:workflow:${stored?.name || 'new'}`;
   const baseline = useMemo(() => autoLayout(stored ? structuredClone(stored.definition) : emptyDefinition()), [stored]);
   // The unsaved form survives reloads alongside the planner chat. A draft made against an older saved version is dropped.
@@ -252,7 +255,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       if (stored) await send('PUT', `/api/workflow-defs/${stored.name}`, { definition, version: stored.version });
       else await post('/api/workflow-defs', { definition });
       removeStored(draftKey);
-      if (!stored) moveChat(chatKey, `builder-chat:workflow:${definition.name}`);
+      if (!stored) renameSession(chatKey, `workflow:${definition.name}`);
       onSaved();
       if (!stored) navigate(`/workflows/${definition.name}`);
     } catch (reason) {
@@ -262,7 +265,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   }
   async function remove() {
     if (!stored || !window.confirm(`Delete workflow ${stored.name}? Running tasks keep going.`)) return;
-    await send('DELETE', `/api/workflow-defs/${stored.name}`).then(() => { removeStored(draftKey); removeStored(chatKey); onSaved(); navigate('/workflows'); }, reason => setError(String(reason)));
+    await send('DELETE', `/api/workflow-defs/${stored.name}`).then(() => { removeStored(draftKey); removeSession(chatKey); onSaved(); navigate('/workflows'); }, reason => setError(String(reason)));
   }
   async function preview() {
     setError('');
@@ -292,6 +295,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   const linkFrom = link && draft.nodes.find(node => node.id === link.from);
   const nodeCount = draft.nodes.length;
 
+  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
   return <div className="wf-builder">
     <header className="wf-topbar">
       <div className="wf-title">
@@ -384,9 +388,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       </aside>
     </div>
 
-    <BuilderAssistant kind="workflow" storageKey={chatKey} draft={draft} editing={stored?.name}
-      hasDraft={dirty} onClear={clearDraft} providers={providers} onApply={applyProposal} renderProposal={proposal => <WorkflowProposal proposal={proposal} />}
-      suggestions={['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review']} />
+    <Button onClick={assistant.open}>Plan with assistant</Button>
 
     {previews && <section aria-label="Prompt preview" className="wf-previews"><h2>Prompt preview</h2><p className="workflow-hint">The first message each agent receives, with sample values. No agents are started.</p>
       {previews.map(item => <Disclosure key={item.node} title={`${labelOf(item.node)} · ${item.profile || 'you'}${item.fallback ? ` (fallback ${describeFallback(item.fallback, providers)})` : ''} · ${Object.entries(item.routes).map(([status, target]) => `${statusLabels[status] || status} → ${labelOf(target)}`).join(', ') || 'ends the workflow'}`}>

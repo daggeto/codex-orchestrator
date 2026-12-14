@@ -1,0 +1,13 @@
+services:
+  dashboard:
+    build:
+      context: ../..
+      dockerfile: .orch/dev/Dockerfile
+    init: true
+    ports:
+      - "5173"
+    volumes:
+      - /data
+    labels:
+      orch.open: "true"
+      orch.health: /health
