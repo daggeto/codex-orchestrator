@@ -1,7 +1,6 @@
 """Test instance lifecycle stays independent of task locks and leases."""
 import asyncio
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -93,20 +92,19 @@ class InstancesApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual('stopped', result['state'])
 
     async def test_removal_refuses_running_instance_and_stop_ignores_task_lock(self):
-        process = await asyncio.create_subprocess_exec(
-            sys.executable, '-c', 'import time; time.sleep(60)', start_new_session=True)
-        self.service.items['wt'] = {
-            'directory': Path(self.temp.name), 'url': 'http://127.0.0.1:1',
-            'processes': [process], 'ready': True,
-        }
-        self.addAsyncCleanup(self.service.stop, 'wt')
-        status, result = await self.request('DELETE', '/api/workspaces/wt')
-        self.assertEqual(400, status)
-        self.assertEqual('Stop the test instance before removing this worktree.', result['error'])
-        status, result = await self.request('DELETE', '/api/workspaces/wt/instance')
+        stopped = []
+        async def stop(item):
+            stopped.append(item)
+        self.service.items['wt'] = {'runner': 'docker', 'phase': 'running', 'leftovers': False}
+        with patch.object(self.service.docker, 'stop', stop):
+            status, result = await self.request('DELETE', '/api/workspaces/wt')
+            self.assertEqual(400, status)
+            self.assertEqual('Stop the test instance before removing this worktree.', result['error'])
+            status, result = await self.request('DELETE', '/api/workspaces/wt/instance')
         self.assertEqual(200, status)
         self.assertEqual('stopped', result['state'])
-        self.assertIsNotNone(process.returncode)
+        self.assertEqual(1, len(stopped))
+        self.assertNotIn('wt', self.service.items)
 
     async def test_get_never_waits_for_docker(self):
         blocked = asyncio.Event()

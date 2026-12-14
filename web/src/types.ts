@@ -256,7 +256,7 @@ export interface InstanceFailure { kind: string; message: string; log_tail: stri
 export interface DevSetupState { state: 'missing' | 'checking' | 'invalid' | 'ready' | 'unchecked'; path: string; reason?: string }
 export interface DockerState { state: 'checking' | 'available' | 'unavailable'; reason?: string }
 export interface InstanceStatus {
-  runner?: 'native' | 'docker'; state: 'stopped' | 'building' | 'starting' | 'running' | 'failed';
+  runner?: 'docker'; state: 'stopped' | 'building' | 'starting' | 'running' | 'failed';
   url?: string; data_dir?: string; log_path?: string; services?: InstanceService[]; failure?: InstanceFailure;
   health?: { service: string; path: string; timeout_seconds: number }; setup?: DevSetupState; docker?: DockerState;
 }

@@ -1,0 +1,467 @@
+{
+  "version": 1,
+  "name": "Assistant panel",
+  "slug": "assistant-panel",
+  "created": "2026-12-13T22:00:41+02:00",
+  "brief": "BRIEF.md",
+  "tokens": "tokens.json",
+  "screens": [
+    {
+      "id": "assistant-panel-general-default",
+      "title": "Assistant panel, General mode",
+      "file": "screens/assistant-panel-general-default.html",
+      "route": "/",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Panel anatomy. Docked at 420px beside the Overview. The toolbar Assistant button shows the open state."
+    },
+    {
+      "id": "assistant-panel-general-empty",
+      "title": "Assistant panel, General mode, empty",
+      "file": "screens/assistant-panel-general-empty.html",
+      "route": "/",
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "Suggestions come from the page: the failed task, the oldest waiting task, today's finished work. Focus starts in the composer."
+    },
+    {
+      "id": "assistant-panel-general-loading",
+      "title": "Assistant panel, General mode, thinking",
+      "file": "screens/assistant-panel-general-loading.html",
+      "route": "/",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "The spinner becomes a static running icon under reduced motion. The reply is announced once when it finishes."
+    },
+    {
+      "id": "assistant-panel-general-loading-history",
+      "title": "Assistant panel, General mode, resuming history",
+      "file": "screens/assistant-panel-general-loading-history.html",
+      "route": "/",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "Skeleton lines appear only when resumed history takes longer than 300ms. The composer is usable while it loads."
+    },
+    {
+      "id": "assistant-panel-general-sparse",
+      "title": "Assistant panel, General mode, one exchange",
+      "file": "screens/assistant-panel-general-sparse.html",
+      "route": "/",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "Composer keeps focus after sending."
+    },
+    {
+      "id": "assistant-panel-general-dense",
+      "title": "Assistant panel, General mode, long thread",
+      "file": "screens/assistant-panel-general-dense.html",
+      "route": "/",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "Scrolled up while a reply arrived: no auto-scroll, a New reply pill jumps to the bottom. Auto-scroll only when already at the bottom."
+    },
+    {
+      "id": "assistant-panel-general-error",
+      "title": "Assistant panel, General mode, agent error",
+      "file": "screens/assistant-panel-general-error.html",
+      "route": "/",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Inline Notice in the conversation. The draft and attachments are kept."
+    },
+    {
+      "id": "assistant-panel-general-error-empty-send",
+      "title": "Assistant panel, General mode, empty send",
+      "file": "screens/assistant-panel-general-error-empty-send.html",
+      "route": "/",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Send is never pre-disabled. An empty send shows this inline error under the composer."
+    },
+    {
+      "id": "assistant-panel-investigate-default",
+      "title": "Assistant panel, Investigate, action waiting",
+      "file": "screens/assistant-panel-investigate-default.html",
+      "route": "/tasks/142",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Opened from Investigate on Task #142. The waiting card is the one loud thing; Fix from findings stays secondary until no card waits."
+    },
+    {
+      "id": "assistant-panel-investigate-findings",
+      "title": "Assistant panel, Investigate, Findings tab",
+      "file": "screens/assistant-panel-investigate-findings.html",
+      "route": "/tasks/142",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Findings are editable inline and saved onto the task. With findings and no waiting card, Fix from findings is the primary action."
+    },
+    {
+      "id": "assistant-panel-investigate-empty",
+      "title": "Assistant panel, Investigate, just opened",
+      "file": "screens/assistant-panel-investigate-empty.html",
+      "route": "/tasks/142",
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "Never blank: the context is attached and the first read is already running. The Findings tab shows: Findings appear here as we confirm them."
+    },
+    {
+      "id": "assistant-panel-investigate-empty-findings",
+      "title": "Assistant panel, Investigate, empty Findings",
+      "file": "screens/assistant-panel-investigate-empty-findings.html",
+      "route": "/tasks/142",
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "Send is primary until the findings have content."
+    },
+    {
+      "id": "assistant-panel-investigate-loading",
+      "title": "Assistant panel, Investigate, reading",
+      "file": "screens/assistant-panel-investigate-loading.html",
+      "route": "/tasks/142",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "Each batch of reads is one quiet line. The running batch shows a spinner and the present tense."
+    },
+    {
+      "id": "assistant-panel-investigate-sparse",
+      "title": "Assistant panel, Investigate, one finding, page changed",
+      "file": "screens/assistant-panel-investigate-sparse.html",
+      "route": "/",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "One finding, no actions. The user navigated to Overview: the chat stays on its origin, with a link back and an explicit New chat here."
+    },
+    {
+      "id": "assistant-panel-investigate-dense",
+      "title": "Assistant panel, Investigate, many reads and actions",
+      "file": "screens/assistant-panel-investigate-dense.html",
+      "route": "/tasks/142",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "Reads group into one line per batch. Older cards fold to one line; only the newest stays expanded."
+    },
+    {
+      "id": "assistant-panel-investigate-error",
+      "title": "Assistant panel, Investigate, action failed",
+      "file": "screens/assistant-panel-investigate-error.html",
+      "route": "/tasks/142",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Failed card: one sentence on what broke and what to do, raw output below, Retry and Ask agent to adjust."
+    },
+    {
+      "id": "assistant-panel-investigate-success",
+      "title": "Assistant panel, Investigate, continued",
+      "file": "screens/assistant-panel-investigate-success.html",
+      "route": "/tasks/142",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "Finished card links to the step. A Notice confirms the outcome and links to the task."
+    },
+    {
+      "id": "assistant-panel-investigate-permission",
+      "title": "Assistant panel, Investigate, needs you",
+      "file": "screens/assistant-panel-investigate-permission.html",
+      "route": "/tasks/142",
+      "state": "permission",
+      "viewport": 1440,
+      "notes": "Never-list actions (merge, push, archive, delete a worktree, start a workflow) never run here, even with auto-approve. The button jumps to the task page's own control."
+    },
+    {
+      "id": "assistant-panel-answer-default",
+      "title": "Assistant panel, Answer, question pinned",
+      "file": "screens/assistant-panel-answer-default.html",
+      "route": "/tasks/141",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Opened from Answer in chat. The PendingInput question is pinned above the composer and collapses to one line. Send answer is the primary action; Send is secondary."
+    },
+    {
+      "id": "assistant-panel-answer-loading",
+      "title": "Assistant panel, Answer, loading question",
+      "file": "screens/assistant-panel-answer-loading.html",
+      "route": "/tasks/141",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "Skeleton shaped like the options."
+    },
+    {
+      "id": "assistant-panel-answer-sparse",
+      "title": "Assistant panel, Answer, before any chat",
+      "file": "screens/assistant-panel-answer-sparse.html",
+      "route": "/tasks/141",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "Question with 2 options and nothing chosen yet."
+    },
+    {
+      "id": "assistant-panel-answer-dense",
+      "title": "Assistant panel, Answer, six options",
+      "file": "screens/assistant-panel-answer-dense.html",
+      "route": "/tasks/141",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "Up to 6 options. The summary starts collapsed; the question body scrolls inside the pinned panel and the thread shrinks."
+    },
+    {
+      "id": "assistant-panel-answer-error",
+      "title": "Assistant panel, Answer, answer not sent",
+      "file": "screens/assistant-panel-answer-error.html",
+      "route": "/tasks/141",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "The chosen answer stays selected after reload when the question still has that option."
+    },
+    {
+      "id": "assistant-panel-answer-success",
+      "title": "Assistant panel, Answer, answer sent",
+      "file": "screens/assistant-panel-answer-success.html",
+      "route": "/tasks/141",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "The pinned question goes away. The panel stays open in Chat."
+    },
+    {
+      "id": "assistant-panel-expanded-default",
+      "title": "Assistant panel, expanded, design brief",
+      "file": "screens/assistant-panel-expanded-default.html",
+      "route": "/designs/new",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Opened from New design brief, which opens expanded. Chat 480px, notes up to reading-max. The main column is hidden; the collapse button returns to the docked panel."
+    },
+    {
+      "id": "assistant-panel-expanded-empty",
+      "title": "Assistant panel, expanded, empty brief",
+      "file": "screens/assistant-panel-expanded-empty.html",
+      "route": "/designs/new",
+      "state": "empty",
+      "viewport": 1440,
+      "notes": "Copy brief stays enabled; copying an empty brief copies the headings only."
+    },
+    {
+      "id": "assistant-panel-expanded-loading",
+      "title": "Assistant panel, expanded, loading notes",
+      "file": "screens/assistant-panel-expanded-loading.html",
+      "route": "/designs/new",
+      "state": "loading",
+      "viewport": 1440,
+      "notes": "Notes skeleton of headings and lines."
+    },
+    {
+      "id": "assistant-panel-expanded-sparse",
+      "title": "Assistant panel, expanded, a few sections",
+      "file": "screens/assistant-panel-expanded-sparse.html",
+      "route": "/designs/new",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "Sections not covered yet say so in fg-muted."
+    },
+    {
+      "id": "assistant-panel-expanded-dense",
+      "title": "Assistant panel, expanded, long setup plan",
+      "file": "screens/assistant-panel-expanded-dense.html",
+      "route": "/workspaces/acme/setup",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "A 400-line plan scrolls independently of the chat. Shown scrolled to section 4."
+    },
+    {
+      "id": "assistant-panel-expanded-error",
+      "title": "Assistant panel, expanded, save failed",
+      "file": "screens/assistant-panel-expanded-error.html",
+      "route": "/designs/new",
+      "state": "error",
+      "viewport": 1440,
+      "notes": "Edits stay in the editor. Retry saves them again."
+    },
+    {
+      "id": "assistant-panel-expanded-success",
+      "title": "Assistant panel, expanded, brief copied",
+      "file": "screens/assistant-panel-expanded-success.html",
+      "route": "/designs/new",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "The button reads Copied for 2 seconds, then returns to Copy brief."
+    },
+    {
+      "id": "assistant-settings-default",
+      "title": "Chat settings, default",
+      "file": "screens/assistant-settings-default.html",
+      "route": "/tasks/142",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Popover from the settings button. Changes apply immediately and show in the agent chip."
+    },
+    {
+      "id": "assistant-settings-loading",
+      "title": "Chat settings, loading models",
+      "file": "screens/assistant-settings-loading.html",
+      "route": "/tasks/142",
+      "state": "loading",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-settings-sparse",
+      "title": "Chat settings, one provider",
+      "file": "screens/assistant-settings-sparse.html",
+      "route": "/tasks/142",
+      "state": "sparse",
+      "viewport": 1440,
+      "notes": "Codex is listed but disabled with (not installed)."
+    },
+    {
+      "id": "assistant-settings-dense",
+      "title": "Chat settings, many models",
+      "file": "screens/assistant-settings-dense.html",
+      "route": "/tasks/142",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "Native select; the open list scrolls. Drawn open here."
+    },
+    {
+      "id": "assistant-settings-error",
+      "title": "Chat settings, models failed to load",
+      "file": "screens/assistant-settings-error.html",
+      "route": "/tasks/142",
+      "state": "error",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-settings-success",
+      "title": "Chat settings, model changed",
+      "file": "screens/assistant-settings-success.html",
+      "route": "/tasks/142",
+      "state": "success",
+      "viewport": 1440,
+      "notes": "The header chip updates as soon as the select changes."
+    },
+    {
+      "id": "assistant-settings-permission",
+      "title": "Chat settings, auto-approve on",
+      "file": "screens/assistant-settings-permission.html",
+      "route": "/tasks/142",
+      "state": "permission",
+      "viewport": 1440,
+      "notes": "Auto-approve on shows a persistent amber badge in the header. Clicking the badge turns it off."
+    },
+    {
+      "id": "assistant-panel-general-permission",
+      "title": "Assistant panel, General mode, provider unavailable",
+      "file": "screens/assistant-panel-general-permission.html",
+      "route": "/",
+      "state": "permission",
+      "viewport": 1440,
+      "notes": "Change model opens settings with the provider field in error."
+    },
+    {
+      "id": "assistant-history-default",
+      "title": "Chat history, default",
+      "file": "screens/assistant-history-default.html",
+      "route": "/",
+      "state": "default",
+      "viewport": 1440,
+      "notes": "Newest first. Relative time under a day, absolute after. Notes name shown when the chat has notes."
+    },
+    {
+      "id": "assistant-history-empty",
+      "title": "Chat history, empty",
+      "file": "screens/assistant-history-empty.html",
+      "route": "/",
+      "state": "empty",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-history-loading",
+      "title": "Chat history, loading",
+      "file": "screens/assistant-history-loading.html",
+      "route": "/",
+      "state": "loading",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-history-sparse",
+      "title": "Chat history, two chats",
+      "file": "screens/assistant-history-sparse.html",
+      "route": "/",
+      "state": "sparse",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-history-dense",
+      "title": "Chat history, search with 20+ chats",
+      "file": "screens/assistant-history-dense.html",
+      "route": "/",
+      "state": "dense",
+      "viewport": 1440,
+      "notes": "Search appears with more than 8 chats. Holds up to 20 rows; older chats come back through search."
+    },
+    {
+      "id": "assistant-history-error",
+      "title": "Chat history, failed to load",
+      "file": "screens/assistant-history-error.html",
+      "route": "/",
+      "state": "error",
+      "viewport": 1440
+    },
+    {
+      "id": "assistant-sheet-mobile-default",
+      "title": "Assistant sheet, Investigate under 1000px",
+      "file": "screens/assistant-sheet-mobile-default.html",
+      "route": "/tasks/142",
+      "state": "default",
+      "viewport": 390,
+      "notes": "Full-height modal sheet: traps focus, closes with Esc, returns focus to the button that opened it. Context collapses to a count. 44px targets, 16px input."
+    },
+    {
+      "id": "assistant-sheet-mobile-empty",
+      "title": "Assistant sheet, empty",
+      "file": "screens/assistant-sheet-mobile-empty.html",
+      "route": "/",
+      "state": "empty",
+      "viewport": 390
+    },
+    {
+      "id": "assistant-sheet-mobile-loading",
+      "title": "Assistant sheet, thinking",
+      "file": "screens/assistant-sheet-mobile-loading.html",
+      "route": "/",
+      "state": "loading",
+      "viewport": 390
+    },
+    {
+      "id": "assistant-sheet-mobile-sparse",
+      "title": "Assistant sheet, one exchange",
+      "file": "screens/assistant-sheet-mobile-sparse.html",
+      "route": "/",
+      "state": "sparse",
+      "viewport": 390
+    },
+    {
+      "id": "assistant-sheet-mobile-dense",
+      "title": "Assistant sheet, long thread",
+      "file": "screens/assistant-sheet-mobile-dense.html",
+      "route": "/",
+      "state": "dense",
+      "viewport": 390
+    },
+    {
+      "id": "assistant-sheet-mobile-error",
+      "title": "Assistant sheet, agent error",
+      "file": "screens/assistant-sheet-mobile-error.html",
+      "route": "/",
+      "state": "error",
+      "viewport": 390
+    },
+    {
+      "id": "assistant-sheet-mobile-permission",
+      "title": "Assistant sheet, offline",
+      "file": "screens/assistant-sheet-mobile-permission.html",
+      "route": "/",
+      "state": "permission",
+      "viewport": 390,
+      "notes": "Send is queued, not disabled. The queued message shows in the thread with a Queued badge below the composer."
+    }
+  ]
+}
