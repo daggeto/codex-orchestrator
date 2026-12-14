@@ -163,3 +163,43 @@ Validation for this revision is source inspection only. No tests, typecheck, lin
 builds or browser checks ran. QA owns automated checks; browser acceptance must
 include a fresh fixed workflow, moved cards, removal of assistant draft context,
 and application of a description-only proposal without collapsing the layout.
+
+
+## QA repair revision 3
+
+QA F1: presentation assertions now inspect actual textarea/button attributes and
+status class tokens. The old textarea regex also matched `disabled:` styling
+classes, and the task-status assertion assumed adjacent classes. Assertions still
+require an editable composer, disabled submission, failed status and danger tone.
+
+QA F2: MessageContent accepts heading base 5 and nests supporting Markdown under
+its existing h4 section, capping at h6. The reported literal-type error concerns
+`headingBase={5}`, not textarea rows. PendingInput now declares `onRefresh` and
+uses it for review chat/answers; only final acceptance invokes `onResolved`.
+Previously the discussion callback dismissed the still-pending approval. Added
+heading and callback-separation regressions. These changes support preserved
+durable approval and QA separation (AC3, AC5, AC14–15); workflow definitions,
+publication behavior and approved UX decisions are unchanged.
+
+QA F3: the seven pre-existing uncommitted edits are unrelated and remain outside
+this repair commit. The cancellation test double omitted the engine required by
+message acceptance's restart/drain guard; its fixture now supplies draining=False
+without changing the lock-order or Conflict assertions. The port-restart error
+cannot be attributed from the supplied report, which contains no traceback;
+its real socket reservation and process-ownership checks are preserved. QA must
+capture that traceback on the repaired committed snapshot before proposing a
+source change. No permissions, ownership checks or test assertions are suppressed.
+
+For uncontaminated QA, export the repaired commit with `git archive` into a fresh
+temporary directory rather than switching/stashing the selected checkout. Use
+that export's src as PYTHONPATH and the selected checkout's existing Python and
+Node dependencies; do not install or run against another checkout's source.
+Retain the command execution session and poll it for output and exit status; do
+not rely on pgrep/ps or treat a 30-second tool yield as test completion. A clean
+export is validation preparation, not a second Git worktree or implementation
+branch. Review must approve the repaired commit before QA runs checks there.
+
+Source-stage validation: no tests, typecheck, lint, builds or browser checks ran.
+Earlier QA results remain failed/incomplete, not reclassified as passed. Browser
+acceptance remains separate and should include discussion that refreshes without
+closing approval, alongside the original workflow and assistant-layout gates.

@@ -212,7 +212,7 @@ class PersistedLifecycleRevisionTests(unittest.IsolatedAsyncioTestCase):
                                    (wid, 'repo', 'worktree', '/repo/' + wid, wid, 'sha', 'active', 'now', 'now'))
             await self.store.write('INSERT INTO tasks (task_id,workspace_id,title,prompt,kind,status,settings_json,fingerprint,created_at,updated_at,owner_pid,owner_started) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                                    (wid, wid, 'Task', 'Work', 'agent', 'active', '{}', '', 'now', 'now', 123 if wid == 'live' else 456, 'start'))
-        self.orch = SimpleNamespace(store=self.store)
+        self.orch = SimpleNamespace(store=self.store, engine=SimpleNamespace(draining=False))
         self.service = TaskService(self.orch)
 
     async def asyncTearDown(self):

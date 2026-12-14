@@ -28,7 +28,7 @@ type Question = { id: string; question?: string; header?: string; options?: { la
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
 }
-export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, headingId, approvalHint, position }: { position?: { index: number; total: number }; headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void }) {
+export function PendingInput({ input, messages = [], attachmentContext, inactive = false, disabled = false, onDismiss, onResolved, onRefresh, headingId, approvalHint, position }: { position?: { index: number; total: number }; headingId?: string; approvalHint?: string; input: InputRequest; messages?: TaskMessage[]; attachmentContext?: AttachmentContext; inactive?: boolean; disabled?: boolean; onDismiss?: () => void; onResolved?: () => void; onRefresh?: () => void }) {
   const state = reviewState(input.options);
   const draftKey = state ? `review:${state.id}` : `input-response:${input.request_id}`;
   const operation = useOperation<AttachmentSubmission & { response: unknown }>(`question:${input.request_id}`, 'question');
@@ -93,7 +93,7 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
     title={`Review: ${state.step.label}`} meta={`Revision ${state.revision} · ${state.author.role} · ${state.status === 'replying' ? 'Replying' : 'Waiting for you'}`}>
     {disabled && <Notice tone="info" title="Task state is stale.">Refresh the task before sending. Your response stays editable.</Notice>}
     {inactive && <Notice tone="info" title="This request is no longer active.">It expired or was answered elsewhere. Your response is kept for reference.</Notice>}
-    <ReviewContent state={state} requestId={input.request_id} answers={answers} setAnswer={(id, value) => { edited(); setAnswers(previous => ({ ...previous, [id]: value })); }} disabled={disabled || inactive || accepted || pending || operation.unresolved} refresh={onResolved} />
+    <ReviewContent state={state} requestId={input.request_id} answers={answers} setAnswer={(id, value) => { edited(); setAnswers(previous => ({ ...previous, [id]: value })); }} disabled={disabled || inactive || accepted || pending || operation.unresolved} refresh={onRefresh} />
     <form onSubmit={event => { event.preventDefault(); void send(false, 'changes_requested'); }}>
       <FieldSet disabled={pending || accepted || inactive || disabled || state.status === 'replying' || operation.unresolved}>
         <label>Changes you want (optional)<Textarea value={response} onChange={event => { edited(); setResponse(event.target.value); }} /></label>

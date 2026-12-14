@@ -40,6 +40,14 @@ const summaryMarkdownComponents: Components = {
   h6: ({ children }) => <h6>{children}</h6>,
 };
 
+// Supporting summaries are nested one heading below the main summary reader.
+const supportingMarkdownComponents: Components = {
+  ...summaryMarkdownComponents,
+  h1: ({ children }) => <h5>{children}</h5>,
+  h2: ({ children }) => <h5>{children}</h5>,
+  h3: ({ children }) => <h6>{children}</h6>,
+};
+
 interface ResultEnvelope { status: string; summary: string; outputs?: Record<string, string>; findings?: { id?: string; severity?: string; text: string; file?: string | null }[]; artifacts?: { commit?: string | null; files?: string[]; commands?: string[] }; questions?: string[] }
 const RESULT_BLOCK = /```[ \t]*orchestrator-result[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/;
 export function splitResult(text: string): { body: string; result: ResultEnvelope | null } {
@@ -67,7 +75,7 @@ function ResultCard({ result }: { result: ResultEnvelope }) {
 
 // Markdown parsing is expensive; polling parents re-render often with identical text.
 export const MessageContent = memo(MessageContentView);
-function MessageContentView({ text: raw, headingBase }: { text: string; headingBase?: 4 }) {
+function MessageContentView({ text: raw, headingBase }: { text: string; headingBase?: 4 | 5 }) {
   const { body: text, result } = splitResult(raw);
   const [formattedSource, setFormattedSource] = useState<string | null>(null);
   const canFormat = !text.includes('\n') && (text.match(/\\n\\n/g)?.length || 0) >= 2;
@@ -76,7 +84,7 @@ function MessageContentView({ text: raw, headingBase }: { text: string; headingB
   // persisted messages unchanged. Users can always return to the original.
   const markdown = formatted ? text.replace(/\\r\\n|\\n/g, '\n') : text;
   return <div className="message-content"><Markdown remarkPlugins={[remarkGfm]} skipHtml urlTransform={url => /^(https?:\/\/|mailto:|#|\/api\/)/.test(url) ? url : ''}
-    components={headingBase === 4 ? summaryMarkdownComponents : markdownComponents}>{markdown}</Markdown>
+    components={headingBase === 5 ? supportingMarkdownComponents : headingBase === 4 ? summaryMarkdownComponents : markdownComponents}>{markdown}</Markdown>
     {result && <ResultCard result={result} />}
     {canFormat && <Button aria-pressed={formatted} onClick={() => setFormattedSource(formatted ? null : text)}>{formatted ? 'Show original text' : 'Format escaped line breaks'}</Button>}
   </div>;

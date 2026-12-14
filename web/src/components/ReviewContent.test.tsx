@@ -24,8 +24,10 @@ describe('review presentation regressions', () => {
     const html = renderToStaticMarkup(<MemoryRouter><Chat label="Draft a task" messages={[]} disabled onSubmit={async () => undefined} /></MemoryRouter>);
     const textarea = html.match(/<textarea\b[^>]*>/)?.[0];
     expect(textarea).toBeDefined();
-    expect(textarea).not.toMatch(/\b(?:readonly|disabled|aria-disabled)\b/i);
-    expect(html).toMatch(/<button\b[^>]*\bdisabled/);
+    expect(textarea).not.toMatch(/\s(?:readonly|disabled|aria-disabled)(?=\s|=|>)/i);
+    const submit = html.match(/<button\b[^>]*type="submit"[^>]*>/)?.[0];
+    expect(submit).toBeDefined();
+    expect(submit).toMatch(/\s(?:disabled(?:="")?|aria-disabled="true")(?=\s|>)/);
   });
 
   it('puts supporting summaries after the author questions, chat and result', () => {
@@ -42,4 +44,15 @@ describe('review presentation regressions', () => {
     expect(html).toContain('Other results used by this step');
     expect(html).toContain('Peer summary');
   });
+
+  it('nests supporting Markdown below its h4 section and caps headings at h6', () => {
+    const html = renderToStaticMarkup(<MemoryRouter><ReviewContent state={{ ...state,
+      other_summaries: [{ ...state.other_summaries[0], summary: '## Supporting title\n### Supporting detail\n###### Deep detail' }],
+    }} requestId="request" answers={{}} setAnswer={() => undefined} disabled={false} /></MemoryRouter>);
+    expect(html).toContain('<h5>Supporting title</h5>');
+    expect(html).toContain('<h6>Supporting detail</h6>');
+    expect(html).toContain('<h6>Deep detail</h6>');
+    expect(html).not.toContain('<h7>');
+  });
+
 });
