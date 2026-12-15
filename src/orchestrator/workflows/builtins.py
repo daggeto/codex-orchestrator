@@ -521,42 +521,18 @@ WORKFLOW_GROUPS: dict[str, str] = {
     "feedback": "Feedback",
 }
 
-BUILTIN_WORKFLOWS: dict[str, Workflow] = {
-    "feedback-analysis": feedback_analysis_workflow(),
-    "small-change": small_change_workflow(),
-    "ui-small": ui_small_workflow(),
-    "backend-feature": backend_feature_workflow(),
-    "bugfix": bugfix_workflow(),
-    "review": review_workflow(),
-    "research": research_workflow(),
-    "pr-completion": pr_completion_workflow(),
-}
-
-# Approved feedback runs the editable 'feedback' graph workflow; feature and feature-lite
-# are editable graphs too. All three are seeded by workflow_defs.
-
-
-from orchestrator.workflows.steps import Step, StepResult
-from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, extract_proposals
-
-class SaveScopeOptions(Step):
-    async def execute(self, ctx):
-        try:
-            items = extract_proposals(ctx.variables.get('scope_report', ''), 'small-change')
-        except (ValueError, TypeError) as exc:
-            return StepResult(False, output={'scope_suggestions_error': str(exc)},
-                              error='Recovery options were incomplete. Review the report or explicitly try again.')
-        return StepResult(True, output={'scope_suggestions': items})
-
-BUILTIN_WORKFLOWS['scope-options'] = Workflow(
-    name='scope-options', description='Prepare scope recovery options without implementation',
-    steps=[AssignStep(step_id='propose', name='Prepare recovery options', role='planner',
-        message_template='Read source only. Do not edit files, run checks, install, or change services. '
-        'Preserve all restrictions in the original request. Prepare independently actionable alternatives. '
-        '{task_description}\n' + SCOPE_PROPOSAL_INSTRUCTIONS, output_key='scope_report'),
-        SaveScopeOptions(step_id='save-options', name='Save recovery options')],
-    role_overrides={'planner': {'sandbox': 'read-only', 'approval_policy': 'never'}},
-)
-
-for name, workflow in BUILTIN_WORKFLOWS.items():
-    workflow.group = WORKFLOW_GROUPS.get(name, "")
+def builtin_graph_seeds():
+    """Code-owned defaults; registration belongs exclusively to stored definitions."""
+    from orchestrator.workflows.scope import scope_options_workflow
+    from orchestrator.workflows.step_types import serialize_workflow
+    workflows = [feedback_analysis_workflow(models=False)] + [factory() for factory in (
+        small_change_workflow, ui_small_workflow, backend_feature_workflow,
+        bugfix_workflow, review_workflow, research_workflow, pr_completion_workflow,
+        scope_options_workflow)]
+    seeds = []
+    for workflow in workflows:
+        workflow.group = WORKFLOW_GROUPS.get(workflow.name, "")
+        data = serialize_workflow(workflow)
+        data['settings']['feedback_models'] = workflow.name == 'feedback-analysis'
+        seeds.append(data)
+    return seeds

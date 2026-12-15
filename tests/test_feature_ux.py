@@ -6,14 +6,15 @@ from unittest.mock import AsyncMock, patch
 
 from orchestrator.prompts import build_system_prompt
 from orchestrator.roles.loader import load_all_roles
-from orchestrator.workflows.builtins import feature_workflow, bugfix_workflow, review_workflow
+from builtin_graph_fixtures import specialist_steps_fixture
+from orchestrator.workflows.builtins import bugfix_workflow, review_workflow
 from orchestrator.workflows.merge_request import CreateMergeRequestStep
 from orchestrator.workflows.steps import ReviewStep
 
 
 class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
     def context(self, text='APPROVED'):
-        workflow = feature_workflow()
+        workflow = specialist_steps_fixture()
         agent = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(
             ok=True, full_text=text, error=None, files_changed=[], commands_run=[])))
         variables = dict(workflow.initial_variables, cwd='/repo', task_worktree='/repo',
@@ -35,19 +36,19 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
             agent = ctx.get_agent_for_role('reviewer')
             agent.send_message.return_value.full_text = text
         with patch('orchestrator.workflows.steps.task_snapshot', AsyncMock(return_value='head')):
-            result = await feature_workflow().get_step(step_id).execute(ctx)
+            result = await specialist_steps_fixture().get_step(step_id).execute(ctx)
         return result, ctx, agent
 
     def test_role_discovery_and_prompt(self):
         role = load_all_roles(Path(__file__).resolve().parents[1] / 'roles')['senior-ux-designer']
         self.assertEqual((role.backend, role.sandbox, role.approval_policy), ('codex', 'read-only', 'never'))
-        self.assertIn('senior-ux-designer', feature_workflow().required_roles)
+        self.assertIn('senior-ux-designer', specialist_steps_fixture().required_roles)
         prompt = build_system_prompt(role.name, role.system_prompt)
-        for requirement in ('keyboard', 'permission', 'destructive', 'file and line', 'source alone'):
+        for requirement in ('keyboard', 'actions are unavailable', 'recovery states', 'file:line evidence', 'outstanding validation', 'read-only'):
             self.assertIn(requirement, prompt)
 
     async def test_revision_returns_directly_to_code_review_with_both_plans(self):
-        workflow = feature_workflow()
+        workflow = specialist_steps_fixture()
         result, ctx, agent = await self.review('Required fix\nCHANGES_REQUESTED')
         self.assertEqual(result.next_step, 'revise')
         ctx.variables.update(result.output)
@@ -80,7 +81,7 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
                 agent.send_message.return_value.full_text = 'Scoped advice'
                 with patch('orchestrator.workflows.steps.task_snapshot', AsyncMock(return_value='head')), \
                      patch('orchestrator.workflows.merge_request._run', AsyncMock(return_value='')):
-                    advice = await feature_workflow().get_step(step_id).execute(ctx)
+                    advice = await specialist_steps_fixture().get_step(step_id).execute(ctx)
                 self.assertEqual(advice.next_step, 'review')
                 self.assertEqual(advice.output[key], 'Scoped advice')
                 ctx.variables.update(advice.output)
@@ -101,20 +102,20 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('ux_review_decision', result.output)
         ctx.variables.update(result.output)
         with patch('orchestrator.workflows.feature.task_snapshot', AsyncMock(return_value='head')):
-            summary = await feature_workflow().get_step('done').execute(ctx)
+            summary = await specialist_steps_fixture().get_step('done').execute(ctx)
         self.assertTrue(summary.success)
         self.assertIn(text, summary.output['summary'])
         self.assertIn('were not automatically fixed', summary.output['summary'])
-        self.assertFalse(hasattr(feature_workflow().get_step('done'), 'role'))
+        self.assertFalse(hasattr(specialist_steps_fixture().get_step('done'), 'role'))
 
     async def test_final_ux_report_is_selective_and_follows_code_approval(self):
-        workflow = feature_workflow()
+        workflow = specialist_steps_fixture()
         ctx, agent = self.context('UX criteria\nFINAL_UX_REVIEW_REQUIRED')
         ctx.variables.pop('task_worktree')
         assessment = await workflow.get_step('ux-assess').execute(ctx)
         self.assertTrue(assessment.output['ux_final_required'])
         ctx.variables.update(assessment.output)
-        self.assertEqual((await workflow.get_step('final-ux-gate').execute(ctx)).next_step, 'ux-report')
+        self.assertEqual((await workflow.get_step('final-ux-gate').execute(ctx)).next_step, 'ux-capture')
         ctx.variables['ux_final_required'] = False
         self.assertEqual((await workflow.get_step('final-ux-gate').execute(ctx)).next_step, 'validate')
         reviewer, _, _ = await self.review('FINAL_UX_REVIEW_REQUIRED\nAPPROVED')
@@ -127,7 +128,7 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
                 ctx, agent = self.context()
                 ctx.variables['mr_base'] = base
                 with patch('orchestrator.workflows.steps.task_snapshot', AsyncMock(return_value='head')):
-                    await feature_workflow().get_step(step_id).execute(ctx)
+                    await specialist_steps_fixture().get_step(step_id).execute(ctx)
                 prompt = agent.send_message.call_args.args[1]
                 self.assertIn(f'git diff origin/{base}...HEAD', prompt)
                 self.assertIn('git diff baseline..HEAD', prompt)
@@ -135,7 +136,7 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
     async def test_commit_changed_during_review_fails(self):
         ctx, _ = self.context()
         with patch('orchestrator.workflows.steps.task_snapshot', AsyncMock(side_effect=['head', 'new-head'])):
-            result = await feature_workflow().get_step('review').execute(ctx)
+            result = await specialist_steps_fixture().get_step('review').execute(ctx)
         self.assertFalse(result.success)
         self.assertIn('changed during review', result.error)
 
@@ -143,13 +144,13 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
         ctx, agent = self.context()
         ctx.variables['plan_approval'] = {'status': 'waiting'}
         ctx.variables.pop('approved_plan')
-        result = await feature_workflow().get_step('implement').execute(ctx)
+        result = await specialist_steps_fixture().get_step('implement').execute(ctx)
         self.assertFalse(result.success)
         self.assertIn('Developer plan approval is required', result.error)
         agent.send_message.assert_not_awaited()
 
     async def test_both_plans_reach_implementation_and_reviewer(self):
-        workflow = feature_workflow()
+        workflow = specialist_steps_fixture()
         ctx, agent = self.context()
         ctx.variables.pop('task_worktree')
         for step_id in ('plan', 'implement', 'review'):
@@ -161,7 +162,7 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(workflow.max_iterations, 20)
 
     async def test_publication_requires_current_code_approval_not_ux_approval(self):
-        step = feature_workflow().get_step('create-mr')
+        step = specialist_steps_fixture().get_step('create-mr')
         self.assertFalse(step.require_ux_approval)
         for commit, expected in (('old', 'changed since approval'), ('head', 'changed branches')):
             ctx, _ = self.context()
@@ -184,20 +185,20 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
 
 class UXRoutingContractTests(unittest.TestCase):
     def test_applicability_follows_the_relevant_readonly_handoff(self):
-        from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+        from builtin_graph_fixtures import migrated_workflows
         for name, predecessor, writable in (
             ('small-change', 'prepare-worktree', 'implement'),
             ('bugfix', 'investigate', 'fix'),
             ('backend-feature', 'plan', 'implement'),
         ):
             with self.subTest(workflow=name):
-                workflow = BUILTIN_WORKFLOWS[name]
+                workflow = migrated_workflows()[name]
                 ids = [step.step_id for step in workflow.steps]
                 self.assertLess(ids.index(predecessor), ids.index('ux-applicability'))
                 self.assertLess(ids.index('ux-applicability'), ids.index(writable))
                 self.assertEqual(workflow.get_step('ux-applicability').role, 'reviewer')
                 self.assertEqual(workflow.ux_policy_version, 1)
-        self.assertIsNone(BUILTIN_WORKFLOWS['ui-small'].get_step('ux-applicability'))
-        self.assertNotIn('feature', BUILTIN_WORKFLOWS)
+        self.assertIsNone(migrated_workflows()['ui-small'].get_step('ux-applicability'))
+        self.assertNotIn('feature', migrated_workflows())
         for name in ('review', 'research'):
-            self.assertEqual(BUILTIN_WORKFLOWS[name].ux_policy_version, 0)
+            self.assertEqual(migrated_workflows()[name].ux_policy_version, 0)

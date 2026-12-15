@@ -83,7 +83,8 @@ elif 'ps' in args:
     print(containers.read_text() if containers.exists() else ('[{{"Service": "web", "State": "exited"}}]' if scenario == 'exited' else '[]'))
 elif 'logs' in args:
     print('container log tail', flush=True)
-    if '-f' in args:
+    # Compose's earlier -f selects the config file, not log-follow mode.
+    if '-f' in args[args.index('logs') + 1:]:
         time.sleep(60)
 ''')
         self.binary.chmod(0o700)

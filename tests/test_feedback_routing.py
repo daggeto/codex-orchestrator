@@ -1,5 +1,6 @@
 """Routing and handoff contracts; no providers or live runtime access."""
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -7,7 +8,8 @@ from orchestrator.workflows.feedback import FEEDBACK_GRAPH, FEEDBACK_WORKFLOW, f
 from orchestrator.workflows.graph import compile_graph, parse_graph
 from orchestrator.workflows.feature_graph import FEATURE_GRAPH, FEATURE_WORKFLOW
 from orchestrator.workflows.graph import routes
-from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
+from orchestrator.roles.loader import load_all_roles
+from builtin_graph_fixtures import migrated_workflows
 
 
 def routing(mode='consultation', workflow='feature'):
@@ -16,6 +18,9 @@ def routing(mode='consultation', workflow='feature'):
 
 
 class RoutingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.profiles = load_all_roles(Path(__file__).resolve().parents[1] / 'roles')
+
     def test_incompatible_specialist_route_rejected(self):
         for workflow in ('small-change', 'backend-feature'):
             with self.assertRaises(ValueError):
@@ -24,7 +29,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def test_feedback_graph_guards_isolation_before_worktree(self):
         graph, errors = parse_graph(FEEDBACK_GRAPH)
         self.assertEqual(errors, [])
-        profiles = {node.profile: object() for node in graph.nodes}
+        profiles = self.profiles
         workflow = compile_graph(graph, profiles, preamble=feedback_preamble())
         self.assertEqual(workflow.name, FEEDBACK_WORKFLOW)
         self.assertEqual([s.step_id for s in workflow.steps[:3]], ['feedback-isolation', 'prepare-worktree', 'plan'])
@@ -33,7 +38,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
     def test_recovery_finds_feedback_graph_review_route(self):
         from orchestrator.recovery_actions import refresh_review_source, review_route
         graph, _ = parse_graph(FEEDBACK_GRAPH)
-        workflow = compile_graph(graph, {node.profile: object() for node in graph.nodes}, preamble=feedback_preamble())
+        workflow = compile_graph(graph, self.profiles, preamble=feedback_preamble())
         review = review_route(workflow)
         self.assertEqual((review.step_id, review.reviews), ('review', ['implement']))
         ctx = SimpleNamespace(variables={'_graph': {'implement': {'summary': 'Built it', 'artifacts': {'commit': 'old'}},
@@ -44,13 +49,13 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Fixed the import', ctx.variables['_graph']['implement']['summary'])
 
     def test_old_feedback_builtins_removed(self):
-        self.assertFalse([name for name in BUILTIN_WORKFLOWS if name.startswith('feedback-') and name != 'feedback-analysis'])
+        self.assertFalse([name for name in migrated_workflows() if name.startswith('feedback-') and name != 'feedback-analysis'])
 
     def test_feature_is_a_cross_family_graph(self):
-        self.assertNotIn(FEATURE_WORKFLOW, BUILTIN_WORKFLOWS)
+        self.assertNotIn(FEATURE_WORKFLOW, migrated_workflows())
         graph, errors = parse_graph(FEATURE_GRAPH)
         self.assertEqual(errors, [])
-        workflow = compile_graph(graph, {node.profile: object() for node in graph.nodes if node.profile})
+        workflow = compile_graph(graph, self.profiles)
         self.assertEqual(workflow.steps[0].step_id, 'prepare-worktree')
         self.assertEqual(workflow.publication_policy, 'none')
         review, checks = graph.node('review'), graph.node('checks')

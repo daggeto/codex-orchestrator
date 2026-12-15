@@ -64,7 +64,7 @@ class ProposalTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(chat, '_run', run):
                 result = await chat.chat(orch, instances, 'wt', {'messages': [{'role': 'user', 'content': 'Prepare setup'}], 'include_log': include})
             command, cwd = run.call_args.args
-            self.assertEqual(str(self.root), cwd)
+            self.assertEqual(str(self.root.resolve()), cwd)
             self.assertEqual('Read,Grep,Glob', command[command.index('--tools') + 1])
             self.assertEqual('Read,Grep,Glob', command[command.index('--allowedTools') + 1])
             self.assertEqual(include, 'unique build error' in command[-1])

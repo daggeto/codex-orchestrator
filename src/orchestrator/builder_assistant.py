@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import re
 import shutil
 import tempfile
+from copy import deepcopy
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -51,7 +53,20 @@ def _catalog(orch) -> dict[str, Any]:
     return {"providers": providers, "profiles": profiles}
 
 
-def system_prompt(orch, kind: str) -> str:
+def system_prompt(orch, kind: str, fixed_definition: dict | None = None) -> str:
+    if fixed_definition is not None:
+        editable = {key: fixed_definition[key] for key in ('description', 'max_iterations')}
+        editable['nodes'] = [{'id': n['id'], 'position': n.get('position', {})} for n in fixed_definition['nodes']]
+        return f"""You are the workflow builder assistant. This saved workflow has fixed steps and settings.
+Be brief. Help edit only the description, step limit (integer 1–500), and existing card positions.
+Do not propose profiles, new steps, instructions, roles, labels, connections, settings or renames.
+Explain that structural changes need a new ordinary workflow when requested.
+End an editable proposal with one fenced {FENCE} JSON block containing:
+{{"workflow": {{"description": "...", "max_iterations": 40, "nodes": [{{"id": "existing-id", "position": {{"x": 40, "y": 40}}}}]}}}}
+Every field is optional. Include only changes the user requested; nodes lists only moved existing cards.
+Do not include other workflow fields or profiles. Applying fills the form; never claim it saved.
+Current editable values: {json.dumps(editable)}
+"""
     catalog = json.dumps(_catalog(orch), indent=1)
     focus = ("You are helping the user design ONE agent profile."
              if kind == "profile" else
@@ -205,8 +220,9 @@ def _validate_profile(orch, raw: Any, path: str, problems: list[dict[str, str]])
         return raw if isinstance(raw, dict) else None
 
 
-def check_proposal(orch, kind: str, proposal: Any, editing: str | None = None) -> tuple[dict | None, list[dict[str, str]]]:
-    """Normalize a proposal and list problems. Problems never block showing it."""
+def check_proposal(orch, kind: str, proposal: Any, editing: str | None = None,
+                   fixed_definition: dict | None = None) -> tuple[dict | None, list[dict[str, str]]]:
+    """Normalize proposals; incompatible fixed edits produce no applicable card."""
     problems: list[dict[str, str]] = []
     if not isinstance(proposal, dict):
         return None, [{"path": "", "message": "the proposal is not a JSON object"}]
@@ -215,6 +231,37 @@ def check_proposal(orch, kind: str, proposal: Any, editing: str | None = None) -
         if profile and profile.get("name") in orch.roles and profile.get("name") != editing:
             problems.append({"path": "profile.name", "message": f"a profile named '{profile['name']}' already exists"})
         return ({"profile": profile} if profile else None), problems
+    if fixed_definition is not None:
+        raw = proposal.get('workflow')
+        message = 'Fixed workflows accept only description, step limit and existing card positions; no profiles or structural changes.'
+        if proposal.get('profiles') or not isinstance(raw, dict) or set(raw) - {'description', 'max_iterations', 'nodes'}:
+            return None, [{'path': 'workflow', 'message': message}]
+        data = deepcopy(fixed_definition)
+        for key in ('description', 'max_iterations'):
+            if key in raw:
+                data[key] = raw[key]
+        if 'description' in raw and not isinstance(raw['description'], str):
+            return None, [{'path': 'workflow.description', 'message': 'must be a string'}]
+        moved = raw.get('nodes', [])
+        if not isinstance(moved, list):
+            return None, [{'path': 'workflow.nodes', 'message': message}]
+        nodes = {n['id']: n for n in data['nodes']}
+        seen = set()
+        for i, patch in enumerate(moved):
+            if (not isinstance(patch, dict) or set(patch) - {'id', 'position'}
+                    or not isinstance(patch.get('id'), str) or patch['id'] not in nodes or patch['id'] in seen):
+                return None, [{'path': f'workflow.nodes[{i}]', 'message': message}]
+            seen.add(patch['id'])
+            position = patch.get('position')
+            if (not isinstance(position, dict) or set(position) - {'x', 'y'}
+                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in position.values())):
+                return None, [{'path': f'workflow.nodes[{i}].position', 'message': 'use finite x and y coordinates'}]
+            nodes[patch['id']]['position'] = position
+        graph, errors = parse_graph(data)
+        if errors:
+            return None, errors
+        errors = validate_graph(graph, orch.roles)
+        return {'workflow': graph.to_dict(), 'profiles': []}, errors
     new_profiles = []
     for i, raw in enumerate(proposal.get("profiles") or []):
         profile = _validate_profile(orch, raw, f"profiles[{i}]", problems)
@@ -262,8 +309,19 @@ async def chat(orch, body: dict[str, Any]) -> dict[str, Any]:
     for key, value in (("model", model), ("effort", effort)):
         if value is not None and not isinstance(value, str):
             raise ValueError(f"{key} must be a string")
-    system = system_prompt(orch, kind)
-    prompt = _transcript(messages, body.get("draft"))
+    editing = body.get('editing') if isinstance(body.get('editing'), str) else None
+    fixed_definition = None
+    if kind == 'workflow' and editing:
+        try:
+            stored = await orch.workflow_defs.get(editing)
+        except LookupError:
+            stored = None
+        if stored and any(n.get('kind') == 'step' for n in stored['definition'].get('nodes', [])):
+            fixed_definition = stored['definition']
+            if isinstance(body.get('draft'), dict):
+                fixed_definition = orch.workflow_defs.merge_fixed(fixed_definition, body['draft'])
+    system = system_prompt(orch, kind, fixed_definition)
+    prompt = _transcript(messages, None if fixed_definition is not None else body.get('draft'))
     with tempfile.TemporaryDirectory(prefix="orch-builder-") as cwd:
         out = Path(cwd) / "reply.md"
         try:
@@ -276,8 +334,7 @@ async def chat(orch, body: dict[str, Any]) -> dict[str, Any]:
     visible, raw, parse_error = split_reply(text)
     proposal, problems = (None, [])
     if raw is not None:
-        editing = body.get("editing") if isinstance(body.get("editing"), str) else None
-        proposal, problems = check_proposal(orch, kind, raw, editing)
+        proposal, problems = check_proposal(orch, kind, raw, editing, fixed_definition)
     if parse_error:
         problems.append({"path": "", "message": parse_error})
     return {"reply": visible or "Here is the proposal.", "proposal": proposal, "problems": problems}

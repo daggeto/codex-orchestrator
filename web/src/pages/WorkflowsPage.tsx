@@ -1,3 +1,4 @@
+import { fixedWorkflowProposal } from '../fixedWorkflowProposal';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ArrowRight, Bot, Camera, Eye, LoaderCircle, MessageSquareText, Palette, Plus, Save, Sparkles, Trash2, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
@@ -39,14 +40,15 @@ export function WorkflowsPage() {
         : <div className="workflow-cards">{list.data.workflows.map(item => <Link key={item.name} to={`/workflows/${item.name}`} className="workflow-card">
           <div className="workflow-card-head"><strong>{item.name}</strong>
             {item.runnable ? <Badge variant="done">Ready</Badge> : <Badge variant="waiting">{item.errors.length} problem{item.errors.length === 1 ? '' : 's'}</Badge>}</div>
+          {item.internal && <><Badge>Internal</Badge><p>Used by the app; not offered in the task composer.</p></>}
           {item.definition.description && <p>{item.definition.description}</p>}
           <div className="mini-flow">{item.definition.nodes.map((node, index) => <span key={node.id}>{index > 0 && <ArrowRight size={12} aria-hidden />}<span className={`mini-node is-${node.kind}`}>{node.label || node.id}</span></span>)}</div>
         </Link>)}</div>}
-      <h2 className="workflow-section-title">Built-in workflows</h2>
+      {list.data.system.length > 0 && <><h2 className="workflow-section-title">Built-in workflows</h2>
       <div className="workflow-cards">{list.data.system.map(item => <div key={item.name} className="workflow-card is-static">
         <div className="workflow-card-head"><strong>{item.name}</strong><Badge>Built in</Badge></div>
         <p>{item.description}</p><small>Uses {item.required_roles.join(', ')}</small>
-      </div>)}</div>
+      </div>)}</div></>}
     </>}
   </section>;
 }
@@ -91,7 +93,13 @@ function autoLayout(def: GraphDefinition, force = false): GraphDefinition {
     rows.set(col, row + 1);
     positions.set(node.id, { x: PAD + col * COL, y: PAD + row * ROW });
   }
-  return { ...def, nodes: def.nodes.map(node => ({ ...node, position: force || node.position?.x === undefined ? positions.get(node.id) : node.position })) };
+  return { ...def, nodes: def.nodes.map(node => {
+    const generated = positions.get(node.id)!;
+    return { ...node, position: {
+      x: force ? generated.x : node.position?.x ?? generated.x,
+      y: force ? generated.y : node.position?.y ?? generated.y,
+    } };
+  }) };
 }
 
 function edgeGeometry(edge: GraphEdge, from: Point, to: Point) {
@@ -120,6 +128,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     const saved = readJson<{ version: number | null; definition: GraphDefinition }>(() => localStorage, draftKey);
     return saved && saved.version === (stored?.version ?? null) && saved.definition ? autoLayout(saved.definition) : baseline;
   });
+  const fixed = !!stored?.definition.nodes.some(node => node.kind === 'step') || draft.nodes.some(node => node.kind === 'step');
   const dirty = useMemo(() => JSON.stringify(draft) !== JSON.stringify(baseline), [draft, baseline]);
   const [problems, setProblems] = useState<GraphProblem[]>(stored?.errors || []);
   const [error, setError] = useState('');
@@ -161,6 +170,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   const labelOf = (id: string) => { const node = draft.nodes.find(item => item.id === id); return node?.label || id; };
 
   function addNode(kind: GraphNode['kind'], at?: Point) {
+    if (fixed) return;
     const taken = new Set(draft.nodes.map(node => node.id));
     const base = kind === 'human' ? 'question' : kind === 'design' ? 'claude-design' : kind === 'capture' ? 'screenshots' : 'agent';
     let index = draft.nodes.length + 1;
@@ -186,6 +196,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     if (patch.id && patch.id !== id) setSelected({ type: 'node', id: patch.id });
   }
   function removeNode(id: string) {
+    if (fixed) return;
     const nodes = draft.nodes.filter(node => node.id !== id);
     update({ nodes, edges: draft.edges.filter(edge => edge.from !== id && edge.to !== id), entry: draft.entry === id ? nodes[0]?.id || '' : draft.entry });
     setSelected(null);
@@ -200,6 +211,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     setSelected({ type: 'edge', id });
   }
   function removeSelected() {
+    if (fixed) return;
     if (!selected) return;
     if (selected.type === 'node') removeNode(selected.id);
     else { update({ edges: draft.edges.filter(edge => edge.id !== selected.id) }); setSelected(null); }
@@ -225,6 +237,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     updateNode(state.id, { position: { x: Math.max(8, Math.round((state.origin.x + dx) / 8) * 8), y: Math.max(8, Math.round((state.origin.y + dy) / 8) * 8) } });
   }
   function startLink(event: ReactPointerEvent<HTMLButtonElement>, from: string) {
+    if (fixed) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
     setLink({ from, to: local(event) });
@@ -265,7 +278,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     } finally { setBusy(false); }
   }
   async function remove() {
-    if (!stored || !window.confirm(`Delete workflow ${stored.name}? Running tasks keep going.`)) return;
+    if (!stored || !window.confirm(`Delete workflow ${stored.name}? ${stored.used_by ? `${stored.used_by} needs it and will stop working until you recreate it. ` : ''}Running tasks keep going.`)) return;
     await send('DELETE', `/api/workflow-defs/${stored.name}`).then(() => { removeStored(draftKey); removeSession(chatKey); onSaved(); navigate('/workflows'); }, reason => setError(String(reason)));
   }
   async function preview() {
@@ -274,7 +287,16 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
   }
   async function applyProposal(proposal: BuilderProposal) {
+    if (fixed) {
+      const next = fixedWorkflowProposal(baseline, proposal, draft);
+      setDraft(autoLayout(next));
+      setSelected(null); setPreviews(null);
+      return;
+    }
     if (!proposal.workflow) throw new Error('This proposal has no workflow');
+    if (proposal.workflow.settings !== undefined || proposal.workflow.nodes.some(node => node.kind === 'step')) {
+      throw new Error('This proposal belongs to a fixed workflow. Open that workflow before applying it.');
+    }
     const created: string[] = [];
     for (const config of proposal.profiles || []) {
       if (profiles.some(item => item.name === config.name)) continue;
@@ -296,7 +318,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   const linkFrom = link && draft.nodes.find(node => node.id === link.from);
   const nodeCount = draft.nodes.length;
 
-  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
+  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: fixed ? ['Improve the workflow description', 'Adjust the step limit', 'Arrange the existing cards'] : ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
   return <div className="wf-builder">
     <header className="wf-topbar">
       <div className="wf-title">
@@ -316,17 +338,17 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     <div className="wf-main">
       <div className="wf-stage" onKeyDown={onKey}>
         <div className="wf-toolbar">
-          <button type="button" className="tool-button" onClick={() => addNode('agent')}><Bot size={15} aria-hidden /> Agent</button>
+          {!fixed && <><button type="button" className="tool-button" onClick={() => addNode('agent')}><Bot size={15} aria-hidden /> Agent</button>
           <button type="button" className="tool-button" onClick={() => addNode('human')}><UserRound size={15} aria-hidden /> Ask me</button>
           <button type="button" className="tool-button" onClick={() => addNode('design')}><Palette size={15} aria-hidden /> Claude Design</button>
-          <button type="button" className="tool-button" onClick={() => addNode('capture')}><Camera size={15} aria-hidden /> Screenshots</button>
+          <button type="button" className="tool-button" onClick={() => addNode('capture')}><Camera size={15} aria-hidden /> Screenshots</button></>}
           <button type="button" className="tool-button" disabled={nodeCount < 2} onClick={() => setDraft(autoLayout(draft, true))}><WorkflowIcon size={15} aria-hidden /> Tidy up</button>
-          <span className="wf-tip">Drag cards to move · drag <span className="wf-port-sample" aria-hidden /> to connect · double-click to add</span>
+          <span className="wf-tip">{fixed ? 'Drag cards to move. Steps and connections are fixed.' : <>Drag cards to move · drag <span className="wf-port-sample" aria-hidden /> to connect · double-click to add</>}</span>
         </div>
         <div className="wf-scroll">
           <div className="wf-canvas" ref={canvas} style={{ width, height }}
             onPointerDown={event => { if (event.target === event.currentTarget) setSelected(null); }}
-            onDoubleClick={event => { if (event.target === event.currentTarget) { const p = local(event); addNode('agent', { x: Math.max(8, p.x - NODE_W / 2), y: Math.max(8, p.y - NODE_H / 2) }); } }}
+            onDoubleClick={event => { if (!fixed && event.target === event.currentTarget) { const p = local(event); addNode('agent', { x: Math.max(8, p.x - NODE_W / 2), y: Math.max(8, p.y - NODE_H / 2) }); } }}
             onPointerMove={event => { if (link) setLink({ ...link, to: local(event) }); }}>
             <svg className="wf-edges" width={width} height={height} aria-hidden>
               <defs>{(['handoff', 'review', 'consult'] as const).map(relation => <marker key={relation} id={`arrow-${relation}`} viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" className={`rel-${relation}`} /></marker>)}</defs>
@@ -362,9 +384,9 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
                 {draft.entry === node.id && <span className="wf-start">Start</span>}
                 <div className="wf-node-head">{node.kind === 'human' ? <UserRound size={15} aria-hidden /> : node.kind === 'design' ? <Palette size={15} aria-hidden /> : node.kind === 'capture' ? <Camera size={15} aria-hidden /> : <Bot size={15} aria-hidden />}<strong>{node.label || <em>Untitled</em>}</strong>{issues > 0 && <span className="wf-dot" title={`${issues} problem${issues === 1 ? '' : 's'}`} />}</div>
                 <small>{node.kind === 'human' ? 'Asks you a question' : node.kind === 'design' ? 'Runs Claude Design in a terminal' : node.kind === 'capture' ? 'Takes screenshots of UI changes' : profile ? `${profile.name} · ${profile.config.model || profile.provider}` : node.profile ? `${node.profile} (missing)` : 'Choose an agent'}</small>
-                <p>{node.instructions || (node.kind === 'human' ? 'No question yet' : 'No instructions yet')}</p>
-                <button type="button" className="wf-port" aria-label={`Connect ${node.label || node.id} to another node`}
-                  onPointerDown={event => startLink(event, node.id)} onPointerMove={event => { if (link) setLink({ ...link, to: local(event) }); }} onPointerUp={endLink} />
+                <p>{node.kind === 'step' ? meta.step_types.find(type => type.id === node.step)?.label || node.step : node.instructions || (node.kind === 'human' ? 'No question yet' : 'No instructions yet')}</p>
+                {!fixed && <button type="button" className="wf-port" aria-label={`Connect ${node.label || node.id} to another node`}
+                  onPointerDown={event => startLink(event, node.id)} onPointerMove={event => { if (link) setLink({ ...link, to: local(event) }); }} onPointerUp={endLink} />}
               </div>;
             })}
             {nodeCount === 0 && <div className="wf-canvas-empty"><Sparkles size={22} aria-hidden /><p>Empty canvas. Add an agent from the toolbar, double-click here, or ask the assistant below to draft the whole flow.</p></div>}
@@ -373,17 +395,19 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       </div>
 
       <aside className="wf-inspector" aria-label="Inspector">
-        {selectedNode ? <NodeInspector key={`node-${nodeIndex(selectedNode.id)}`} node={selectedNode} draft={draft} profiles={profiles} providers={providers} meta={meta} problems={problemsFor(selectedNode.id)}
+        {selectedNode?.kind === 'step' ? <StepInspector node={selectedNode} meta={meta} problems={problemsFor(selectedNode.id)} /> : selectedNode ? <NodeInspector key={`node-${nodeIndex(selectedNode.id)}`} node={selectedNode} draft={draft} profiles={profiles} providers={providers} meta={meta} problems={problemsFor(selectedNode.id)}
           onChange={patch => updateNode(selectedNode.id, patch)} onStart={() => update({ entry: selectedNode.id })} onRemove={() => removeNode(selectedNode.id)}
           onSelectEdge={id => setSelected({ type: 'edge', id })} labelOf={labelOf} />
+          : selectedEdge && fixed ? <div className="inspector-body"><h2>Connection</h2><p>{labelOf(selectedEdge.from)} → {labelOf(selectedEdge.to)}</p><p>{selectedEdge.condition}</p><small>Routing is fixed by the step configuration.</small></div>
           : selectedEdge ? <EdgeInspector edge={selectedEdge} draft={draft} meta={meta} problems={edgeProblems(selectedEdge.id)} labelOf={labelOf}
             onChange={patch => updateEdge(selectedEdge.id, patch)} onRemove={removeSelected} onSelectNode={id => setSelected({ type: 'node', id })} />
             : <div className="inspector-body">
               <h2>Workflow</h2>
               <label>Step limit<input type="number" min={1} max={500} value={draft.max_iterations} onChange={event => update({ max_iterations: Math.min(500, Math.max(1, Number(event.target.value) || 1)) })} />
                 <small>Stops loops that never finish.</small></label>
-              <label className="inline-check"><input type="checkbox" checked={draft.prepare_worktree} onChange={event => update({ prepare_worktree: event.target.checked })} />Create a task branch and checkout first</label>
-              {general.length > 0 && <ProblemList problems={general} />}
+              {!fixed && <label className="inline-check"><input type="checkbox" checked={draft.prepare_worktree} onChange={event => update({ prepare_worktree: event.target.checked })} />Create a task branch and checkout first</label>}
+              {!!stored?.fixed_settings?.length && <section className="workflow-summary"><h3>Fixed settings</h3><p>Kept when you save. Not editable here.</p><ul>{stored.fixed_settings.map(item => <li key={item}>{item}</li>)}</ul></section>}
+              {(fixed ? problems : general).length > 0 && <ProblemList problems={fixed ? problems : general} />}
               <FlowSummary draft={draft} />
               <p className="inspector-hint">Select a card or a connection to edit it.</p>
               {stored && <Button variant="danger" onClick={() => void remove()}><Trash2 size={14} aria-hidden /> Delete workflow</Button>}
@@ -400,6 +424,17 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
     </section>}
     {stored && <WorkflowHistory name={stored.name} />}
   </div>;
+}
+
+function StepInspector({ node, meta, problems }: { node: GraphNode; meta: WorkflowMeta; problems: GraphProblem[] }) {
+  const type = meta.step_types.find(item => item.id === node.step);
+  const args = node.config?.args || {};
+  const attrs = node.config?.attrs || {};
+  const instructions = attrs.message_template ?? attrs.review_template ?? args.message_template ?? args.review_template;
+  return <div className="inspector-body"><h2>{node.label || node.id}</h2><p>{type?.label || node.step}</p><p>{type?.description}</p>
+    <p>Agent: {node.profile || 'System'}</p><small>Steps and their settings are kept when you save.</small>
+    {typeof instructions === 'string' && <Disclosure title="Instructions"><pre className="workflow-preview">{instructions}</pre></Disclosure>}
+    {problems.length > 0 && <ProblemList problems={problems} />}</div>;
 }
 
 function insertAtCursor(area: HTMLTextAreaElement | null, value: string, text: string, onChange: (next: string) => void) {

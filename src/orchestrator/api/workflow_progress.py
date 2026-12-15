@@ -20,19 +20,47 @@ async def presentation(orch, task, workflow, agents, executions):
                     or (run_status != 'paused'
                         and (state.get('phase') in {'waiting_for_plan_approval', WAITING_FOR_HUMAN_PHASE}
                              or bool(state.get(WAITING_FOR_HUMAN))))))
+    # Executions belong to the run, even if its workflow name has been deleted
+    # and recreated. Never let a replacement catalog entry erase that evidence.
+    historical = {}
+    if latest:
+        name = workflow['workflow_name']
+        revisions = await orch.store.rows(
+            'SELECT definition_json,created_at FROM workflow_def_revisions WHERE name=? ORDER BY version', (name,))
+        prior = [r for r in revisions if r['created_at'] <= workflow.get('created_at', '')]
+        # Pre-migration runs predate their first stored template revision.
+        template = next((r for r in revisions if r['definition'].get('settings', {}).get('template') == name), None)
+        if template and workflow.get('created_at', '') < template['created_at']:
+            revision = template  # Older shadow graphs were never used by Python runs.
+        else:
+            revision = prior[-1] if prior else revisions[0] if revisions else None
+        if revision:
+            historical = {n['id']: n for n in revision['definition'].get('nodes', [])}
+
+    saved_next = state.get('checkpoint', {}).get('next_step', current)
+    compatible = definition is not None and (not latest or saved_next == '__end__'
+                                             or definition.get_step(saved_next) is not None)
+    # First-seen execution order preserves loops without duplicating step rows.
+    order = list(latest)
+    if compatible and saved_next != '__end__':
+        order += [step.step_id for step in definition.steps if step.step_id not in latest]
     progress = []
-    for step in definition.steps if definition else []:
-        execution = latest.get(step.step_id)
+    for step_id in order:
+        execution = latest.get(step_id)
+        step = definition.get_step(step_id) if definition else None
+        old = historical.get(step_id, {}) if execution else {}
+        role = old.get('profile') if old else getattr(step, 'role', None)
         status = execution['status'] if execution else 'pending'
-        if step.step_id == current:
+        if step_id == current:
             if waiting:
                 status = 'waiting_input'
-            elif workflow['status'] in {'failed', 'interrupted', 'cancelled', 'paused'}:
-                status = workflow['status']
-        progress.append({'step_id': step.step_id, 'label': step.name, 'role': getattr(step, 'role', None),
-                         'agent_id': team.get(getattr(step, 'role', None)), 'status': status,
-                         'current': step.step_id == current and workflow['status'] != 'completed'})
-        if hasattr(step, 'node') and isinstance(getattr(step, 'table', None), dict):
+            elif run_status in {'failed', 'interrupted', 'cancelled', 'paused'}:
+                status = run_status
+        progress.append({'step_id': step_id,
+                         'label': (old.get('label') or step_id) if old else (step.name if step else step_id), 'role': role,
+                         'agent_id': execution.get('agent_id') if execution else team.get(role),
+                         'status': status, 'current': step_id == current and run_status != 'completed'})
+        if compatible and step and hasattr(step, 'node') and isinstance(getattr(step, 'table', None), dict):
             def label(target):
                 resolved = definition.get_step(target) if target else None
                 return (resolved.name if resolved else target) or None

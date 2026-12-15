@@ -225,10 +225,18 @@ def workflow():
 def workflow_list(ctx):
     """List available workflows."""
     orch = _get_orch(ctx.obj.get("config_path"))
+    async def load():
+        try:
+            await orch.load_workflow_catalog()
+        finally:
+            await orch.store.close()
+    asyncio.run(load())
     click.echo(f"{'Name':<16} {'Steps':<6} {'Description'}")
     click.echo("-" * 60)
     for name, wf in orch.workflows.items():
         click.echo(f"{name:<16} {len(wf.steps):<6} {wf.description[:40]}")
+    for name, errors in sorted(orch.workflow_defs.errors.items()):
+        click.echo(f"{name:<16} (not runnable: {len(errors)} problems)")
 
 
 @workflow.command("run")

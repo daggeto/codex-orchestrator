@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from orchestrator.api.workflow_progress import presentation
+from orchestrator.roles.loader import RoleConfig
 from orchestrator.state.models import OwnershipStore
 from orchestrator.workflows.graph import (
     Edge, GraphDef, GraphNodeStep, Node, WAITING_FOR_HUMAN,
@@ -27,8 +28,8 @@ def context(summary=True):
     if summary:
         outputs['plan_summary'] = '## What changes for you\nA simpler task page.'
     text = '```orchestrator-result\n' + json.dumps({'status': 'done', 'summary': 'Plan ready', 'outputs': outputs}) + '\n```'
-    agent = SimpleNamespace(role=SimpleNamespace(sandbox='read-only'),
-                            send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text=text)))
+    agent = SimpleNamespace(role=RoleConfig(name='architect', sandbox='read-only'),
+                            send_message=AsyncMock(return_value=SimpleNamespace(ok=True, full_text=text, token_usage={})))
     ctx = SimpleNamespace(variables={}, get_agent_for_role=lambda role: agent,
                           acquire_thread=AsyncMock(return_value='thread'), persist_step_thread=AsyncMock(),
                           registry=SimpleNamespace(task_service=SimpleNamespace(request_input=AsyncMock(return_value='approve'))),

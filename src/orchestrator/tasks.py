@@ -113,6 +113,12 @@ class TaskService:
             config['effort'] = settings['effort']
         return config
 
+    def _workflow(self, name):
+        workflow = self.orch.workflows.get(name)
+        if workflow is None:
+            raise ValueError(f'Unknown workflow: {name}. Start a new task with an available workflow.')
+        return workflow
+
     async def submit(self, workspace_id, prompt, kind='workflow', settings=None, isolation='auto', idempotency_key=None, attachment_ids=None, draft_id=None, copy_from_task_id=None, omit_unavailable=False):
         from orchestrator.attachments import AttachmentService, identities
         attachment_ids = identities([] if attachment_ids is None else attachment_ids)
@@ -150,7 +156,10 @@ class TaskService:
             if kind == 'workflow':
                 workflow = self.orch.workflows.get(settings.get('workflow', 'small-change'))
                 if not workflow:
-                    raise ValueError('Unknown workflow')
+                    name = settings.get('workflow', 'small-change')
+                    if name in getattr(getattr(self.orch, 'workflow_defs', None), 'errors', {}):
+                        raise ValueError(f'Workflow {name} has problems. Fix it on the Workflows page.')
+                    raise ValueError(f'Unknown workflow: {name}')
                 settings['workflow'] = workflow.name
                 settings['roles'] = {name: self.role({'role': name}) for name in workflow.required_roles}
                 for name, overrides in workflow.role_overrides.items():
@@ -363,12 +372,12 @@ class TaskService:
                 return
             await self.store.write('UPDATE tasks SET last_turn_json=NULL WHERE task_id=?', (task_id,))
             if continuation is None and task['kind'] == 'workflow' and str(settings.get('variables', {}).get('create_mr', True)).lower() not in {'false','0','no'}:
-                workflow = self.orch.workflows[settings['workflow']]
-                if workflow.publication_policy in {'required', 'optional'}:
-                    source = await self.store.workspace_record(task['workspace_id'])
-                    variables = settings.setdefault('variables', {})
+                workflow = self._workflow(settings['workflow'])
+                variables = settings.setdefault('variables', {})
                 if (workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('Feedback successors never publish')
+                if workflow.publication_policy in {'required', 'optional'}:
+                    source = await self.store.workspace_record(task['workspace_id'])
                     if not variables.get('publication_source'):
                         variables['publication_source'] = await resolve_publication_identity(source['path'], variables)
                         await self.store.write('UPDATE tasks SET settings_json=? WHERE task_id=?', (json.dumps(settings), task_id))
@@ -394,7 +403,7 @@ class TaskService:
                 if assistance_only in {'recover', 'review'}:
                     from orchestrator.recovery_actions import recover_step
                     from orchestrator.workflows.steps import ReviewStep, StepResult, task_snapshot
-                    workflow = self.orch.workflows[continuation.workflow_name]
+                    workflow = self._workflow(continuation.workflow_name)
                     checkpoint = continuation.state['checkpoint']
                     step = workflow.get_step(checkpoint['next_step'])
                     if step is None:
@@ -452,9 +461,9 @@ class TaskService:
                     return
             if task['kind'] == 'workflow':
                 settings = task['settings']
-                roles = settings.get('roles') or {name: self.role({'role': name}) for name in self.orch.workflows[settings['workflow']].required_roles}
+                roles = settings.get('roles') or {name: self.role({'role': name}) for name in self._workflow(settings['workflow']).required_roles}
                 from orchestrator.workflows.ux_contract import validate_readonly_roles
-                validate_readonly_roles(self.orch.workflows[settings['workflow']], roles)
+                validate_readonly_roles(self._workflow(settings['workflow']), roles)
                 team = team if team is not None else await self.orch.spawn_team(list(roles), task_id=task_id, configurations=roles)
                 variables = {**settings.get('variables', {}), 'task_description': task['prompt'],
                              'cwd': workspace['path'], 'workspace_resolved': True, 'task_id': task_id, 'workspace_kind': workspace['kind']}
@@ -469,7 +478,7 @@ class TaskService:
                 else:
                     await self.store.reserve_workflow_run(run)
                 await self.store.write('UPDATE workflow_runs SET task_id=? WHERE run_id=?', (task_id, run.run_id))
-                result = await self.orch.engine.run(self.orch.workflows[settings['workflow']], variables, run.run_id, accepted=True, continuing=continuation is not None)
+                result = await self.orch.engine.run(self._workflow(settings['workflow']), variables, run.run_id, accepted=True, continuing=continuation is not None)
                 saved_run = await self.store.get_workflow_run(run.run_id)
                 if saved_run.state.get('phase') == PAUSED_FOR_RESTART:
                     # A drain stopped the run between steps; Continue resumes it.

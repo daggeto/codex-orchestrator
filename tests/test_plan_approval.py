@@ -2,7 +2,8 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from orchestrator.workflows.builtins import feature_workflow, backend_feature_workflow, ui_small_workflow
+from builtin_graph_fixtures import specialist_steps_fixture
+from orchestrator.workflows.builtins import backend_feature_workflow, ui_small_workflow
 from orchestrator.workflows.plan_approval import PlanApprovalStep
 
 
@@ -11,7 +12,7 @@ class PlanApprovalTests(unittest.IsolatedAsyncioTestCase):
         return SimpleNamespace(registry=SimpleNamespace(workflow_recovery=None), variables={'task_description': 'Use a design system', 'ux_assessment': 'UX criteria', 'plan': '# Plan\nUse components'})
 
     async def execute(self, ctx):
-        step = feature_workflow().get_step('plan-approval')
+        step = specialist_steps_fixture().get_step('plan-approval')
         with patch('orchestrator.workflows.plan_approval.task_snapshot', AsyncMock(return_value='head')), \
              patch('orchestrator.recovery.checkout_evidence', AsyncMock(return_value={'head': 'head'})):
             result = await step.execute(ctx)
@@ -52,10 +53,10 @@ class PlanApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('approved_plan', result.output)
         self.assertIn('Checkout changed', result.output['plan_approval']['error'])
 
-    def test_feature_only_and_generic_role_discovery(self):
+    def test_specialist_approval_fixture_and_generic_role_discovery(self):
         self.assertIsNone(backend_feature_workflow().get_step('plan-approval'))
         self.assertIsNone(ui_small_workflow().get_step('plan-approval'))
-        workflow = feature_workflow()
+        workflow = specialist_steps_fixture()
         step = workflow.get_step('plan-approval')
         self.assertIsInstance(step, PlanApprovalStep)
         self.assertIn(step.author_role, workflow.required_roles)

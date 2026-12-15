@@ -1,12 +1,12 @@
 """User-built graph workflows stored in SQLite and compiled into ``orch.workflows``.
 
-Built-in Python workflows stay read-only ("system"). Running tasks keep the
-compiled workflow they started with; checkpoints detect later definition changes
-through ``Workflow.signature``.
+Running tasks keep their compiled definition. Continuation resolves saved step ids;
+the recorded signature is evidence, not a continuation guard.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import logging
 from typing import Any
@@ -27,6 +27,8 @@ _HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
 _CAPTURE_MARKER = "workflow_capture_nodes"
 _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 _BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
+_CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
+_OLD_CHECKS_TEXT = "Do not edit source, install dependencies or perform browser acceptance."
 
 
 class Conflict(Exception):
@@ -49,8 +51,14 @@ class WorkflowDefService:
     def reserved(self) -> set[str]:
         return {name for name in self.orch.workflows if name not in self._compiled}
 
-    def check(self, definition: Any, *, name: str | None = None):
+    def check(self, definition: Any, *, name: str | None = None, allow_fixed=False):
         graph, errors = parse_graph(definition)
+        if not allow_fixed and isinstance(definition, dict):
+            for i, node in enumerate(definition.get('nodes') or []):
+                if isinstance(node, dict) and node.get('kind') == 'step':
+                    errors.append({'path': f'nodes[{i}].kind', 'message': "Fixed steps come only from the app's default workflows"})
+            if 'settings' in definition:
+                errors.append({'path': 'nodes[0].kind', 'message': "Fixed settings come only from the app's default workflows"})
         if graph is not None and name is not None:
             graph.name = name
         if graph is not None and not errors:
@@ -59,24 +67,46 @@ class WorkflowDefService:
         return graph, errors
 
     async def seed_defaults(self) -> None:
-        """Create each default graph once. A user edit or deletion is never overwritten."""
+        """Insert once, including tombstones; missing profiles still leave visible rows."""
         from orchestrator.workflows.feature_graph import FEATURE_GRAPH
         from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
         from orchestrator.workflows.design_system import DESIGN_SYSTEM_GRAPH
         from orchestrator.workflows.feedback import FEEDBACK_GRAPH
         from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
-        for default in (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, FEATURE_DESIGNED_GRAPH, DESIGN_SYSTEM_GRAPH):
-            name = default['name']
-            if await self.store.one("SELECT name FROM workflow_defs WHERE name=?", (name,)):
-                continue
-            graph, errors = self.check(default)
-            if errors:
-                logger.warning("Default workflow %s was not seeded: %s", name, errors)
-                continue
-            stamp, data = now(), graph.to_dict()
-            await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
-                                   (name, json.dumps(data), stamp, stamp))
-            await self._revision(name, 1, data)
+        from orchestrator.workflows.builtins import builtin_graph_seeds
+        for default in [FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, FEATURE_DESIGNED_GRAPH, DESIGN_SYSTEM_GRAPH, *builtin_graph_seeds()]:
+            graph, errors = parse_graph(default)
+            if errors or graph is None:
+                raise GraphError(errors)
+            data, stamp = graph.to_dict(), now()
+            async with self.store.transaction() as db:
+                cursor = await db.execute(
+                    "INSERT OR IGNORE INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
+                    (graph.name, json.dumps(data), stamp, stamp))
+                if cursor.rowcount == 1:
+                    await db.execute(
+                        "INSERT INTO workflow_def_revisions (name,version,definition_json,created_at) VALUES (?,1,?,?)",
+                        (graph.name, json.dumps(data), stamp))
+
+    async def adopt_builtin_graphs(self):
+        """Adopt previously reserved shadow names once, retaining their history."""
+        from orchestrator.workflows.builtins import builtin_graph_seeds
+        marker = 'workflow_builtin_graphs_v1'
+        async with self.store.transaction() as db:
+            cursor = await db.execute('SELECT value FROM meta WHERE key=?', (marker,))
+            if await cursor.fetchone():
+                return
+            for seed in builtin_graph_seeds():
+                cursor = await db.execute('SELECT * FROM workflow_defs WHERE name=?', (seed['name'],))
+                row = await cursor.fetchone()
+                if not row or json.loads(row['definition_json']).get('settings', {}).get('template') == seed['name']:
+                    continue
+                version, stamp = row['version'] + 1, now()
+                await db.execute('UPDATE workflow_defs SET definition_json=?,version=?,updated_at=?,deleted_at=NULL WHERE name=?',
+                                 (json.dumps(seed), version, stamp, seed['name']))
+                await db.execute('INSERT INTO workflow_def_revisions (name,version,definition_json,created_at) VALUES (?,?,?,?)',
+                                 (seed['name'], version, json.dumps(seed), stamp))
+            await db.execute('INSERT INTO meta VALUES (?,?)', (marker, now()))
 
     async def inherit_profile_fallbacks(self) -> None:
         """Once, drop node fallbacks that startup filled with the built-in default.
@@ -298,6 +328,36 @@ class WorkflowDefService:
             await self._revision(name, version, data)
             logger.info("Workflow %s %s", name, done)
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (marker, now()))
+    async def adopt_checks_setup(self) -> None:
+        """Once, let the stored feature graphs' checks steps prepare their checkout.
+
+        The earlier seed forbade installing dependencies, so a fresh worktree
+        without .venv or node_modules always ended blocked. Only a checks node
+        that still carries that exact seeded text gets the current instructions.
+        The previous definition stays in the revision history."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_CHECKS_SETUP_MARKER,)):
+            return
+        from orchestrator.workflows.feature_graph import FEATURE_GRAPH
+        from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
+        source = next(node for node in FEATURE_GRAPH["nodes"] if node["id"] == "checks")
+        for seed in (FEATURE_GRAPH, FEATURE_DESIGNED_GRAPH):
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (seed["name"],))
+            if not row:
+                continue
+            data = row["definition"]
+            changed = False
+            for node in data.get("nodes", []):
+                if node.get("id") == "checks" and _OLD_CHECKS_TEXT in (node.get("instructions") or ""):
+                    node["instructions"] = source["instructions"]
+                    changed = True
+            if changed and not self.check(data)[1]:
+                version = row["version"] + 1
+                await self.store.write(
+                    "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                    (json.dumps(data), version, now(), row["name"]))
+                await self._revision(row["name"], version, data)
+                logger.info("Workflow %s checks now prepare checkout dependencies", row["name"])
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_CHECKS_SETUP_MARKER, now()))
         await self.reload()
 
     async def reload(self) -> None:
@@ -322,7 +382,23 @@ class WorkflowDefService:
                 logger.warning("Workflow %s is not runnable: %s", row["name"], exc)
 
     def _view(self, row) -> dict[str, Any]:
-        return {"name": row["name"], "definition": row["definition"], "version": row["version"],
+        settings = row['definition'].get('settings', {})
+        types = {n.get('step') for n in row['definition'].get('nodes', [])}
+        fixed_settings = []
+        if settings:
+            fixed_settings.append('Publication: ' + settings.get('publication_policy', 'none'))
+            if settings.get('internal'):
+                fixed_settings.append('Hidden from task composer')
+            if 'final-validation' in types:
+                fixed_settings.append('Final automated checks by QA')
+            if 'small-change-revision-gate' in types:
+                from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS
+                fixed_settings.append(f'Up to {MAX_SOURCE_REVISIONS} review revisions')
+            if any(r.get('sandbox') == 'read-only' for r in settings.get('role_overrides', {}).values()):
+                fixed_settings.append('Read-only planner')
+        return {"internal": settings.get('internal', False), 'fixed_settings': fixed_settings,
+                'used_by': {'scope-options': 'Scope recovery', 'feedback-analysis': 'Feedback analysis', 'small-change': 'The CLI default'}.get(row['name']),
+                "name": row["name"], "definition": row["definition"], "version": row["version"],
                 "updated_at": row["updated_at"], "created_at": row["created_at"],
                 "runnable": row["name"] in self._compiled, "errors": self.errors.get(row["name"], [])}
 
@@ -357,9 +433,34 @@ class WorkflowDefService:
         await self.reload()
         return await self.get(graph.name)
 
+    @staticmethod
+    def merge_fixed(current, incoming):
+        if not isinstance(incoming, dict) or not isinstance(incoming.get('nodes'), list):
+            raise GraphError([{'path': 'nodes', 'message': 'this workflow has fixed steps'}])
+        nodes = incoming['nodes']
+        if any(not isinstance(n, dict) or not isinstance(n.get('id'), str) or n.get('kind') != 'step' for n in nodes):
+            raise GraphError([{'path': 'nodes', 'message': "this workflow's steps are fixed; build new agents in a new workflow"}])
+        ids = [n['id'] for n in nodes]
+        expected = {n['id'] for n in current['nodes']}
+        missing = expected - set(ids)
+        if missing or set(ids) != expected or len(ids) != len(expected):
+            message = f"fixed step '{sorted(missing)[0]}' cannot be removed" if missing else "this workflow's steps are fixed; build new agents in a new workflow"
+            raise GraphError([{'path': 'nodes', 'message': message}])
+        data = deepcopy(current)
+        for key in ('description', 'max_iterations'):
+            if key in incoming:
+                data[key] = incoming[key]
+        positions = {n['id']: n.get('position', {}) for n in nodes}
+        for node in data['nodes']:
+            node['position'] = positions[node['id']]
+        return data
+
     async def update(self, name: str, definition: Any, expected_version: int | None) -> dict[str, Any]:
         current = await self.get(name)
-        graph, errors = self.check(definition, name=name)
+        fixed = any(n.get('kind') == 'step' for n in current['definition'].get('nodes', []))
+        if fixed:
+            definition = self.merge_fixed(current['definition'], definition)
+        graph, errors = self.check(definition, name=name, allow_fixed=fixed)
         if errors:
             raise GraphError(errors)
         if expected_version is not None and expected_version != current["version"]:

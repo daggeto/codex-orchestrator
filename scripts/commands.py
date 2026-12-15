@@ -105,7 +105,7 @@ COMMANDS = (
             ("make stop", "make stop ARGS='--now'", "make stop ARGS='--drain-timeout 1800'",
              'make stop ARGS="--api-port 8421 --web-port 5174"')),
     Command("task", "Submit a task to the running service without prompts.", "orch", ("task",),
-            "Requires a quoted DESCRIPTION inside ARGS. Connects to the service started by make start; "
+            "Default workflows are saved graphs seeded once. Their step structure and fixed settings are kept; description and step limit are editable on the Workflows page. Deletion is permanent; the task default small-change returns Unknown workflow until that name is recreated. Requires a quoted DESCRIPTION inside ARGS. Connects to the service started by make start; "
             "starts task-owned workflow agents, waits for the result, and prints the run ID. "
             "Uses the service's project directory unless --cwd is supplied. --workflow selects a workflow "
             "(small-change by default); --api-url selects another service port. Repeat --var/-v KEY=VALUE for inputs. "
@@ -138,7 +138,7 @@ COMMANDS = (
             "Waiting tasks remain visible in the sidebar. Revisions return directly to code review; "
             "material decisions can request specialist consultation, and substantial UI work can receive a final advisory UX report. "
             "Source inspection leaves visual/usability validation outstanding. "
-            "feature is an editable graph that stays local. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
+            "feature is an editable graph that stays local; its Automated Checks step first installs missing declared dependencies into checkout-local .venv and node_modules, then runs the checks. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
             "draft PR/MR publication after current code approval, plus CI verification. Final UX findings are advisory follow-up work. pr-completion includes publication. "
             "Ctrl+C closes the client while submitted work remains running. Failed tasks return a nonzero exit status. "
             "This command does not start or stop an orchestrator service.",
@@ -183,11 +183,11 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "Built-ins are small-change, ui-small, backend-feature, feature, bugfix, review, research, pr-completion, feedback-analysis (read-only feedback assessment), and scope-options (read-only recovery planning). Saved graph workflows are listed too, including the default feedback graph that implements approved feedback, the default feature-lite graph, the feature-designed graph (Claude Design first) and the design-system graph.",
+            "The 14 default workflows are saved graphs seeded once: small-change, ui-small, backend-feature, bugfix, review, research, pr-completion, scope-options, feedback-analysis (internal), feedback, feature, feature-lite, feature-designed (Claude Design first) and design-system. Lists runnable definitions and those with problems.",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
-            "Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
+            "Default workflows are saved graphs seeded once. Their step structure and fixed settings are kept; description and step limit are editable on the Workflows page. Deletion is permanent; the task default small-change returns Unknown workflow until that name is recreated. Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
             "feature-lite is a saved graph seeded on first start and changed in the workflow builder; deleting it is permanent. It keeps UX and architecture planning and developer approval, implements once, reports advisory findings from the advisory-reviewer role, and waits for manual acceptance, where requested fixes return to the implementer. It runs no QA or publication. "
             "design-system is a saved graph that creates or changes the repository design system in design-system/ (rules, tokens.json and component guidelines in the Claude Design export layout). Start the prompt with the mode: (Mode: extract) documents what the code already uses, (Mode: scratch) defines a new visual language, (Mode: update) applies a change request. It proposes a direction and asks questions at a direction approval step (answers and live chat keep approval pending; Request changes reruns direction planning), builds the foundation and one reference component with the architect, has the writer profile (Sonnet, medium effort) fill in the remaining components, split across up to four parallel subagents when there are seven or more. Only about six basic components are built per run: the developer picks build now, list for later or drop for each proposed component in the approval panel, listed ones go into project/inventory.md, and the Design system page starts an update task that writes the ones a feature needs, checks the folder with python -m orchestrator.design_system_tools check (which also generates css/tokens.css via its tokens command), runs one advisory UX review and waits for acceptance. It edits only design-system/, never app code, and never publishes; merge the worktree to adopt it. The repository's Design system page starts these tasks and previews unmerged versions. "
             "feature and feature-lite accept -v design_file=/absolute/path/repo/design/<slug>: a design folder (design.json, BRIEF.md, tokens.json, screens/*.html) written by Claude Desktop from a brief made on the workspace's Design brief page. The UX agent reads it as direction, maps every element and token to the project's own components and tokens, and hands the architect a design spec in codebase terms; agents never copy the design's markup or styles. Without it the UX agent designs the experience itself. "
@@ -280,7 +280,7 @@ COMMANDS = (
             "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Start and restart first run the startup checks (make lint-python and make smoke); a failure shows the output under Details and leaves the running backend alone. "
             "Stop and restart let running agent turns finish first, for up to 2 minutes, while new work waits. If turns are still running then, nothing is stopped and the menu offers Force, which interrupts them. "
             "Backend launches write to .backend.log; stop/start retains launch arguments while Vite stays running, and restart preserves the current CLI arguments. "
-            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports and runs the startup checks with that same interpreter before stopping the current process. "
+            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; agent processes it starts drop that entry so checks in other checkouts import their own sources; restart checks backend imports and runs the startup checks with that same interpreter before stopping the current process. "
             "The development server proxies /api and /health to that API. Task home defaults to small-change "
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
@@ -333,9 +333,9 @@ COMMANDS = (
             "while waiting for plan approval, and startup cleanup of runs left by a dead service. "
             "No provider, network or live service is used. Backend start and restart run this check first.",
             ("make smoke",)),
-    Command("test-python", "Run Python tests with unittest discovery.", "python", ("-m", "unittest", "discover", "-s", "tests", "-v"),
-            "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
-            "discovery options, such as -p to select a filename pattern.",
+    Command("test-python", "Run Python tests with unittest discovery.", "python", ("scripts/run_python_tests.py",),
+            "Uses .venv/bin/python if installed, otherwise the catalog interpreter, with this checkout's src first on PYTHONPATH. ARGS adds unittest "
+            "discovery options, such as -p to select a filename pattern. The runner verifies and prints this checkout or export as the orchestrator import origin before discovery.",
             ("make test-python", """make test-python ARGS='-p "test_api*.py"'""")),
 )
 
@@ -390,7 +390,13 @@ def run(command: Command) -> int:
             argv = [str(local), "-m", "pip", "install", "-e", ".[dev]", *args]
         else:
             argv = [str(local) if local.exists() else sys.executable, *command.argv, *args]
-    return subprocess.call(argv, cwd=cwd)
+    env = os.environ.copy()
+    if command.backend != "npm":
+        # An inherited PYTHONPATH can point at another checkout's src and
+        # shadow this one, so this checkout's sources always come first.
+        source = str(ROOT / "src")
+        env["PYTHONPATH"] = source + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return subprocess.call(argv, cwd=cwd, env=env)
 
 
 def main() -> int:

@@ -1,4 +1,5 @@
 """Regression coverage for durable hierarchy and task lifecycle; no backends launched."""
+from types import SimpleNamespace
 import asyncio
 from pathlib import Path
 import tempfile
@@ -20,6 +21,7 @@ class OwnershipTests(unittest.IsolatedAsyncioTestCase):
         await self.store.write("INSERT INTO workspaces VALUES ('main','repo','main','/repo','main','sha','active','now','now')")
         self.orch = Mock()
         self.orch.store = self.store
+        self.orch.engine = SimpleNamespace(draining=False)
         self.orch.config.default_model = 'default-model'
         self.orch.config.default_approval_policy = 'on-failure'
         self.orch.config.default_sandbox = 'workspace-write'

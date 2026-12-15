@@ -36,7 +36,9 @@ describe('task recognition', () => {
     const row = renderToStaticMarkup(<MemoryRouter><TaskRow task={failed} /></MemoryRouter>);
     const header = renderToStaticMarkup(<MemoryRouter><TaskContext task={failed} /></MemoryRouter>);
     expect(row).toContain('Needs attention');
-    expect(row).toContain('status-symbol failed');
+    const symbol = [...row.matchAll(/<span\b[^>]*class="([^"]*)"/g)]
+      .map(match => match[1].split(/\s+/)).find(classes => classes.includes('status-symbol'));
+    expect(symbol).toEqual(expect.arrayContaining(['status-symbol', 'failed', 'is-danger']));
     expect(header).toContain('Needs attention');
     expect(row + header).not.toContain('Working');
   });

@@ -95,8 +95,7 @@ class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('structured task split', variables['scope_suggestions_error'])
 
     def test_every_prompt_allowing_escalation_includes_split_instructions(self):
-        from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
-        from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
+        from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, scope_options_workflow
         from orchestrator.workflows.small_change import SMALL_CHANGE_INSTRUCTIONS
         from orchestrator.workflows.ux_contract import protocol
         repair = next(s for s in backend_feature_workflow().get_step('validate').sub_steps
@@ -104,7 +103,7 @@ class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         prompts = {
             'validation-repair': repair.message_template,
             'small-change': SMALL_CHANGE_INSTRUCTIONS,
-            'scope-options': BUILTIN_WORKFLOWS['scope-options'].steps[0].message_template,
+            'scope-options': scope_options_workflow().steps[0].message_template,
             'ux-applicability': protocol('applicability'),
         }
         for name, prompt in prompts.items():

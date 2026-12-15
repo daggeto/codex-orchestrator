@@ -35,7 +35,9 @@ async def listing(request):
 
 
 async def meta(request):
+    from orchestrator.workflows.step_types import STEP_TYPES
     return web.json_response({
+        "step_types": [{"id": key, "label": value.label, "description": value.description} for key, value in STEP_TYPES.items()],
         "statuses": list(STATUSES),
         "relations": [
             {"id": "handoff", "label": "Hands off to", "description": "The next agent continues from this result."},
@@ -89,8 +91,20 @@ async def validate(request):
     try:
         body = await _body(request)
         name = body.get("name") if isinstance(body.get("name"), str) else None
-        _, errors = _service(request).check(body.get("definition"), name=name)
+        definition = body.get('definition')
+        fixed = False
+        if name:
+            try:
+                stored = await _service(request).get(name)
+                fixed = any(n.get('kind') == 'step' for n in stored['definition'].get('nodes', []))
+                if fixed:
+                    definition = _service(request).merge_fixed(stored['definition'], definition)
+            except LookupError:
+                pass
+        _, errors = _service(request).check(definition, name=name, allow_fixed=fixed)
         return web.json_response({"valid": not errors, "errors": errors})
+    except GraphError as exc:
+        return web.json_response({"valid": False, "errors": exc.errors})
     except ValueError as exc:
         return _error(exc)
 

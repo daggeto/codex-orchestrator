@@ -186,9 +186,10 @@ class FeedbackAnalysisStep(Step):
         return StepResult(True)
 
 
-def feedback_analysis_workflow():
-    return apply_feedback_models(Workflow(name='feedback-analysis', internal=True, description='Read-only feedback assessment; questions and brief return to Feedback Loop',
-                    steps=[FeedbackAnalysisStep('analyse', name='Understand feedback')]))
+def feedback_analysis_workflow(models=True):
+    workflow = Workflow(name='feedback-analysis', internal=True, description='Read-only feedback assessment; questions and brief return to Feedback Loop',
+                    steps=[FeedbackAnalysisStep('analyse', name='Understand feedback')])
+    return apply_feedback_models(workflow) if models else workflow
 
 
 RUNTIME_SAFETY = (

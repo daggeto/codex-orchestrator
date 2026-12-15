@@ -17,7 +17,6 @@ from orchestrator.roles.loader import RoleConfig, load_all_roles
 from orchestrator.skills import SkillRegistry, create_default_registry
 from orchestrator.state.store import StateStore, WorkItemRecord, WorkItemStatus
 from orchestrator.supervision import Supervisor, SupervisorConfig
-from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
 from orchestrator.workflows.engine import Workflow, WorkflowEngine, WorkflowResult
 from orchestrator.workspace import WorkspaceManager
 
@@ -60,7 +59,7 @@ class Orchestrator:
         self.terminals = TerminalManager()
         self.audit: "AuditLog | None" = None
         self.roles: dict[str, RoleConfig] = {}
-        self.workflows: dict[str, Workflow] = dict(BUILTIN_WORKFLOWS)
+        self.workflows: dict[str, Workflow] = {}
         from orchestrator.workspaces import WorkspaceService
         from orchestrator.tasks import TaskService
         self.workspaces = WorkspaceService(self)
@@ -157,12 +156,20 @@ class Orchestrator:
             self.skills.load_dir(local_skills)
         logger.info("Loaded %d skill(s)", len(self.skills.list_all()))
 
+    async def load_workflow_catalog(self):
+        """Load stored definitions for offline catalog commands without starting agents."""
+        await self.store.init()
+        self._load_roles()
+        await self._load_custom_workflows()
+
     async def _load_custom_workflows(self):
         """Seed default graphs, then compile web-built graph workflows stored in the database."""
         await self.workflow_defs.seed_defaults()
+        await self.workflow_defs.adopt_builtin_graphs()
         await self.workflow_defs.inherit_profile_fallbacks()
         await self.workflow_defs.adopt_design_file_inputs()
         await self.workflow_defs.adopt_design_folder_inputs()
+        await self.workflow_defs.adopt_checks_setup()
         await self.workflow_defs.adopt_fresh_qa_checks()
         await self.workflow_defs.adopt_split_design_system_build()
         await self.workflow_defs.adopt_how_to_run()
