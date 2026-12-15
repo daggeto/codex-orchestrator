@@ -1,6 +1,12 @@
 # Stored workflow migration
 
-Source baseline: f4c5bf03a6868f0f3d6f91d7ca390c301f7f9c80.
+Original planning baseline: f4c5bf03a6868f0f3d6f91d7ca390c301f7f9c80.
+The selected history was rebased onto 0cb3a32, which already seeds the additional
+ordinary graph feature-designed (workflow_defs.py and feature_designed.py in that
+base commit). Preserve it alongside the original 13 required names: the rebased
+fresh catalog has 14 defaults, each exactly once, with system[] empty. The nine
+Python-to-graph migrations remain the same. This is inherited work, not an added
+migration or a change to the approved editing policy.
 Implementation checkout: `/Users/arturingelevic/.codex-orchestrator/worktrees/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`.
 Branch: `orch/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4`.
 
@@ -42,7 +48,7 @@ step order, required roles and all workflow settings in the same environment.
 | pr-completion (:374) | prepare, review, publish, monitor, repair, ux-mapping-recovery | ux 1, reviewer-v1, publication required, group Review and ship | max 100 | required publication; CI repair loop |
 | scope-options (:541-558) | propose, save-options | role_overrides planner read-only/never, group Explore and plan, internal **false** | max 20 | read-only planner |
 
-Unchanged and seeded once each, as today: feedback, feature, feature-lite, design-system. `prototype` and `backend-prototype` in WORKFLOW_GROUPS were never registered, so nothing is lost.
+Existing ordinary graphs seeded once each: feedback, feature, feature-lite, design-system, plus feature-designed inherited from the rebased base. `prototype` and `backend-prototype` in WORKFLOW_GROUPS were never registered, so nothing is lost.
 
 
 Implementation refinement: constructor-owned instruction templates are also
@@ -55,7 +61,7 @@ callers found during source inspection.
 ## Storage, deletion and continuation
 
 `workflow_defs.seed_defaults` uses INSERT OR IGNORE and writes v1 history in the
-same transaction. This applies to the four existing seeds and nine moved defaults.
+same transaction. This applies to the five existing graph seeds (including inherited feature-designed) and nine moved defaults.
 Missing profiles do not prevent persistence: reload lists errors and omits the
 invalid workflow from the runnable catalog. Existing rows are not overwritten by
 seeding, including tombstones.
@@ -64,7 +70,7 @@ seeding, including tombstones.
 `workflow_builtin_graphs_v1`. Existing live or deleted shadow rows for reserved
 names are adopted as version+1, with earlier history retained. Matching templates
 are untouched. After adoption, deletion survives restart. Optimistic saves keep
-the existing version guard and 409 conflict behavior. The four existing graphs
+the existing version guard and 409 conflict behavior. The five existing graphs
 retain their definitions and their existing narrowly scoped startup migrations.
 
 Running engines keep their compiled object. Saved runs continue by step id, not
@@ -87,7 +93,7 @@ Archive and cleanup do not require definition migration.
 
 | Criterion | Source evidence and implemented outcome | Validation still required |
 |---|---|---|
-| AC1 / UX1 | core.py starts with an empty registry; workflow_defs.py seeds 13 names and reloads only stored definitions. | Fresh API catalog via QA. |
+| AC1 / UX1 | core.py starts with an empty registry; workflow_defs.py seeds the original 13 names plus inherited feature-designed (14 unique defaults) and reloads only stored definitions. | Fresh API catalog via QA. |
 | AC2 / UX2 | WorkflowsPage.tsx renders link cards and conditionally renders the system section. | Browser. |
 | AC3 / UX5 | step_types.py whitelist, serializer and reference builder; graph.py fixed compiler retains Workflow fields and runtime feedback model selection. | SeedParityTests and full QA. |
 | AC4 | graph.py omits new fields from ordinary node serialization; fixed seeds normalize through the model. | Round-trip tests and baseline comparison by QA. |
@@ -396,3 +402,26 @@ use a paused pre-upgrade run in developer-owned disposable data; a fresh databas
 cannot demonstrate historical continuation. Those real-run and browser gates have
 not been executed by the source stage. Stop these local processes with Ctrl+C in
 their respective terminals; keep the disposable data if checking restart behavior.
+
+
+## Review revision 7
+
+F5 / AC1, UX1, AC19: source inspection of rebased base 0cb3a32 confirms that
+feature-designed was already one of five ordinary graph seeds. The previous
+13-row assertions tracked the original planning baseline and were stale after
+the rebase. The catalog regression now asserts the explicit 14-name multiset,
+so every originally required name and feature-designed must appear exactly once,
+with an empty system list and the same runnable catalog keys. The nine migrated
+workflow history assertions remain unchanged. The parity map above distinguishes
+the inherited addition from the original AC1 baseline.
+
+The command description already listed feature-designed at the start of this
+revision; it now explicitly describes all 14 default workflows. No registration,
+seeding, workflow definition or unrelated inherited work is changed. The prior
+RoleConfig fixture repair remains in place. No new UX or technical deviation was
+introduced; preserving the rebased extra workflow is the explicit disposition.
+
+No tests, typecheck, lint, builds or browser checks ran. Fresh source review and QA
+must cover this rebased committed snapshot; earlier QA does not establish its
+acceptance. Browser acceptance and the local-run instructions above remain
+separate. No push, publication or merge was performed.

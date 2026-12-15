@@ -162,7 +162,7 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "All workflows are saved graphs seeded once: small-change, ui-small, backend-feature, bugfix, review, research, pr-completion, scope-options, feedback-analysis (internal), feedback, feature, feature-lite, feature-designed (Claude Design first) and design-system. Lists runnable definitions and those with problems.",
+            "The 14 default workflows are saved graphs seeded once: small-change, ui-small, backend-feature, bugfix, review, research, pr-completion, scope-options, feedback-analysis (internal), feedback, feature, feature-lite, feature-designed (Claude Design first) and design-system. Lists runnable definitions and those with problems.",
             ("make workflow-list",)),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "

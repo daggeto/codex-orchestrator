@@ -99,8 +99,14 @@ class StoredMigrationTests(unittest.IsolatedAsyncioTestCase):
         await self.service.seed_defaults()
         listing = await self.service.list()
         self.assertEqual(listing['system'], [])
-        self.assertEqual(len(listing['workflows']), 13)
-        self.assertEqual(len({w['name'] for w in listing['workflows']}), 13)
+        expected = [
+            'feedback-analysis', 'small-change', 'ui-small', 'backend-feature',
+            'bugfix', 'review', 'research', 'pr-completion', 'scope-options',
+            'feedback', 'feature', 'feature-lite', 'design-system',
+            'feature-designed',  # Inherited from the rebased base, not migrated.
+        ]
+        self.assertCountEqual([workflow['name'] for workflow in listing['workflows']], expected)
+        self.assertEqual(set(self.orch.workflows), set(expected))
         for seed in self.seeds:
             revisions = await self.service.revisions(seed['name'])
             self.assertEqual([r['version'] for r in revisions], [1])
