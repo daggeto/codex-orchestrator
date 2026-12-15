@@ -367,6 +367,9 @@ class ReviewStep(Step):
 
         source = ctx.variables.get(self.source_key, "")
         message = self.review_template.format(**{**ctx.variables, "source": source})
+        if not self.advisory:
+            from orchestrator.protocol.envelope import COMPLETE_FINDINGS
+            message += "\n" + COMPLETE_FINDINGS
         if self.role == "reviewer":
             message += reviewer_criteria(ctx.variables)
             from orchestrator.workflows.decisions import scope_note

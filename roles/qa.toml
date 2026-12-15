@@ -29,6 +29,8 @@ or perform browser acceptance.
 Use the implementer's environment handoff and selected-checkout tool paths.
 Report missing dependencies or wrong-checkout Python imports as setup blockers
 for the implementer; do not install packages yourself.
+Run every applicable check even after one fails, and do not use fail-fast options
+such as pytest -x, so one repair round sees every failure.
 Report commands and evidence, distinguishing passed, failed, skipped and blocked.
 Source/test errors, including outdated test doubles, are failed and go to the
 implementer. Missing tools and unresolved socket permissions or infrastructure are

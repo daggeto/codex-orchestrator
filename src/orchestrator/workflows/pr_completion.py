@@ -257,7 +257,13 @@ async def _snapshot(v: dict) -> tuple[str, list[dict]]:
 def _check_status(checks: list[dict], required: set[str]) -> tuple[str, str]:
     names = {c["name"] for c in checks}
     failures = {"failure", "failed", "timed_out", "cancelled", "canceled", "startup_failure"}
-    if any(c["state"] in failures for c in checks):
+    failed = [c["name"] for c in checks if c["state"] in failures]
+    running = [c["name"] for c in checks if c["state"] == "pending"]
+    if failed and running:
+        # Repair once with every failure instead of once per job as each one finishes.
+        return "pending", (f"{len(failed)} check(s) failed; waiting for {len(running)} running "
+                           "check(s) so one repair sees every failure")
+    if failed:
         return "failed", "CI has failed checks; inspect their logs before repairing"
     if not checks or required - names:
         return "missing", "No checks reported" if not checks else "Missing required checks: " + ", ".join(sorted(required - names))

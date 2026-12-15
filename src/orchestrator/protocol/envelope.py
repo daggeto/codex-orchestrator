@@ -75,6 +75,17 @@ def schema(allowed_statuses: list[str] | tuple[str, ...] = STATUSES,
     }
 
 
+COMPLETE_FINDINGS = (
+    "Report every required fix you find in this pass, not only the first one, "
+    "so the next revision can fix them together."
+)
+COMPLETE_CHANGES_REQUESTED = (
+    "If you return changes_requested, list every required fix or failure you found, not only "
+    "the first. Finish the whole review, and run every applicable check even after one fails "
+    "(no fail-fast options such as pytest -x), so the next round can fix them together."
+)
+
+
 def render_inbound(*, role: str, assignment: str, context: dict[str, Any],
                    allowed_statuses: list[str] | tuple[str, ...] = STATUSES,
                    outputs: list[str] | tuple[str, ...] = (),
@@ -92,6 +103,8 @@ def render_inbound(*, role: str, assignment: str, context: dict[str, Any],
         "containing a JSON object. Nothing may follow the block.",
         f"Allowed status values: {', '.join(allowed_statuses)}.",
     ]
+    if "changes_requested" in allowed_statuses:
+        parts.append(COMPLETE_CHANGES_REQUESTED)
     if outputs:
         parts.append("Required outputs keys: " + ", ".join(outputs) + ".")
     parts += ["```" + FENCE, json.dumps(schema(allowed_statuses, outputs), indent=2), "```"]
