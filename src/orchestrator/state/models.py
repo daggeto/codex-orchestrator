@@ -135,11 +135,11 @@ class OwnershipStore:
     async def pending_inputs(self, task_id):
         return await self.rows("SELECT * FROM input_requests WHERE task_id=? AND status='pending' ORDER BY created_at", (task_id,))
 
-    async def create_input(self, request_id, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None):
+    async def create_input(self, request_id, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, phase=None):
         await self.write('INSERT INTO input_requests (request_id,task_id,prompt,kind,agent_id,execution_id,options_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
                          (request_id, task_id, prompt, kind, agent_id, execution_id, json.dumps(options or []), now(), now()))
         if task_id:
-            await self.task_status(task_id, 'waiting_input', 'Approval needed' if kind in {'review', 'approval'} else 'Waiting for your input',
+            await self.task_status(task_id, 'waiting_input', phase or ('Approval needed' if kind in {'review', 'approval'} else 'Waiting for your input'),
                                    expected=('queued', 'active', 'waiting_input'))
 
     async def update_input_options(self, request_id, options):

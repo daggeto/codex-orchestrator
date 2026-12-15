@@ -12,6 +12,7 @@ import uuid
 
 from orchestrator.processes import owner_alive, process_identity
 from orchestrator.workflows.engine import PAUSED_FOR_RESTART
+from orchestrator.fallback import USAGE_LIMIT_PAUSE, resume_label
 from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
 from orchestrator.workflows.merge_request import _run, resolve_publication_identity
 from orchestrator.roles.loader import RoleConfig
@@ -476,6 +477,13 @@ class TaskService:
                                                  expected=('active', 'waiting_input'))
                     await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
                     return
+                if saved_run.state.get('phase') == USAGE_LIMIT_PAUSE:
+                    # Every usable provider is limited; recovery.resume_limited_runs continues it at resume_at.
+                    pause = (saved_run.state.get('final_variables') or {}).get('_usage_pause') or {}
+                    await self.store.task_status(task_id, 'interrupted', f"Paused for a usage limit until {resume_label(pause.get('resume_at'))}",
+                                                 expected=('active', 'waiting_input'))
+                    await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
+                    return
                 if saved_run.state.get('phase') in {'waiting_for_plan_approval', 'waiting_for_scope_decision'}:
                     await self.store.task_status(task_id, 'waiting_input', 'Scope decision needed' if saved_run.state.get('phase') == 'waiting_for_scope_decision' else 'Plan approval needed')
                     await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
@@ -629,7 +637,7 @@ class TaskService:
             finally:
                 self.cancelling.discard(task_id)
 
-    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600, channel=None):
+    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600, channel=None, phase=None):
         if task_id:
             task = await self.store.task(task_id)
             if task_id in self.cancelling or not task or task['status'] in TERMINAL:
@@ -643,7 +651,7 @@ class TaskService:
             channel.request_id = rid
             self.review_channels[rid] = channel
         try:
-            await self.store.create_input(rid, task_id, prompt, kind, agent_id, execution_id, options)
+            await self.store.create_input(rid, task_id, prompt, kind, agent_id, execution_id, options, phase=phase)
             if task_id:
                 task = await self.store.task(task_id)
                 if task_id in self.cancelling or not task or task['status'] in TERMINAL:

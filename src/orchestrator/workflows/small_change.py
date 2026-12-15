@@ -10,8 +10,10 @@ from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, extract_pr
 MAX_SOURCE_REVISIONS = 10
 REVISION_REVIEW_INSTRUCTIONS = (
     "\nSource revision round: {source_revision_count} of 10 (0 is the initial implementation). "
-    "For any blocking finding, explain the concrete defect, developer impact, and required fix "
-    "with file and line evidence. On round 10, if you cannot approve, include a concise "
+    "For any blocking finding, explain the concrete defect with file and line evidence, its root "
+    "cause, whether this task introduced it or it already exists on the base commit {task_baseline} "
+    "(pre-existing issues do not block unless the task makes them worse), the developer impact, "
+    "and the required fix. On round 10, if you cannot approve, include a concise "
     "explanation for the developer of why the issue remains unresolved after the revisions. "
     "Use the available revision history to distinguish recurring findings from newly found "
     "issues; do not invent causes when the evidence is insufficient. If the decision is "
@@ -84,12 +86,37 @@ If implemented, report the commit, affected files, checks actually run, and pend
 validation, then end with a standalone SMALL_CHANGE_READY line.""" + "\n\n" + SCOPE_PROPOSAL_INSTRUCTIONS
 
 
+async def decide_scope(ctx, where, report, suggestions, *, during_validation=False):
+    """Ask the person about a scope escalation. Returns outputs to save, or None to stop as before."""
+    from orchestrator.workflows.decisions import SPLIT, scope_decision, start_split_task
+    decision = await scope_decision(ctx, where, report, during_validation=during_validation)
+    if not decision:
+        return None
+    if decision['choice'] == SPLIT:
+        try:
+            decision['task_id'] = await start_split_task(ctx, decision, suggestions)
+        except (ValueError, LookupError, OSError, RuntimeError) as exc:
+            decision['split_error'] = str(exc)
+        if not decision.get('task_id'):
+            decision['split_error'] = decision.get('split_error') or 'No active repository Main workspace to start it from.'
+    await ctx.persist()
+    return {'scope_decisions': ctx.variables['scope_decisions']}
+
+
 class SmallChangeAssignment(AssignStep):
     """Shared UX prerequisites apply before edits; scope/completion markers follow mapping."""
 
     async def execute(self, ctx):
         result = await super().execute(ctx)
         if not result.success:
+            text = str(result.output.get(self.output_key) or '')
+            if result.output.get('ux_gate_failure') and re.search(r"(?m)^SCOPE_ESCALATION\s*$", text):
+                # Under the UX policy an escalation arrives as a gate stop; it is still the person's decision.
+                decided = await decide_scope(ctx, 'The implementer', text, result.output.get('scope_suggestions') or [])
+                if decided:
+                    output = {k: v for k, v in result.output.items() if k != 'ux_gate_failure'}
+                    output.update(decided, scope_suggestions=[], scope_suggestions_error='')
+                    return StepResult(True, output=output, next_step=self.step_id)
             return result
         text = result.output[self.output_key]
         escalated = re.search(r"(?m)^SCOPE_ESCALATION\s*$", text)
@@ -104,6 +131,12 @@ class SmallChangeAssignment(AssignStep):
                     result.output['scope_suggestions'] = extract_proposals(text, record.workflow_name)
                 except (ValueError, TypeError, AttributeError) as exc:
                     result.output['scope_suggestions_error'] = str(exc)
+                decided = await decide_scope(ctx, 'The implementer', text, result.output['scope_suggestions'])
+                if decided:
+                    # A scope escalation is the person's decision, not a failure: run again with it.
+                    result.output.update(decided, scope_suggestions=[], scope_suggestions_error='')
+                    result.next_step = self.step_id
+                    return result
             result.output["checkpoint_reason"] = (
                 "This request exceeds the selected workflow. Review the proposed task split below."
                 if escalated else "Implementation did not confirm completion; inspect its report before restarting."

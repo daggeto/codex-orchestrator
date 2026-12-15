@@ -1,5 +1,6 @@
 """Read-only failure presentation. Saved evidence, never model calls on GET."""
 from orchestrator.api.scope import saved_variables
+from orchestrator.fallback import USAGE_LIMIT_PAUSE, resume_label
 
 
 def _committed(step):
@@ -18,10 +19,18 @@ def presentation(task, run, steps):
     current = [s for s in steps if not run or s['run_id'] == run['run_id']]
     raw = state.get('error') or task.get('phase') or 'No failure cause was recorded.'
     scope = bool(variables.get('scope_suggestions') or variables.get('scope_suggestions_error')
+                 or variables.get('ux_gate_failure')
                  or 'scope' in str(variables.get('checkpoint_reason', '')).lower()
                  or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', '')))
     category, problem, next_step = 'unknown', 'The task stopped before finishing.', 'Review the saved details and choose an available recovery action.'
-    if scope:
+    if state.get('phase') == USAGE_LIMIT_PAUSE:
+        pause = variables.get('_usage_pause') or {}
+        until = resume_label(pause.get('resume_at'))
+        category, problem = 'limit', f'Paused until {until}.'
+        next_step = (f'Every available provider hit its usage limit. The task continues on its own at {until} '
+                     'from the paused step. Choose Continue from saved step to retry sooner.')
+        raw = pause.get('reason') or raw
+    elif scope:
         category, problem, next_step = 'scope', 'This request needs a larger workflow.', 'Review Feature for the full approved request, or prepare a split into smaller tasks.'
     elif variables.get('validation_stop'):
         category, problem, next_step = 'validation', 'Validation could not finish successfully.', 'Review failed checks and environment blockers before continuing validation.'

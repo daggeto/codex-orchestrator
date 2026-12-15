@@ -6,7 +6,7 @@ import asyncio
 import logging
 import signal
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from orchestrator.agents.base import AgentStatus
 from orchestrator.agents.registry import AgentRegistry
@@ -20,6 +20,11 @@ from orchestrator.supervision import Supervisor, SupervisorConfig
 from orchestrator.workflows.builtins import BUILTIN_WORKFLOWS
 from orchestrator.workflows.engine import Workflow, WorkflowEngine, WorkflowResult
 from orchestrator.workspace import WorkspaceManager
+
+if TYPE_CHECKING:
+    from orchestrator.agents.base import Agent, ThreadInfo, TurnResult
+    from orchestrator.audit import AuditLog
+    from orchestrator.supervision import SupervisionResult
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +114,8 @@ class Orchestrator:
             if n:
                 logger.info("Restored %d agent(s)", n)
 
+        from orchestrator.fallback import load_cooldowns
+        await load_cooldowns(self.store)
         await self.registry.start_health_monitor()
         self._running = True
         await self.recovery.start()
@@ -158,6 +165,10 @@ class Orchestrator:
         await self.workflow_defs.adopt_design_folder_inputs()
         await self.workflow_defs.adopt_fresh_qa_checks()
         await self.workflow_defs.adopt_split_design_system_build()
+        await self.workflow_defs.adopt_how_to_run()
+        await self.workflow_defs.adopt_capture_nodes()
+        await self.workflow_defs.adopt_approved_brief_skip()
+        await self.workflow_defs.adopt_baseline_checks()
 
     # ── Agent Management ────────────────────────────────────────────────
 

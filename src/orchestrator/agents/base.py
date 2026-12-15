@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field, replace
@@ -17,6 +18,25 @@ from orchestrator.roles.loader import RoleConfig
 from orchestrator.transcripts import private_assessment_payload
 
 logger = logging.getLogger(__name__)
+
+_OWN_SOURCE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def agent_environment() -> dict[str, str]:
+    """Environment for agent processes without this service's own import path.
+
+    The backend launcher puts its checkout's src on PYTHONPATH. Agents work in
+    other checkouts, where that entry would make Python import the service's
+    code instead of the checkout under test."""
+    env = dict(os.environ)
+    own = os.path.realpath(_OWN_SOURCE)
+    entries = [entry for entry in env.get("PYTHONPATH", "").split(os.pathsep)
+               if entry and os.path.realpath(entry) != own]
+    if entries:
+        env["PYTHONPATH"] = os.pathsep.join(entries)
+    else:
+        env.pop("PYTHONPATH", None)
+    return env
 
 
 class AgentInput(str):

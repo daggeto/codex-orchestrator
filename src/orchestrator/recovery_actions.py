@@ -12,7 +12,7 @@ from orchestrator.state.models import now
 from orchestrator.state.store import ThreadRecord
 from orchestrator.roles.loader import RoleConfig
 from orchestrator.workflows.merge_request import _run
-from orchestrator.workflows.graph import GraphNodeStep
+from orchestrator.workflows.graph import GraphNodeStep, blocked_fingerprint
 from orchestrator.workflows.steps import AssignStep, ReviewStep, StepResult, task_snapshot
 
 
@@ -118,7 +118,8 @@ async def _source_repair(service, ctx, decision, incident, attempt, expected_sna
         'stage, commit, switch branches, create worktrees, reset, stash, fetch, push, or publish. '
         'Use relevant installed skills. Service code will verify and commit the edits and require fresh source review. '
         'If intent is ambiguous, report the required decision without calling user-input tools. Return a report of edits, evidence and blockers.')
-    agent = await service.orch.registry.create_agent(role, task_id=ctx.variables['task_id'])
+    from orchestrator.fallback import usable_role
+    agent = await service.orch.registry.create_agent(usable_role(role), task_id=ctx.variables['task_id'])
     try:
         async with asyncio.timeout(180):
             await service.orch.registry.start_agent(agent.agent_id)
@@ -170,8 +171,53 @@ async def _source_repair(service, ctx, decision, incident, attempt, expected_sna
     return result.full_text, commit, stopped
 
 
+async def failure_signature(ctx, step_id, error):
+    """Same step, same error, same committed source: the identity of a failure worth comparing."""
+    try:
+        head = await task_snapshot(ctx, committed_only=True) if ctx.variables.get('task_worktree') else None
+    except (OSError, RuntimeError, ValueError):
+        head = None
+    return blocked_fingerprint(step_id, error or '', head)
+
+
+async def repeats_last_failure(ctx, step_id, signature):
+    if not ctx.variables.get('task_id'):
+        return False
+    row = await ctx.store.one('SELECT evidence_json FROM workflow_recoveries WHERE task_id=? AND step_id=? '
+                              'ORDER BY created_at DESC LIMIT 1', (ctx.variables['task_id'], step_id))
+    return bool(row and isinstance(row.get('evidence'), dict) and row['evidence'].get('signature') == signature)
+
+
+async def ask_unchanged(ctx, step, failure):
+    """The step failed exactly as last time. Ask the person instead of retrying the same thing."""
+    from orchestrator.workflows.decisions import ask, guidance, is_stop
+    if not getattr(getattr(ctx, 'registry', None), 'task_service', None):
+        return failure
+    label = getattr(step, 'name', None) or step.step_id
+    answer = await ask(ctx, (
+        f'**{label} failed the same way again**\n\n'
+        'It failed with the same error on the same commit as the last attempt. Nothing changed, '
+        'so it was not retried automatically.\n\n'
+        f'What is blocking it:\n\n{(failure.error or "No error was recorded.")[:3000]}\n\n'
+        'Fix the cause and reply retry, or write guidance for the next attempt. '
+        'Reply stop to end the run here.'))
+    if is_stop(answer):
+        return StepResult(False, output={**failure.output, '_developer_stopped': True}, error=failure.error)
+    note = guidance(answer)
+    if note:
+        key = '_graph_guidance' if isinstance(step, GraphNodeStep) else '_retry_guidance'
+        ctx.variables[key] = {**(ctx.variables.get(key) or {}), step.step_id: note}
+    await ctx.persist()
+    return await ctx.execute_step(step)
+
+
 async def recover_step(service, ctx, workflow, step, failure):
     """Never replay an arbitrary step or grant a missing developer approval."""
+    from orchestrator.fallback import is_limit_error
+    if is_limit_error(failure.error or '') or failure.output.get('_developer_stopped'):
+        # A usage limit is not a blocker an assistant can fix, and its turn would hit the same limit.
+        # A person who chose to stop a blocked node has already decided.
+        return failure
     if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
         # This is an explicit planning/protocol boundary, never a repairable source defect.
         return failure
@@ -191,11 +237,15 @@ async def recover_step(service, ctx, workflow, step, failure):
         # Final QA owns its own bounded repair policy and explicit continuation.
         await service.assess(ctx, step.step_id, failure.error or 'Validation stopped', {'boundary': 'validation_stop'})
         return failure
+    signature = await failure_signature(ctx, step.step_id, failure.error)
+    if await repeats_last_failure(ctx, step.step_id, signature):
+        # No identical retries: the same failure on the same commit needs a person, not another attempt.
+        return await ask_unchanged(ctx, step, failure)
     snapshot = await task_snapshot(ctx, require_clean=False)
     execution = ({'executor': 'src/orchestrator/workflows/graph.py', 'node': step.node}
                  if isinstance(step, GraphNodeStep) else {})
     decision = await service.assess(ctx, step.step_id, failure.error or 'Step failed',
-        {'boundary': 'step_failure', 'snapshot': snapshot, **execution}, allow_repair=True)
+        {'boundary': 'step_failure', 'snapshot': snapshot, 'signature': signature, **execution}, allow_repair=True)
     incident = decision['incident_id']
     row = await ctx.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (incident,))
     if row['attempts'] > 1 or row['status'] in {'recovered', 'replanning', 'awaiting_approval', 'superseded'}:
@@ -225,7 +275,7 @@ async def recover_step(service, ctx, workflow, step, failure):
                     (now(), previous_incident))
                 snapshot = current_snapshot
                 decision = await service.assess(ctx, step.step_id, failure.error or 'Step failed',
-                    {'boundary': 'step_failure', 'snapshot': snapshot, **execution,
+                    {'boundary': 'step_failure', 'snapshot': snapshot, 'signature': signature, **execution,
                      'supersedes': previous_incident}, allow_repair=True)
                 incident = decision['incident_id']
                 row = await ctx.store.one('SELECT * FROM workflow_recoveries WHERE incident_id=?', (incident,))

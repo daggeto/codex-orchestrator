@@ -24,6 +24,7 @@ import { componentChoiceOption, defaultChoices, formatChoices } from '../compone
 import type { ComponentChoices } from '../componentChoices';
 import { ComponentChoicePicker } from './ComponentChoicePicker';
 import { DesignReview, designReviewOption } from './ClaudeDesign';
+import { Screenshots, screenshotOptions } from './Screenshots';
 type Question = { id: string; question?: string; header?: string; options?: { label: string; description?: string }[] };
 function questions(input: InputRequest): Question[] {
   return input.kind === 'backend_input' ? input.options.filter((value): value is Question => !!value && typeof value === 'object' && typeof (value as Question).id === 'string') : [];
@@ -61,6 +62,7 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
   const review = input.kind === 'review';
   const summaries = planSummaries(input.options);
   const design = review ? designReviewOption(input.options) : undefined;
+  const screenshots = screenshotOptions(input.options || []);
   const question = review ? null : questionPrompt(input.prompt);
   const answerHint = question && question.parts > 1 ? `Answer each part, for example:\n${Array.from({ length: question.parts }, (_, i) => `${i + 1}. …`).join('\n')}` : undefined;
   async function send(replay = false, decision?: string) {
@@ -115,10 +117,10 @@ export function PendingInput({ input, messages = [], attachmentContext, inactive
     onSubmit={event => { event.preventDefault(); void send(); }}>
     {disabled && <Notice tone="info" title="Task state is stale.">Refresh the task before sending. Your response stays editable.</Notice>}
     {inactive && <Notice tone="info" title="This request is no longer active.">It expired or was answered elsewhere. Your response is kept for reference.</Notice>}
-    <FieldSet disabled={pending || accepted || inactive}>{items.length ? items.map(q => <FieldSet key={q.id}><legend>{q.header}{q.header && ': '}{q.question || 'Your response'}</legend>
+    <FieldSet disabled={pending || accepted || inactive}>{items.length && input.prompt && !input.prompt.trim().startsWith('[') ? <div className="pending-prompt"><MessageContent text={input.prompt} /></div> : null}{items.length ? items.map(q => <FieldSet key={q.id}><legend>{q.header}{q.header && ': '}{q.question || 'Your response'}</legend>
       <RadioGroup aria-label={q.question || q.header || 'Your response'} name={`${input.request_id}:${q.id}`} value={answers[q.id] || ''} onValueChange={value => { edited(); setAnswers(previous => ({ ...previous, [q.id]: String(value) })); }}>{Array.isArray(q.options) && q.options.map((option, index) => <label className="input-option" key={index}><RadioGroupItem value={option.label} /><span>{option.label}{option.description && <small>{option.description}</small>}</span></label>)}</RadioGroup>
       <label>Write a response<Input type="text" value={answers[q.id] || ''} onChange={event => { edited(); setAnswers(previous => ({ ...previous, [q.id]: event.target.value })); }} /></label>
-    </FieldSet>) : <>{design ? <DesignReview option={design} taskId={attachmentContext?.taskId} /> : review ? <div className="review-reader">
+    </FieldSet>) : <>{screenshots.map(option => <Screenshots key={option.node} option={option} taskId={attachmentContext?.taskId} />)}{design ? <DesignReview option={design} taskId={attachmentContext?.taskId} /> : review ? <div className="review-reader">
       {summaries.length ? summaries.map(summary => <section key={summary.node} aria-label="Plain-language summary"><h3>{summaries.length === 1 ? 'Summary' : `Summary from ${summary.label}`}</h3><MessageContent text={summary.summary} headingBase={4} /></section>) : <p className="muted">No plain-language summary was recorded for this plan.</p>}
       <Disclosure title="Full technical plan" defaultOpen={!summaries.length}><PlanReader markdown={input.prompt} /></Disclosure>
     </div> : null}{choiceOption && <ComponentChoicePicker option={choiceOption} choices={choices} disabled={pending || accepted || inactive}

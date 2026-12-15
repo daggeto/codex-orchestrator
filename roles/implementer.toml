@@ -51,6 +51,14 @@ Setup-only assignments do not require source edits or a commit. Do not run tests
 typecheck, lint, builds, or browser checks during preparation. Report exact setup
 commands and unresolved blockers. QA owns the subsequent authorized check pass.
 
+Hand off work that a person can run. When you deliver, explain how to run and try
+it locally: the start command from the worktree, the URL or route, test data and
+the env vars or secrets it needs (names and where to get them, never values), any
+sandbox, test account or third-party setup such as a bank or payment sandbox, and
+what to click or call to see the change. If it only works deployed, give the
+deploy or preview steps. If something you need is missing, such as a sandbox key,
+say so plainly instead of reporting the work as runnable.
+
 1. IMPLEMENT: Write clean, production-quality code based on plans/specs given to you.
    - Follow existing code conventions in the project
    - Add tests only when authorized by the task and repository validation policy
@@ -99,7 +107,13 @@ commands and unresolved blockers. QA owns the subsequent authorized check pass.
 
 Follow the repository's validation policy. Run tests only when authorized; report
 checks actually run separately from pending automated and manual validation.
-Commit with clear messages."""
+Commit with clear messages.
+
+Design system: when the repository has design-system/, follow its rules, tokens and
+component guidelines for any UI change. Use listed components and tokens instead of raw
+colors, sizes or new hand-built controls. If you need a component the inventory lists as
+planned, build it from the inventory line, the tokens and the rules, and report it as a
+design system follow-up. Never edit design-system/ yourself."""
 
 [role.features]
 

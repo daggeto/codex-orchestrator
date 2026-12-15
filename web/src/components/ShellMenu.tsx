@@ -34,8 +34,12 @@ export function ShellMenu() {
   }
   const { state, busy } = backend;
   const error = terminalError || backend.error || backend.connectionError;
+  // Failed startup checks put their output after the first line.
+  const [headline, ...details] = error.split('\n');
   return <div className="shell-menu">
-    {error && <span className="shell-menu-error" role="alert">{error}</span>}
+    {error && <div className="shell-menu-error" role="alert">{headline}
+      {details.length > 0 && <details><summary>Details</summary><pre className="shell-menu-error-details">{details.join('\n')}</pre></details>}
+    </div>}
     <Menu.Root>
       <Menu.Trigger render={<Button aria-label="Open menu" aria-busy={!!busy || terminalBusy} />}>
         <span className={`backend-dot ${state || 'unavailable'}`} aria-hidden="true" /><EllipsisVertical aria-hidden="true" />
@@ -52,11 +56,15 @@ export function ShellMenu() {
             <Menu.Group>
               <Menu.GroupLabel className="shell-menu-label" role="status">Backend: {backend.label}</Menu.GroupLabel>
               <Menu.Item className="shell-menu-item" disabled={!!busy || !state} onClick={() => void backend.act(state === 'stopped' ? 'start' : 'stop')}
-                title={state === 'stopped' ? 'Start the backend' : 'Stop the backend and interrupt active tasks'}>
+                title={state === 'stopped' ? 'Run startup checks, then start the backend' : 'Stop the backend after running agent turns finish'}>
                 {state === 'stopped' ? 'Start backend' : 'Stop backend'}
               </Menu.Item>
               <Menu.Item className="shell-menu-item" disabled={!!busy || !state || state === 'stopped'} onClick={() => void backend.act('restart')}
-                title="Restart the backend and interrupt active tasks">Restart backend</Menu.Item>
+                title="Run startup checks, wait for running agent turns, then restart the backend">Restart backend</Menu.Item>
+              {backend.forceable && state !== 'stopped' && <Menu.Item className="shell-menu-item" disabled={!!busy}
+                onClick={() => void backend.act(backend.forceable!, true)} title="Interrupt running agent turns now">
+                {backend.forceable === 'restart' ? 'Force restart (interrupts tasks)' : 'Force stop (interrupts tasks)'}
+              </Menu.Item>}
             </Menu.Group>
             <Menu.Separator className="shell-menu-separator" />
             <Menu.Item className="shell-menu-item" onClick={toggleTheme}>{theme === 'dark' ? 'Light mode' : 'Dark mode'}</Menu.Item>

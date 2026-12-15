@@ -6,7 +6,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { post } from '../api';
 import { useNavigation } from '../navigation';
 import type { InputRequest } from '../types';
-import { ContinueRun, RestartRun, ValidationRecovery } from '../components/WorkflowRecovery';
+import { ContinueRun, RestartRun, ValidationRecovery, ValidationResult } from '../components/WorkflowRecovery';
 import { WorkflowTimeline } from '../components/WorkflowTimeline';
 import { WorkflowProgress, PreviousAttempts } from '../components/WorkflowProgress';
 import { AgentHistory } from '../components/AgentConversation';
@@ -142,6 +142,7 @@ function TaskContent({ taskId }: { taskId: string }) {
           <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />
         </>}
       </section>}
+      {workflow && !data.failure_recovery && <ValidationResult state={workflow.state} />}
       {currentIncident && <section><h3 id="task-recovery" tabIndex={-1}>Current recovery</h3><RecoveryHistory incidents={[currentIncident]} retryBase={recoveryBase} stale={!!error} actionPending={!!pending} taskStatus={task.status} refresh={() => { focusSummary(); refresh(); navigation.refresh(); }} /></section>}
     </section>}
     <section className="task-conversation" aria-labelledby="agent-history">

@@ -7,10 +7,14 @@ import json
 import logging
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import click
 
 from orchestrator.config import OrchestratorConfig
+
+if TYPE_CHECKING:
+    from orchestrator.core import Orchestrator
 
 
 def _setup_logging(level: str):

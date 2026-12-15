@@ -194,6 +194,17 @@ async def merge_eligibility(request):
     return web.json_response(eligibility)
 
 
+async def git_cleanup(request):
+    """Remove leftover Git state that blocks a merge, after the person confirmed it in the UI."""
+    data = await body(request)
+    path, code = data.get('path'), data.get('code')
+    if not isinstance(path, str) or not path or not isinstance(code, str) or not code:
+        raise ValueError('A checkout path and Git state code are required')
+    service = request.app['orch'].merges
+    eligibility = await service.cleanup_git_state(request.match_info['workspace_id'], path, code)
+    return web.json_response(eligibility)
+
+
 async def merge_status(request):
     service = request.app['orch'].merges
     await service.reconcile()
@@ -233,6 +244,7 @@ def register(app):
     app.router.add_post('/api/workspaces/{workspace_id}/recoveries/{incident_id}/retry', retry)
     app.router.add_post('/api/workspaces/{workspace_id}/merges/{operation_id}/cleanup', retry_cleanup)
     app.router.add_get('/api/workspaces/{workspace_id}/merge', merge_eligibility)
+    app.router.add_post('/api/workspaces/{workspace_id}/git-cleanup', git_cleanup)
     app.router.add_post('/api/workspaces/{workspace_id}/merge', merge)
     app.router.add_get('/api/workspaces/{workspace_id}/merges/{operation_id}', merge_status)
     app.router.add_get('/api/navigation', navigation)

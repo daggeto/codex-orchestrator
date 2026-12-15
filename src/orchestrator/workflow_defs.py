@@ -23,6 +23,10 @@ _DESIGN_FILE_NODES = ("ux", "plan", "implement", "ux-review")
 _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 _QA_CHECKS_MARKER = "workflow_fresh_qa_checks"
+_HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
+_CAPTURE_MARKER = "workflow_capture_nodes"
+_APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
+_BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 
 
 class Conflict(Exception):
@@ -237,6 +241,63 @@ class WorkflowDefService:
                     await self._revision(name, version, data)
                     logger.info("Workflow %s now builds the foundation and components in separate steps", name)
         await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_DESIGN_SYSTEM_SPLIT_MARKER, now()))
+        await self.reload()
+
+    async def adopt_how_to_run(self) -> None:
+        """Once, give stored implementation graphs the "how to run it" handoff.
+
+        Implement nodes gain the required how_to_run output and its prompt paragraph,
+        and the acceptance node shows it first. Edited wording is kept: the handoff is
+        added, never substituted."""
+        from orchestrator.workflows.handoff import ACCEPTANCE_NODES, adopt
+        await self._adopt_once(_HOW_TO_RUN_MARKER, ACCEPTANCE_NODES, adopt,
+                               "now reports how to run the work at acceptance")
+
+    async def adopt_capture_nodes(self) -> None:
+        """Once, add the screenshot capture step to stored implementation graphs.
+
+        It goes where the seeds put it (workflows/capture.py CAPTURE_POINTS), only
+        when the two neighbouring nodes are still connected as seeded."""
+        from orchestrator.workflows.capture import CAPTURE_POINTS, adopt
+        await self._adopt_once(_CAPTURE_MARKER, CAPTURE_POINTS, adopt, "now takes screenshots for review")
+
+    async def adopt_approved_brief_skip(self) -> None:
+        """Once, let stored feature-designed plan approval pass on an approved, unchanged design."""
+        from orchestrator.workflows.approved_brief import SKIPPABLE_APPROVALS, adopt
+        await self._adopt_once(_APPROVED_BRIEF_MARKER, SKIPPABLE_APPROVALS, adopt,
+                               "now skips plan approval when the approved design is unchanged")
+
+    async def adopt_baseline_checks(self) -> None:
+        """Once, let stored checks nodes compare failures with the task's base commit."""
+        from orchestrator.workflows.baseline import CHECK_NODES, adopt
+        await self._adopt_once(_BASELINE_CHECKS_MARKER, CHECK_NODES, adopt,
+                               "now reports failures that already exist on the base commit as pre-existing")
+
+    async def _adopt_once(self, marker: str, names, adopt, done: str) -> None:
+        """Apply ``adopt(name, definition)`` once to each named stored graph.
+
+        A changed definition is saved as a new version; the previous one stays in
+        the revision history and running tasks keep the workflow they started with."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (marker,)):
+            return
+        for name in names:
+            row = await self.store.one("SELECT * FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (name,))
+            if not row:
+                continue
+            data = row["definition"]
+            if not adopt(name, data):
+                continue
+            errors = self.check(data, name=name)[1]
+            if errors:
+                logger.warning("Workflow %s was left unchanged: %s", name, errors)
+                continue
+            version = row["version"] + 1
+            await self.store.write(
+                "UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name=?",
+                (json.dumps(data), version, now(), name))
+            await self._revision(name, version, data)
+            logger.info("Workflow %s %s", name, done)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (marker, now()))
         await self.reload()
 
     async def reload(self) -> None:

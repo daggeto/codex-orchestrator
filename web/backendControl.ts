@@ -29,17 +29,20 @@ export function backendControl(): Plugin {
     }
     if (busy) { send(409, { error: 'A backend action is already in progress.' }); return; }
     busy = true;
+    const force = req.headers['x-backend-force'] === '1';
+    // Covers startup checks, waiting for running agent turns, shutdown and launch.
     const child = execFile('python3', [root + 'scripts/backend_control.py', String(action)],
-      { cwd: root, timeout: 75000 }, (error, stdout, stderr) => {
+      { cwd: root, timeout: 480000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
         busy = false;
-        if (error) { send(503, { error: stderr.trim() || error.message }); return; }
+        // Exit code 3: agent turns kept running and nothing was stopped.
+        if (error) { send(503, { error: stderr.trim() || error.message, canForce: error.code === 3 }); return; }
         try {
           const status = JSON.parse(stdout);
           if (status.command) command = status.command;
           send(200, { state: status.state });
         } catch { send(503, { error: 'Could not read backend status.' }); }
       });
-    child.stdin?.end(JSON.stringify({ command }));
+    child.stdin?.end(JSON.stringify({ command, force }));
   }
   return {
     name: 'local-backend-controls',

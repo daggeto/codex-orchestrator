@@ -21,7 +21,9 @@ export function ValidationRecovery({ state }: { state?: JsonObject }) {
   if (!Array.isArray(checks) && typeof variables.validation_report === 'string') {
     try { checks = object(JSON.parse(variables.validation_report)).checks; } catch { /* Show the saved error below. */ }
   }
-  const issues = Array.isArray(checks) ? checks.map(object).filter(check => ['failed', 'blocked'].includes(String(check.status))) : [];
+  const all = Array.isArray(checks) ? checks.map(object) : [];
+  const issues = all.filter(check => ['failed', 'blocked'].includes(String(check.status)) && !check.pre_existing);
+  const preExisting = all.filter(check => check.status === 'failed' && check.pre_existing);
   const error = typeof state?.error === 'string' ? state.error : '';
   if (!Object.keys(stop).length && !error.includes('validate')) return null;
   const actions = Array.isArray(stop.actions) ? stop.actions.filter((action): action is string => typeof action === 'string') : [];
@@ -35,10 +37,39 @@ export function ValidationRecovery({ state }: { state?: JsonObject }) {
       {typeof check.reason === 'string' && <p>{check.reason}</p>}
       {typeof check.action === 'string' && <p>Next step: {check.action}</p>}
     </li>)}</ul>}
+    {preExisting.length > 0 && <><h3>Pre-existing failures</h3>
+      <p>These also fail on the task's base commit, so they do not block this task.</p>
+      <FailureList checks={preExisting} /></>}
     <h3>How to continue</h3>
     {actions.length ? <ol>{actions.map((action, index) => <li key={index}>{action}</li>)}</ol> :
       <p>Resolve the reported environment blockers, then choose Continue. Repairable test failures will be sent to the implementer.</p>}
     <p>Continue authorizes fresh QA and up to three repair rounds. If the same failures persist, the workflow stops again for your review.</p>
+  </section>;
+}
+
+function FailureList({ checks }: { checks: JsonObject[] }) {
+  return <ul>{checks.map((check, index) => <li key={index}>
+    {typeof check.command === 'string' && check.command ? <code>{check.command}</code> : 'Check'}
+    {typeof check.reason === 'string' && <p>{check.reason}</p>}
+  </li>)}</ul>;
+}
+
+/** The final validation result of a finished run: new failures block, pre-existing ones are listed. */
+export function ValidationResult({ state }: { state?: JsonObject }) {
+  const variables = object(state?.final_variables ?? object(state?.checkpoint).variables ?? state?.variables);
+  const list = (value: unknown) => Array.isArray(value) ? value.map(object) : [];
+  const preExisting = list(variables.validation_pre_existing);
+  const accepted = list(variables.validation_accepted_failures);
+  if (!variables.validation_commit || (!preExisting.length && !accepted.length)) return null;
+  return <section className="execution-details" aria-label="Validation result">
+    <h2>Validation result</h2>
+    <p>New failures: none. The task passed final checks on commit <code>{String(variables.validation_commit).slice(0, 12)}</code>.</p>
+    {preExisting.length > 0 && <><h3>Pre-existing failures</h3>
+      <p>These also fail on the task's base commit, so they did not block this task.</p>
+      <FailureList checks={preExisting} /></>}
+    {accepted.length > 0 && <><h3>Failures you accepted</h3>
+      <p>You chose to keep the task's scope{accepted.some(check => check.follow_up_task) ? ' and moved the fix to a separate task' : ''}.</p>
+      <FailureList checks={accepted} /></>}
   </section>;
 }
 

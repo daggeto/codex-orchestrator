@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote, urlparse
 
 from orchestrator.processes import stop_process_group
+from orchestrator.workspace import ensure_initial_commit
 from orchestrator.worktree_names import task_worktree_name
 from orchestrator.workflows.steps import AssignStep, Step, StepResult
 
@@ -82,27 +83,6 @@ async def _default_branch(root: str, provider: str, remote: str) -> str:
     return str(base)
 
 
-async def ensure_initial_commit(root: str) -> None:
-    """Give a repository with no commits an empty root commit to use as a baseline."""
-    try:
-        await _run(root, "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-        return
-    except RuntimeError:
-        pass
-    # Only an unborn branch is repaired; other HEAD failures still surface.
-    await _run(root, "git", "symbolic-ref", "--quiet", "HEAD")
-    identity: list[str] = []
-    for key, fallback in (("user.name", "Orchestrator"), ("user.email", "orchestrator@localhost")):
-        try:
-            await _run(root, "git", "config", key)
-        except RuntimeError:
-            identity += ["-c", f"{key}={fallback}"]
-    tree = await _run(root, "git", "hash-object", "-t", "tree", "-w", "--stdin")
-    commit = await _run(root, "git", *identity, "commit-tree", tree, "-m", "Initial commit")
-    # Advance the unborn branch without touching the index or working tree.
-    await _run(root, "git", "update-ref", "HEAD", commit, "")
-
-
 async def prepare_worktree(ctx, root: str, base: str) -> dict:
     """Own checkout identity so every later agent and publisher uses the same work."""
     await ensure_initial_commit(root)
@@ -164,12 +144,7 @@ class PrepareWorktreeStep(Step):
         try:
             root = await _run(str(ctx.variables.get("cwd") or Path.cwd()),
                               "git", "rev-parse", "--show-toplevel")
-            try:
-                await _run(root, "git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
-            except (OSError, RuntimeError, ValueError):
-                return StepResult(success=False, error=(
-                    "This repository has no commits yet, so there is nothing to branch a task worktree from. "
-                    "Make an initial commit, then continue."))
+            # prepare_worktree gives an unborn repository its empty root commit.
             return StepResult(success=True, output=await prepare_worktree(ctx, root, "HEAD"))
         except (OSError, RuntimeError, ValueError) as exc:
             return StepResult(success=False, error=f"Cannot prepare task worktree: {exc}")

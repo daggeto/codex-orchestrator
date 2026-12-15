@@ -15,6 +15,11 @@ dependencies = [
     "Pillow>=11.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pyflakes>=3.2",
+]
+
 [project.scripts]
 orch = "orchestrator.cli:main"
 

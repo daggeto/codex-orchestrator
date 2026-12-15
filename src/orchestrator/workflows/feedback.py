@@ -3,6 +3,7 @@ import json
 
 from orchestrator.agents.base import AgentInput
 from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.handoff import HOW_TO_RUN_INSTRUCTIONS, HOW_TO_RUN_SECTION
 from orchestrator.workflows.steps import Step, StepResult
 
 CATEGORIES = {'dashboard_bug', 'dashboard_ux_ui', 'new_feature', 'orchestrator_improvement'}
@@ -291,9 +292,10 @@ FEEDBACK_GRAPH = {
             'Acceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n' + _EVIDENCE +
             '\nIf this is a revision, address the latest findings first:\n'
             'Agent review: {{review.summary}}\nHuman review: {{human-review.summary}}\n\n'
-            'Stay within the plan. Commit your changes. Return blocked with a clear explanation if the plan cannot work.',
+            'Stay within the plan. Commit your changes. Return blocked with a clear explanation if the plan cannot work.'
+            + HOW_TO_RUN_INSTRUCTIONS,
          'allowed_statuses': ['done', 'blocked'],
-         'outputs': ['changes', 'checks_run', 'known_issues'],
+         'outputs': ['changes', 'checks_run', 'known_issues', 'how_to_run'],
          'position': {'x': 340.0, 'y': 40.0}},
         {'id': 'review', 'label': 'Reviewer', 'kind': 'agent', 'profile': 'feedback-reviewer',
          'instructions': 'Review the implementation in {{cwd}} against the approved feedback and plan.\n\n{{task}}\n\n'
@@ -304,6 +306,7 @@ FEEDBACK_GRAPH = {
          'outputs': ['findings'], 'position': {'x': 640.0, 'y': 40.0}},
         {'id': 'human-review', 'label': 'Human review', 'kind': 'human',
          'instructions': 'The feedback implementation passed agent review and is ready for your review.\n\n'
+            + HOW_TO_RUN_SECTION +
             'Worktree: {{cwd}}\n\nAcceptance criteria:\n{{plan.outputs.acceptance_criteria}}\n\n'
             'Reported changes: {{implement.outputs.changes}}\n'
             'Checks run by the implementer: {{implement.outputs.checks_run}}\n'
@@ -328,3 +331,8 @@ FEEDBACK_GRAPH = {
          'condition': 'changes_requested', 'note': 'Requested changes return to the implementer'},
     ],
 }
+
+# Screenshots of the implementation go to the reviewer (workflows/capture.py).
+from orchestrator.workflows.capture import insert_capture  # noqa: E402
+
+insert_capture(FEEDBACK_GRAPH, 'implement', 'review')

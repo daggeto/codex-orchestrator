@@ -18,7 +18,7 @@ from aiohttp import web
 from orchestrator.core import Orchestrator
 from orchestrator.workflows.builtins import WORKFLOW_GROUPS
 from orchestrator.api import change_feed
-from orchestrator.api import assistant, projects, submissions, tasks, workspaces, filesystem, attachments, feedback, instances, dev_setup, profiles, workflow_defs, builder, design, usage, terminal, github, service
+from orchestrator.api import assistant, projects, submissions, tasks, workspaces, filesystem, attachments, captures, feedback, instances, dev_setup, profiles, workflow_defs, builder, design, usage, terminal, github, service
 from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
@@ -50,6 +50,7 @@ def create_app(orch: Orchestrator) -> web.Application:
 
     feedback.register(app)
     attachments.register(app)
+    captures.register(app)
     tasks.register(app)
     workspaces.register(app)
     instances.register(app)

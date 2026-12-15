@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import uuid
 from datetime import datetime, timezone
 import json
@@ -28,12 +29,14 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_cooling, is_limit_error, mark_limited, node_fallback
+from orchestrator.fallback import (INHERIT, check_fallback, fallback_agent, is_limit_error, limit_pause, node_fallback,
+                                   primary_limited, record_limit, send_with_fallback, switch_to_fallback)
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
 from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT, append_revision, discussion_turn
 from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.small_change import REVISION_CHURN_MARKER
 from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
 
 logger = logging.getLogger(__name__)
@@ -67,7 +70,7 @@ def usage_entry(step_id: str, label: str, agent, turns: list[dict]) -> dict | No
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RELATIONS = ("handoff", "review", "consult")
-KINDS = ("agent", "human", "design")
+KINDS = ("agent", "human", "design", "capture")
 DESIGN_STATUSES = ["done", "blocked"]
 REVIEWER_STATUSES = ["approved", "changes_requested", "blocked", "needs_input"]
 WORKER_STATUSES = ["done", "blocked", "needs_input"]
@@ -76,6 +79,53 @@ APPROVALS = {"approve", "approved", "lgtm", "ok", "okay", "yes", "y", "ship it",
 SUCCESS = ("done", "approved")
 MAX_REPAIRS = 2
 MAX_QUESTION_ROUNDS = 3
+# Nodes whose first "blocked" gets one environment-preparation turn from the node
+# their failures go back to (the implementer), before the person is asked.
+ENVIRONMENT_PREP_NODES = {"checks"}
+MAX_ENVIRONMENT_PREPS = 1
+ENVIRONMENT_PREP = (
+    'The automated checks for this task are blocked by the environment. QA reported:\n{summary}\n{details}\n\n'
+    'Prepare this checkout\'s test environment so the checks can run. Install declared dependencies with '
+    'repository setup commands and existing lockfiles into checkout-local ignored directories, and make tool '
+    'paths resolve to this checkout. Do not edit source, run tests, typecheck, lint or builds, change global '
+    'configuration, or touch live services. Report the exact setup commands, the absolute tool paths and '
+    'command environment QA should use, and any blocker you could not resolve, such as missing credentials.'
+)
+STOP_ANSWERS = {"stop", "cancel", "end", "abort"}
+# Agent nodes that only judge interface work; they are skipped when the task diff touches no UI files.
+UI_ONLY_NODES = {"ux-review"}
+CONTINUE_ANSWERS = {"retry", "continue"}
+# Requested-changes rounds a reviewer gets before the person is asked, and how
+# many times in a row the same blocking findings may come back.
+DEFAULT_REVIEW_ROUNDS = 3
+SAME_FINDINGS_LIMIT = 3
+
+
+def blocked_fingerprint(node_id: str, summary: str, head: str | None) -> str:
+    """Identity of a blocked result: same node, same reason, same commit.
+
+    Numbers, hashes and paths are dropped from the reason, as in validation
+    failure signatures, so a timestamp or temp path does not make it look new."""
+    text = re.sub(r"(/[^\s]+)+", "<path>", (summary or "").lower())
+    text = re.sub(r"\b[0-9a-f]{7,}\b|\d+", "#", text)
+    text = " ".join(text.split())[:500]
+    return hashlib.sha256(json.dumps([node_id, text, head or ""]).encode()).hexdigest()[:16]
+
+
+def findings_fingerprint(findings: list, summary: str) -> str:
+    """Identity of a set of blocking findings, ignoring order, numbers, hashes and paths."""
+    texts = [str(f.get("text") or f.get("summary") or f) if isinstance(f, dict) else str(f) for f in findings or []]
+    norm = sorted(" ".join(re.sub(r"\b[0-9a-f]{7,}\b|\d+", "#", re.sub(r"(/[^\s]+)+", "<path>", t.lower())).split())
+                  for t in (texts or [summary or ""]))
+    return hashlib.sha256(json.dumps(norm).encode()).hexdigest()[:16]
+
+
+def review_rounds(graph: "GraphDef", node: "Node") -> int | None:
+    """Round limit for a reviewer node, the lowest of its review edges. None when it reviews nothing."""
+    limits = [e.max_rounds or DEFAULT_REVIEW_ROUNDS for e in graph.edges if e.relation == "review" and e.target == node.id]
+    return min(limits) if limits else None
+
+
 # Run-state key naming the human node currently waiting, and the phase a run
 # keeps when the service stops during that wait.
 WAITING_FOR_HUMAN = "waiting_for_human"
@@ -113,6 +163,8 @@ class Node:
     effort: str | None = None
     # Start a new conversation on every visit instead of resuming the node's thread.
     fresh_thread: bool = False
+    # Human nodes: a run condition that approves this node on its own ("approved_brief").
+    skippable_if: str | None = None
 
 
 @dataclass
@@ -123,6 +175,8 @@ class Edge:
     condition: str = "*"  # a status, or * for any successful status
     note: str = ""
     id: str = ""
+    # Review edges only: requested-changes rounds before the person is asked. None uses the default.
+    max_rounds: int | None = None
 
 
 @dataclass
@@ -144,10 +198,12 @@ class GraphDef:
             "max_iterations": self.max_iterations, "prepare_worktree": self.prepare_worktree,
             "nodes": [{k: v for k, v in vars(n).items()
                        if not (k == "fallback" and v == INHERIT)
-                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)}
+                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)
+                       and not (k == "skippable_if" and v is None)}
                       for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
-                       "condition": e.condition, "note": e.note} for e in self.edges],
+                       "condition": e.condition, "note": e.note,
+                       **({"max_rounds": e.max_rounds} if e.max_rounds is not None else {})} for e in self.edges],
         }
 
 
@@ -176,6 +232,8 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
         position = raw.get("position") if isinstance(raw.get("position"), dict) else {}
         if raw.get("effort") is not None and not isinstance(raw["effort"], str):
             errors.append({"path": f"{path}.effort", "message": "must be a string or null"})
+        if raw.get("skippable_if") is not None and not isinstance(raw["skippable_if"], str):
+            errors.append({"path": f"{path}.skippable_if", "message": "must be a string or null"})
         if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
             errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
         nodes.append(Node(
@@ -188,18 +246,23 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             position={k: float(v) for k, v in position.items() if k in ("x", "y") and isinstance(v, (int, float))},
             effort=raw["effort"] if isinstance(raw.get("effort"), str) and raw["effort"] else None,
             fresh_thread=raw.get("fresh_thread") is True,
+            skippable_if=raw["skippable_if"] if isinstance(raw.get("skippable_if"), str) and raw["skippable_if"] else None,
         ))
     edges = []
     for i, raw in enumerate(data.get("edges") or []):
         if not isinstance(raw, dict):
             errors.append({"path": f"edges[{i}]", "message": "must be an object"})
             continue
+        rounds = raw.get("max_rounds")
+        if rounds is not None and (type(rounds) is not int or not 1 <= rounds <= 20):
+            errors.append({"path": f"edges[{i}].max_rounds", "message": "must be an integer from 1 to 20"})
+            rounds = None
         edges.append(Edge(
             source=str(raw.get("from") or raw.get("source") or ""),
             target=str(raw.get("to") or raw.get("target") or ""),
             relation=str(raw.get("relation") or "handoff"),
             condition=str(raw.get("condition") or "*"), note=str(raw.get("note") or ""),
-            id=str(raw.get("id") or f"e{i}"),
+            id=str(raw.get("id") or f"e{i}"), max_rounds=rounds,
         ))
     iterations = data.get("max_iterations", 40)
     if type(iterations) is not int or not 1 <= iterations <= 500:
@@ -222,6 +285,9 @@ def statuses(graph: GraphDef, node: Node) -> list[str]:
         return list(HUMAN_REVIEW_STATUSES) if reviews else ["done"]
     if node.kind == "design":
         return list(DESIGN_STATUSES)
+    if node.kind == "capture":
+        from orchestrator.workflows.capture import CAPTURE_STATUSES
+        return list(CAPTURE_STATUSES)
     if reviews:
         return list(REVIEWER_STATUSES)
     return list(WORKER_STATUSES)
@@ -247,16 +313,29 @@ def routes(graph: GraphDef, node: Node) -> dict[str, str]:
     return table
 
 
+def repairer(graph: GraphDef, node: Node) -> str | None:
+    """Profile of the agent node this node's requested changes go to, if any."""
+    target = routes(graph, node).get("changes_requested")
+    found = graph.node(target) if target else None
+    return found.profile if found and found.kind == "agent" else None
+
+
 def consults(graph: GraphDef, node_id: str) -> list[str]:
     return [e.target for e in graph.edges if e.relation == "consult" and e.source == node_id]
 
 
-def inputs(graph: GraphDef, node_id: str) -> list[str]:
-    """Nodes whose results this node receives as upstream context."""
+def inputs(graph: GraphDef, node_id: str, _seen: frozenset = frozenset()) -> list[str]:
+    """Nodes whose results this node receives as upstream context.
+
+    Capture nodes are transparent: a node after a capture also receives what the
+    capture received, so inserting screenshots never hides the work being shown."""
     found = []
     for other in graph.nodes:
         if other.id != node_id and node_id in routes(graph, other).values():
             found.append(other.id)
+            if other.kind == "capture" and other.id not in _seen:
+                found += [nid for nid in inputs(graph, other.id, _seen | {other.id})
+                          if nid != node_id and nid not in found]
     return found
 
 
@@ -269,6 +348,8 @@ def review_sources(graph: GraphDef) -> set[str]:
 def relation_notes(graph: GraphDef, node_id: str) -> list[str]:
     def name(nid):
         n = graph.node(nid)
+        if n and n.kind == "capture":
+            return f"{n.label or n.id} (screenshots)"
         return f"{n.label or n.id} ({n.profile or ('Claude Design' if n.kind == 'design' else 'human')})" if n else nid
     notes = []
     for e in graph.edges:
@@ -310,6 +391,12 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
             add(f"{path}.id", f"duplicate node id '{node.id}'")
         if node.kind not in KINDS:
             add(f"{path}.kind", f"must be one of {', '.join(KINDS)}")
+        if node.skippable_if is not None:
+            from orchestrator.workflows.approved_brief import SKIP_CONDITIONS
+            if node.skippable_if not in SKIP_CONDITIONS:
+                add(f"{path}.skippable_if", f"must be one of {', '.join(sorted(SKIP_CONDITIONS))}")
+            elif node.kind != "human":
+                add(f"{path}.skippable_if", "only a person's approval can be skipped")
         if node.kind == "agent":
             if not node.profile:
                 add(f"{path}.profile", "choose an agent profile")
@@ -317,6 +404,8 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
                 add(f"{path}.profile", f"unknown profile '{node.profile}'")
         if node.kind == "design" and node.profile:
             add(f"{path}.profile", "a Claude Design step runs Claude Code itself and has no agent profile")
+        if node.kind == "capture" and node.profile and node.profile not in profiles:
+            add(f"{path}.profile", f"unknown profile '{node.profile}'")
         if isinstance(node.fallback, dict):
             if node.kind != "agent":
                 add(f"{path}.fallback", f"{node.kind} nodes cannot have a fallback")
@@ -360,6 +449,8 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
         source, target = graph.node(edge.source), graph.node(edge.target)
         if edge.relation == "consult" and target.kind != "agent":
             add(path, "a consult target must be an agent")
+        if edge.max_rounds is not None and edge.relation != "review":
+            add(f"{path}.max_rounds", "only review relations have a round limit")
         if edge.relation == "handoff" and edge.condition != "*" and edge.condition not in statuses(graph, source):
             add(f"{path}.condition", f"'{source.id}' never returns '{edge.condition}'")
     if errors:
@@ -519,11 +610,15 @@ class GraphNodeStep(Step):
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
-                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None, **kwargs):
+                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None,
+                 repairer: str | None = None, max_rounds: int | None = None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
         self.role = node.get("profile")
+        if node.get("kind") == "capture" and not self.role:
+            from orchestrator.workflows.capture import CAPTURE_PROFILE
+            self.role = CAPTURE_PROFILE
         self.allowed = allowed
         self.table = table
         self.upstream = upstream
@@ -534,6 +629,10 @@ class GraphNodeStep(Step):
         self.reviews = reviews or []
         self.author, self.context_nodes = author, context_nodes or []
         self.summarize = summarize
+        # Profile of the node this node's changes_requested goes to; it prepares the environment.
+        self.repairer = repairer
+        # Requested-changes rounds before the person is asked; None for nodes that review nothing.
+        self.max_rounds = max_rounds
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -554,24 +653,21 @@ class GraphNodeStep(Step):
         visits = (v.get("_graph_visits") or {}).get(self.step_id, 0)
         if visits:
             context["revision"] = visits
+        guidance = (v.get("_graph_guidance") or {}).get(self.step_id)
+        if guidance:
+            context["developer_guidance"] = guidance
+        environment = (v.get("_environment_reports") or {}).get(self.step_id)
+        if environment:
+            context["environment_handoff"] = environment
         return context
 
-    def _turn(self, message):
-        """Carry the node's reasoning effort with every turn, including repairs."""
+    def _turn(self, message, attachments=None):
+        """Carry the node's reasoning effort with every turn, including repairs, and any images."""
         effort = self.node.get("effort")
-        if not effort:
+        if not effort and not attachments:
             return message
         from orchestrator.agents.base import AgentInput
-        return AgentInput(message, effort=effort)
-
-    async def _fallback_agent(self, ctx, primary, fb):
-        role = fallback_role(primary.role, fb)
-        agent = ctx.get_agent_for_role(role.name)
-        if agent:
-            return agent
-        agent = await ctx.registry.create_agent(role, task_id=ctx.variables.get("task_id"))
-        await ctx.registry.start_agent(agent.agent_id)
-        return agent
+        return AgentInput(message, attachments=attachments, effort=effort)
 
     async def execute(self, ctx) -> StepResult:
         qa_checks = self.role == 'qa' and not self.caller
@@ -588,6 +684,13 @@ class GraphNodeStep(Step):
         if self.node.get("kind") == "design":
             from orchestrator.workflows.claude_design import run_design_node
             return await run_design_node(self, ctx, results)
+        if self.node.get("kind") == "capture":
+            from orchestrator.workflows.capture import run_capture_node
+            return await run_capture_node(self, ctx, results)
+        if self.step_id in UI_ONLY_NODES and not self.caller:
+            skipped = await self._skip_without_ui(ctx, results)
+            if skipped:
+                return skipped
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
@@ -602,9 +705,8 @@ class GraphNodeStep(Step):
         using_fallback = False
         primary_error = None
         fb = node_fallback(self.node.get("fallback", INHERIT), primary.role)
-        if fb and (primary.role.backend in ctx.variables.get("_limited_backends", [])
-                   or is_cooling(primary.role.backend)):
-            agent = await self._fallback_agent(ctx, primary, fb)
+        if fb and primary_limited(ctx, primary.role.backend):
+            agent = await fallback_agent(ctx, primary, fb)
             using_fallback = True
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
         if qa_checks:
@@ -637,6 +739,9 @@ class GraphNodeStep(Step):
 
         envelope, text, error = None, "", None
         pending, repairs, rounds = message, 0, 0
+        from orchestrator.workflows.capture import capture_attachments
+        # Screenshots from an upstream capture go with the first turn as image inputs.
+        images = capture_attachments(self.upstream, results) or None
         label = self.node.get("label") or self.step_id
         spent: list[dict] = []
         entries: list[dict] = []
@@ -647,30 +752,18 @@ class GraphNodeStep(Step):
             return output
 
         while True:
-            turn = await agent.send_message(thread, self._turn(pending))
+            turn = await agent.send_message(thread, self._turn(pending, images if pending is message else None))
             spent.append(turn.token_usage or {})
             text = turn.full_text
             if not turn.ok:
-                if fb and not using_fallback and is_limit_error(turn.error or "", text):
+                limited = is_limit_error(turn.error or "", text)
+                if fb and not using_fallback and limited:
                     primary_error = turn.error or text or "Agent turn did not complete"
-                    limited = ctx.variables.setdefault("_limited_backends", [])
-                    if primary.role.backend not in limited:
-                        limited.append(primary.role.backend)
-                    mark_limited(primary.role.backend, primary_error)
                     entry = usage_entry(self.step_id, label, agent, spent)
                     if entry:
                         entries.append(entry)
                     spent = []
-                    agent = await self._fallback_agent(ctx, primary, fb)
-                    switch = {
-                        "step": self.step_id,
-                        "from": f"{primary.role.backend}/{primary.role.configured_model}",
-                        "to": f"{agent.role.backend}/{agent.role.configured_model}",
-                        "error": primary_error,
-                    }
-                    ctx.variables.setdefault("_fallbacks", []).append(switch)
-                    logger.warning("Graph node %s switching from %s to %s: %s",
-                                   self.step_id, switch["from"], switch["to"], primary_error)
+                    agent = await switch_to_fallback(ctx, self.step_id, primary, fb, primary_error)
                     using_fallback = True
                     thread = await ctx.acquire_thread(agent, f"{self.thread_key}:fallback", cwd=cwd, fresh=fresh)
                     pass_threads.append(thread)
@@ -680,6 +773,14 @@ class GraphNodeStep(Step):
                     pending, repairs = message, 0
                     continue
                 failure = turn.error or "Agent turn did not complete"
+                if limited:
+                    # Every usable provider is limited: wait for the reset instead of failing.
+                    await record_limit(ctx, agent.role.backend, turn.error or text)
+                    reason = f"{agent.role.backend} limit: {turn.error or text}"
+                    if primary_error:
+                        reason = f"{primary.role.backend} limit: {primary_error}; {reason}"
+                    return limit_pause(self.step_id, reason, with_usage({}),
+                                       backends=[primary.role.backend, agent.role.backend])
                 if using_fallback:
                     failure = f"Fallback {agent.role.backend} failed: {failure}"
                     if primary_error:
@@ -753,12 +854,182 @@ class GraphNodeStep(Step):
         if qa_stop:
             output['qa_permission_stop'] = qa_stop
             return StepResult(False, output=output, error=qa_stop['reason'] + ' ' + qa_stop['action'])
+        if envelope.status == "blocked":
+            handled = await self._blocked(ctx, envelope, output, (data.get("artifacts") or {}).get("commit"))
+            if handled:
+                return handled
+        if envelope.status == "changes_requested" and self.max_rounds:
+            handled = await self._review_loop(ctx, envelope, text, output)
+            if handled:
+                return handled
+        elif envelope.status == "approved" and self.max_rounds and (ctx.variables.get("_review_rounds") or {}).get(self.step_id):
+            # A later review of new work starts its own rounds.
+            output["_review_rounds"] = {**ctx.variables["_review_rounds"], self.step_id: 0}
+            output["_review_findings"] = {**(ctx.variables.get("_review_findings") or {}), self.step_id: []}
         target = self.table.get(envelope.status)
         if target:
             return StepResult(True, output=output, next_step=target)
         if envelope.status in SUCCESS:
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
+
+    async def _blocked(self, ctx, envelope, output: dict, head: str | None) -> StepResult | None:
+        """Handle a blocked result before normal routing. None means route as usual.
+
+        Checks get one environment-preparation turn from the implementer and run
+        again. After that, or when a node repeats the same blocked result on the
+        same commit, the person is asked instead of failing or rerunning."""
+        v = ctx.variables
+        if head is None and v.get("task_worktree"):
+            try:
+                head = await task_snapshot(ctx, committed_only=True)
+            except (OSError, RuntimeError, ValueError):
+                head = None
+        fingerprint = blocked_fingerprint(self.step_id, envelope.summary, head)
+        seen = dict(v.get("_blocked_fingerprints") or {})
+        earlier = list(seen.get(self.step_id) or [])
+        seen[self.step_id] = (earlier + [fingerprint])[-10:]
+        output["_blocked_fingerprints"] = seen
+        label = self.node.get("label") or self.step_id
+        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" for f in envelope.findings if f)
+        if self.step_id in ENVIRONMENT_PREP_NODES and self.repairer:
+            preps = dict(v.get("_environment_preps") or {})
+            if preps.get(self.step_id, 0) < MAX_ENVIRONMENT_PREPS:
+                preps[self.step_id] = preps.get(self.step_id, 0) + 1
+                output["_environment_preps"] = preps
+                return await self._prepare_environment(ctx, envelope.summary, details, output)
+            question = (f"{label} is still blocked after the implementer prepared the environment:\n\n"
+                        f"{envelope.summary}\n{details}")
+        elif fingerprint in earlier:
+            question = (f"{label} returned the same blocked result again on the same commit:\n\n"
+                        f"{envelope.summary}\n{details}")
+        else:
+            return None
+        question += ("\n\nFix the cause and reply retry, or write guidance for the next attempt. "
+                     "Reply stop to end the run here.")
+        ctx.variables.update(output)
+        await ctx.persist()
+        answer = await self._ask(ctx, [question], timeout=None)
+        text = (answer or "").strip()
+        if answer is None or text.lower().rstrip(".") in STOP_ANSWERS:
+            return StepResult(False, output={**output, "_developer_stopped": True},
+                              error=f"{label} blocked: {envelope.summary}")
+        guidance = dict(v.get("_graph_guidance") or {})
+        if text and not is_approval(text) and text.lower().rstrip(".") not in {"retry", "continue"}:
+            guidance[self.step_id] = text
+        output["_graph_guidance"] = guidance
+        return StepResult(True, output=output, next_step=self.step_id)
+
+    def _auto_approve(self, ctx, results) -> StepResult | None:
+        """Approve without asking when the saved approval this node relies on still holds."""
+        from orchestrator.workflows.approved_brief import skip_reason
+        if self.node.get("skippable_if") != "approved_brief":
+            return None
+        reason = skip_reason(ctx.variables, self.upstream, results)
+        if not reason:
+            return None
+        results[self.step_id] = {"status": "approved", "summary": reason, "outputs": {}, "findings": [],
+                                 "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits = dict(ctx.variables.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        approvals = list(ctx.variables.get("_auto_approvals") or []) + [
+            {"step": self.step_id, "reason": reason, "brief": ctx.variables.get("approved_brief")}]
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, "_auto_approvals": approvals,
+                                        f"{self.step_id}_summary": reason},
+                          next_step=self.table.get("approved") or "__end__")
+
+    async def _skip_without_ui(self, ctx, results) -> StepResult | None:
+        """Record a skipped result when the change has no UI files. None when it has, or when unknown."""
+        from orchestrator.workflows.capture import changed_ui_files
+        v = ctx.variables
+        files = await changed_ui_files(v.get("task_worktree") or v.get("cwd"), v.get("task_baseline"))
+        if files != []:
+            return None
+        status = next((s for s in ("done", "approved") if s in self.allowed), None)
+        if not status:
+            return None
+        note = "Skipped: the change touches no UI files."
+        results[self.step_id] = {"status": status, "summary": note,
+                                 "outputs": {key: note for key in self.node.get("outputs") or []},
+                                 "findings": [], "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits = dict(v.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": note},
+                          next_step=self.table.get(status) or "__end__")
+
+    async def _review_loop(self, ctx, envelope, text: str, output: dict) -> StepResult | None:
+        """Ask the person when a review loop is not converging. None means route as usual.
+
+        That is when this reviewer reaches its round limit, returns the same blocking
+        findings several times in a row, or reports revision churn. The person can
+        allow more rounds (optionally with guidance for the author), accept the work
+        as it is, or stop."""
+        v = ctx.variables
+        label = self.node.get("label") or self.step_id
+        rounds = dict(v.get("_review_rounds") or {})
+        count = rounds.get(self.step_id, 0) + 1
+        rounds[self.step_id] = count
+        output["_review_rounds"] = rounds
+        history = dict(v.get("_review_findings") or {})
+        prints = (list(history.get(self.step_id) or []) + [findings_fingerprint(envelope.findings, envelope.summary)])[-SAME_FINDINGS_LIMIT:]
+        history[self.step_id] = prints
+        output["_review_findings"] = history
+        repeated = len(prints) == SAME_FINDINGS_LIMIT and len(set(prints)) == 1
+        churn = count >= 2 and REVISION_CHURN_MARKER.search(text or "")
+        if count < self.max_rounds and not repeated and not churn:
+            return None
+        if repeated:
+            reason = f"{label} returned the same blocking findings {SAME_FINDINGS_LIMIT} times in a row."
+        elif churn:
+            reason = f"{label} reports that each fix introduces a new blocking finding in the same area."
+        else:
+            reason = f"{label} requested changes {count} times, the limit for this review."
+        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" if isinstance(f, dict) else f"- {f}"
+                            for f in envelope.findings if f)
+        question = (f"{reason}\n\n{envelope.summary}\n{details}\n\nReply continue to allow {self.max_rounds} more "
+                    "rounds, or write guidance for the next revision. Reply approve to accept the work as it is, "
+                    "or stop to end the run here.")
+        ctx.variables.update(output)
+        await ctx.persist()
+        answer = await self._ask(ctx, [question], timeout=None)
+        reply = (answer or "").strip()
+        word = reply.lower().rstrip(".")
+        if answer is None or word in STOP_ANSWERS:
+            return StepResult(False, output={**output, "_developer_stopped": True},
+                              error=f"{label} review did not converge: {envelope.summary}")
+        # Any other answer starts a new set of rounds.
+        rounds[self.step_id] = 0
+        history[self.step_id] = []
+        if is_approval(reply):
+            results = dict(output["_graph"])
+            results[self.step_id] = {**results[self.step_id], "status": "approved",
+                                     "summary": f"Accepted by the developer after {count} review rounds. {envelope.summary}"}
+            output["_graph"] = results
+            return StepResult(True, output=output, next_step=self.table.get("approved") or "__end__")
+        target = self.table.get("changes_requested")
+        if reply and word not in CONTINUE_ANSWERS and target:
+            guidance = dict(v.get("_graph_guidance") or {})
+            guidance[target] = reply
+            output["_graph_guidance"] = guidance
+        return None
+
+    async def _prepare_environment(self, ctx, summary: str, details: str, output: dict) -> StepResult:
+        agent = ctx.get_agent_for_role(self.repairer)
+        if not agent:
+            return StepResult(False, output=output, error=f"No running agent for profile '{self.repairer}'")
+        message = ENVIRONMENT_PREP.format(summary=summary, details=details) + checkout_instructions(ctx)
+        prep_id = f"{self.step_id}-environment"
+        turn, used, limit = await send_with_fallback(ctx, prep_id, agent, f"graph:{prep_id}", message,
+                                                     cwd=ctx.variables.get("cwd"), fresh=True)
+        if limit:
+            return limit_pause(self.step_id, limit, output, backends=[agent.role.backend, used.role.backend])
+        if not turn.ok:
+            return StepResult(False, output=output, error=f"Environment preparation failed: {turn.error or 'no reply'}")
+        reports = dict(ctx.variables.get("_environment_reports") or {})
+        reports[self.step_id] = turn.full_text[-6000:]
+        output["_environment_reports"] = reports
+        # The checks run again with the setup report as their environment handoff.
+        return StepResult(True, output=output, next_step=self.step_id)
 
     async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | dict | None:
         service = getattr(ctx.registry, "task_service", None)
@@ -798,11 +1069,20 @@ class GraphNodeStep(Step):
         if summaries:
             prompt += "\n\nLatest results:\n" + "\n".join(summaries)
         reviewing = "changes_requested" in self.allowed
+        if reviewing and self.node.get("skippable_if"):
+            skipped = self._auto_approve(ctx, results)
+            if skipped:
+                return skipped
         saved = ctx.variables.get('_graph_summaries') or {}
         options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
                     'summary': saved[nid]['summary']} for nid in self.upstream
                    if nid in results and nid in saved] if reviewing else None
         design = design_review_options(self.upstream, results, ctx.variables) if reviewing else []
+        from orchestrator.workflows.capture import screenshot_options
+        # The run's latest screenshots, even when a reviewer sits between capture and this person.
+        screenshots = screenshot_options(list(results), results, ctx.run_id)
+        if screenshots:
+            options = [*(options or []), *screenshots]
         if reviewing:
             options += component_choice_options(self.upstream, results) + design
             if self.author:
@@ -830,6 +1110,9 @@ class GraphNodeStep(Step):
                 output[DESIGN_FILE_VARIABLE] = normalize_design_file(design[-1]["folder"])
             except ValueError as exc:
                 return StepResult(False, error=f"The approved design folder is not valid: {exc}")
+            from orchestrator.workflows.approved_brief import APPROVED_BRIEF, record
+            # A later approval marked skippable_if: approved_brief can rely on this one.
+            output[APPROVED_BRIEF] = record(output[DESIGN_FILE_VARIABLE], self.step_id)
             results[self.step_id]["outputs"] = {"design_file": output[DESIGN_FILE_VARIABLE]}
         return StepResult(True, output=output, next_step=target or "__end__")
 
@@ -987,6 +1270,8 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             caller=caller, author=author, context_nodes=context_nodes,
             reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             summarize=not caller and node.id in sources,
+            repairer=None if caller else repairer(graph, node),
+            max_rounds=None if caller or node.kind != "agent" else review_rounds(graph, node),
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]

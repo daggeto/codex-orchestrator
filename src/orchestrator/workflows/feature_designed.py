@@ -55,3 +55,7 @@ def _graph() -> dict:
 
 
 FEATURE_DESIGNED_GRAPH = _graph()
+# An approved, unchanged design lets plan approval pass (workflows/approved_brief.py).
+from orchestrator.workflows.approved_brief import adopt  # noqa: E402
+
+adopt(FEATURE_DESIGNED_WORKFLOW, FEATURE_DESIGNED_GRAPH)

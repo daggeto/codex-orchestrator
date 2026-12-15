@@ -88,6 +88,8 @@ async def instance(request):
 def register(app):
     service = Instances(app['orch'])
     app['test_instances'] = service
+    # Capture steps prefer a running instance of the task worktree (workflows/capture.py).
+    app['orch'].test_instances = service
     app.router.add_route('GET', '/api/workspaces/{workspace_id}/instance', instance)
     app.router.add_route('POST', '/api/workspaces/{workspace_id}/instance', instance)
     app.router.add_route('DELETE', '/api/workspaces/{workspace_id}/instance', instance)

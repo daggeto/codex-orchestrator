@@ -19,6 +19,23 @@ from orchestrator.tasks import Conflict
 from orchestrator.roles.loader import RoleConfig
 
 UNRESOLVED = {'accepted', 'running', 'recovery_required'}
+# Git operations that are really in progress, and how a person finishes or cancels each.
+RUNNING_OPERATIONS = {
+    'MERGE_HEAD': ('A merge is in progress', 'Finish it with git commit, or cancel it with git merge --abort.'),
+    'rebase-merge': ('A rebase is in progress', 'Finish it with git rebase --continue, or cancel it with git rebase --abort.'),
+    'rebase-apply': ('A rebase or git am is in progress', 'Finish it with git rebase --continue, or cancel it with git rebase --abort (git am --abort for git am).'),
+    'CHERRY_PICK_HEAD': ('A cherry-pick is in progress', 'Finish it with git cherry-pick --continue, or cancel it with git cherry-pick --abort.'),
+    'REVERT_HEAD': ('A revert is in progress', 'Finish it with git revert --continue, or cancel it with git revert --abort.'),
+    'BISECT_START': ('A bisect is in progress', 'End it with git bisect reset.'),
+    'sequencer': ('A cherry-pick or revert sequence is paused', 'Continue it with git cherry-pick --continue, or drop the rest with git cherry-pick --quit.'),
+}
+# Leftover state with no operation running. Cleanup is offered, after confirmation, only for these.
+STALE_CLEANUP = {
+    'AUTO_MERGE': ('git', 'update-ref', '-d', 'AUTO_MERGE'),
+    # --quit keeps the index and files as they are and saves any autostash to the stash list.
+    'MERGE_AUTOSTASH': ('git', 'merge', '--quit'),
+}
+STALE_LOCK_SECONDS = 600
 IDENTITY = ('source_branch', 'source_sha', 'destination_workspace_id', 'destination_path', 'destination_sha')
 
 
@@ -115,18 +132,88 @@ class MergeService:
             raise Conflict(f'Expected branch {branch} at {path}; checkout is detached or changed')
         return await self.value(path, 'rev-parse', 'HEAD')
 
-    async def clean(self, path, allow_dirty=False):
+    async def status(self, path):
         code, status, err = await self.git(path, 'status', '--porcelain', '--untracked-files=all')
         if code:
             raise Conflict(f'Git check failed at {path}: {err.strip()[:1000] or status.strip()[:1000]}')
         if len(status.encode()) >= 65536:
             raise Conflict(f'Git inspection output exceeds the safe limit at {path}; inspect changes manually')
-        for name in ('MERGE_HEAD', 'MERGE_AUTOSTASH', 'BISECT_START', 'AUTO_MERGE', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer', 'index.lock'):
-            target = await self.value(path, 'rev-parse', '--path-format=absolute', '--git-path', name)
-            if Path(target).exists():
-                raise Conflict(f'Unfinished Git operation ({name}) at {path}')
+        return status
+
+    async def git_state(self, path):
+        """Every unfinished or leftover Git state at ``path``, in plain language.
+
+        Each item has code, path, message, action and cleanup (whether the
+        one-click cleanup applies: leftover state with no operation running)."""
+        present = {}
+        for name in (*RUNNING_OPERATIONS, *STALE_CLEANUP, 'index.lock'):
+            target = Path(await self.value(path, 'rev-parse', '--path-format=absolute', '--git-path', name))
+            if target.exists():
+                present[name] = target
+        running = [name for name in RUNNING_OPERATIONS if name in present]
+        items = []
+        for name in running:
+            what, action = RUNNING_OPERATIONS[name]
+            items.append(dict(code=name, path=path, message=f'{what} in {path}.', action=action, cleanup=False))
+        merging = {'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply'} & set(running)
+        if 'AUTO_MERGE' in present and not merging:
+            items.append(dict(code='AUTO_MERGE', path=path, cleanup=True,
+                              message=f'Git left a stale AUTO_MERGE file in {path} from an earlier conflicted merge. No merge is running.',
+                              action='Clean up removes the leftover file (git update-ref -d AUTO_MERGE). Your files and commits are not changed.'))
+        if 'MERGE_AUTOSTASH' in present and 'MERGE_HEAD' not in present:
+            items.append(dict(code='MERGE_AUTOSTASH', path=path, cleanup=True,
+                              message=f'Git kept an autostash in {path} from a merge that is no longer running.',
+                              action='Clean up runs git merge --quit, which moves the autostash to your stash list (git stash list) and leaves your files as they are.'))
+        if 'index.lock' in present:
+            try:
+                age = time.time() - present['index.lock'].stat().st_mtime
+            except OSError:
+                age = 0
+            stale = age >= STALE_LOCK_SECONDS
+            items.append(dict(code='index.lock', path=path, cleanup=stale,
+                              message=(f'Git\'s index lock file in {path} is {int(age // 60)} minutes old. A Git command probably crashed and left it behind.'
+                                       if stale else f'Another Git command is running in {path}, so Git\'s index is locked.'),
+                              action=('Clean up deletes the lock file. Make sure no Git command or editor is still using this checkout.'
+                                      if stale else 'Wait for it to finish, then check again.')))
+        return items
+
+    async def clean(self, path, allow_dirty=False):
+        status = await self.status(path)
+        state = await self.git_state(path)
+        if state:
+            raise Conflict(f"{state[0]['message']} {state[0]['action']}")
         await self.no_submodules(path)
         return status
+
+    async def cleanup_git_state(self, workspace_id, path, code):
+        """Remove leftover Git state that the current preflight reports as stale. Returns a fresh preflight."""
+        command = STALE_CLEANUP.get(code)
+        if not command and code != 'index.lock':
+            raise ValueError('This Git state has no cleanup action')
+        eligibility = await self.preflight(workspace_id)
+        if not any(b.get('code') == code and b.get('path') == path and b.get('cleanup') for b in eligibility['blocker_details']):
+            raise Conflict('This Git state changed. Refresh the merge details and check again.')
+        source = await self.store.workspace_record(workspace_id)
+        owner = workspace_id if source and str(Path(source['path']).resolve()) == str(Path(path).resolve()) else eligibility['destination_workspace_id']
+        workspace = await self.store.workspace_record(owner) if owner else None
+        if not workspace:
+            raise Conflict('The checkout for this Git state is not a known workspace')
+        async with self.orch.tasks.accept_lock:
+            if self.orch.workspaces.lock(owner).locked():
+                raise Conflict('Workspace is busy executing a task or merge')
+            async with self.orch.workspaces.lock(owner):
+                await self.idle(workspace)
+                current = next((b for b in await self.git_state(workspace['path']) if b['code'] == code), None)
+                if not current or not current['cleanup']:
+                    raise Conflict('This Git state changed. Refresh the merge details and check again.')
+                if code == 'index.lock':
+                    lock = Path(await self.value(workspace['path'], 'rev-parse', '--path-format=absolute', '--git-path', 'index.lock'))
+                    lock.unlink(missing_ok=True)
+                else:
+                    status, out, err = await self.git(workspace['path'], *command[1:])
+                    if status:
+                        raise Conflict(f'Cleanup failed at {workspace["path"]}: {(err or out).strip()[:1000]}')
+        return await self.preflight(workspace_id)
 
     async def no_submodules(self, path, index_file=None):
         prefix = b''
@@ -182,7 +269,11 @@ class MergeService:
         latest = await self.store.one('SELECT * FROM workspace_merges WHERE source_workspace_id=? OR destination_workspace_id=? ORDER BY created_at DESC LIMIT 1', (workspace_id, workspace_id))
         if latest:
             latest['recoveries'] = await self.orch.recovery.history(operation_id=latest['operation_id'])
-        result = dict(eligible=False, can_commit=False, already_integrated=False, blockers=[], dirty_checkouts=[], changes={}, source_workspace_id=workspace_id,
+        details = []
+
+        def block(message, code='other', path=None, action=None, cleanup=False):
+            details.append(dict(code=code, path=path, message=message, action=action, cleanup=cleanup))
+        result = dict(eligible=False, can_commit=False, already_integrated=False, blockers=[], blocker_details=details, dirty_checkouts=[], changes={}, source_workspace_id=workspace_id,
                       source_branch=source['branch'], source_sha=None,
                       destination_workspace_id=None, destination_path=None, destination_sha=None,
                       latest_operation=latest)
@@ -223,27 +314,38 @@ class MergeService:
                 raise Conflict('Destination checkout has no persisted workspace identity')
             result['destination_workspace_id'] = destination['workspace_id']
             result['destination_sha'] = await self.checkout(destination, repository, 'main')
+            # Collect every blocker instead of stopping at the first, so the person sees them all.
             for workspace in (source, destination):
                 allowed = {'merging'} if reserved else {'active'}
                 if workspace['status'] not in allowed:
-                    raise Conflict(f'Workspace status is {workspace["status"]}: {workspace["path"]}')
-                await self.idle(workspace)
-                status = await self.clean(workspace['path'], allow_dirty=True)
-                if status.strip():
-                    tree = await self.change_tree(workspace['path'])
-                    result['changes'][workspace['workspace_id']] = tree
-                    result['dirty_checkouts'].append(dict(path=workspace['path'], status=status))
+                    block(f'Workspace status is {workspace["status"]}: {workspace["path"]}')
+                try:
+                    await self.idle(workspace)
+                except Conflict as exc:
+                    block(str(exc), code='busy', path=workspace['path'], action='Wait for it to finish, or stop it from its task page.')
+                try:
+                    details.extend(await self.git_state(workspace['path']))
+                    status = await self.status(workspace['path'])
+                    await self.no_submodules(workspace['path'])
+                    if status.strip():
+                        tree = await self.change_tree(workspace['path'])
+                        result['changes'][workspace['workspace_id']] = tree
+                        result['dirty_checkouts'].append(dict(path=workspace['path'], status=status))
+                except (Conflict, OSError, TimeoutError) as exc:
+                    block(str(exc) or 'Git inspection timed out', path=workspace['path'])
             pending = await self.store.one("SELECT operation_id FROM workspace_merges WHERE repository_id=? AND state IN ('accepted','running','recovery_required')", (repository['repository_id'],))
             if pending and not reserved:
-                raise Conflict('Repository has an unresolved merge: ' + pending['operation_id'])
+                block('Another merge in this repository has not finished: ' + pending['operation_id'], code='pending_merge',
+                      action='Open that merge from its workspace and finish or recover it first.')
             integrated = await self.ancestor(path, result['source_sha'], result['destination_sha'])
             result['already_integrated'] = integrated
-            result['can_commit'] = bool(result['dirty_checkouts'])
-            result['eligible'] = True
+            result['can_commit'] = bool(result['dirty_checkouts']) and not details
+            result['eligible'] = not details
         except (Conflict, OSError, TimeoutError) as exc:
-            result['blockers'].append(str(exc) or 'Git inspection timed out')
+            block(str(exc) or 'Git inspection timed out')
             if isinstance(exc, DirtyCheckout):
                 result['dirty_checkouts'].append(dict(path=exc.path, status=exc.status))
+        result['blockers'] = [' '.join(filter(None, (b['message'], b.get('action')))) for b in details]
         return result
 
     def fingerprint(self, workspace_id, request):

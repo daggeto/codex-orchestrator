@@ -25,18 +25,38 @@ class Command:
     argv: tuple[str, ...]
     details: str
     examples: tuple[str, ...]
+    # Run restart_gate.py (lint-python, then smoke) before the command itself.
+    startup_checks: bool = False
 
 
 COMMANDS = (
     Command("start", "Start the orchestrator service without prompts.", "orch", ("start",),
-            "Starts immediately using configuration and supplied options. "
+            "First runs the startup checks (make lint-python, then make smoke) with this checkout's .venv; "
+            "a failure prints the failing output and nothing starts. Set ORCH_SKIP_CHECKS=1 to start anyway. "
+            "Then starts using configuration and supplied options. "
             "Roles are loaded from --roles-dir or configured roles_dir (global roles/ by default), "
             "with target-project roles/ loaded as well. "
             "Role files seed agent profiles in the database; profiles edited on the web Agents page keep their edits when files change. "
             "Workflows built on the web Workflows page are compiled at startup alongside the built-ins. "
-            "When an agent in a saved graph workflow hits a provider usage or rate limit, the step retries once on a fallback model. "
+            "When an agent in a workflow step hits a provider usage or rate limit, the step retries once on a fallback model. "
             "Each agent profile sets its fallback (automatic switch to the other provider, a custom provider and model, or off; role files use a fallback table), "
             "and each workflow node uses its agent's fallback unless it sets its own or turns it off. "
+            "When the fallback is also limited or turned off, the run pauses instead of failing: the task shows when the limit resets, "
+            "and the service continues the run from that step at that time (Continue retries sooner). Limit cooldowns survive restarts. "
+            "A graph node that returns the same blocked result twice on the same commit asks you to retry, give guidance, or stop. "
+            "Blocked automated checks first get one implementer environment-preparation turn, then ask you. "
+            "A graph reviewer that requests changes three times (max_rounds on the review edge changes it), returns the same blocking findings three times in a row, "
+            "or reports REVISION_CHURN asks you to allow more rounds with optional guidance, accept the work as it is, or stop. "
+            "A failed task that hit the UX gate now shows the scope options, and Continue in feature passes the original prompt, the saved analysis and the source worktree's commits to the new task. "
+            "Final validation reruns failing checks on the task's base commit in a disposable checkout and fails the task only on new failures; "
+            "failures that also fail there are listed as pre-existing on the task page (graph checks nodes compare the same way and report new_failures and pre_existing). "
+            "A step that fails with the same error on the same commit, or checks that fail the same way after a repair, are not retried: the task asks you to retry, give guidance, or stop. "
+            "A scope escalation from the implementer or a validation repair does not fail the task. It waits as Needs a scope decision with three choices: fix it in this task, "
+            "split it into a new task (started from repository Main), or accept and continue with the current scope. "
+            "Workspace merge details list every blocker in plain language. Leftover Git state with no operation running (a stale AUTO_MERGE, a merge autostash, or an old index.lock) "
+            "gets a Clean up button that asks for confirmation first. "
+            "Reviewers and QA report each issue with file and line, root cause, whether the task caused it or it already existed on the base commit, and a concrete fix or the decision you must make; "
+            "blocking graph findings without cause, origin and fix are sent back for a corrected result. "
             "Runs until Ctrl+C, which stops the service and its agents. "
             "Use --cwd for the target project, --roles-dir for separate role definitions, "
             "--api-port to change the port, --no-api to disable HTTP, and repeat --spawn-team for initial agents. "
@@ -67,7 +87,8 @@ COMMANDS = (
             "Codex process output, including MCP startup diagnostics, is drained into service logs. "
             "New Codex threads receive the configured API address and read-only store location; shared prompts require real Markdown line breaks and file discovery before reads.",
             ("make start",
-             'make start ARGS="--cwd /path/to/repo --roles-dir ./roles --spawn-team architect"')),
+             'make start ARGS="--cwd /path/to/repo --roles-dir ./roles --spawn-team architect"',
+             "ORCH_SKIP_CHECKS=1 make start"), startup_checks=True),
     Command("stop", "Stop this checkout's API and web services.", "python", ("scripts/stop_services.py",),
             "Finds listeners on API port 8420, Vite dev port 5173, and preview port 4173. "
             "Verifies each process command and working directory belong to this checkout before sending Ctrl+C (SIGINT). "
@@ -91,18 +112,18 @@ COMMANDS = (
             "feature-lite is an editable saved graph: UX and architecture MVP planning, developer plan approval (requested changes return to the architect), one implementation, one advisory source review, then a manual acceptance step in the task page. Advisory findings never trigger automatic repairs; at acceptance, Approve finishes or Request changes sends fixes to the implementer. No QA, automated checks, publication or CI stages run, and the advisory review does not imply source approval. "
             "design-system is a saved graph that creates or changes the repository design system in design-system/ (rules, tokens.json and component guidelines in the Claude Design export layout). Start the prompt with the mode: (Mode: extract) documents what the code already uses, (Mode: scratch) defines a new visual language, (Mode: update) applies a change request. It proposes a direction and asks questions at a direction approval step (answers and live chat keep approval pending; Request changes reruns direction planning), builds the folder in a worktree, runs one advisory UX review and waits for acceptance. It edits only design-system/, never app code, and never publishes; merge the worktree to adopt it. The repository's Design system page starts these tasks and previews unmerged versions. "
             "feature and feature-lite accept -v design_file=/absolute/path/repo/design/<slug>: a design folder (design.json, BRIEF.md, tokens.json, screens/*.html) written by Claude Desktop from a brief made on the workspace's Design brief page. The UX agent reads it as direction, maps every element and token to the project's own components and tokens, and hands the architect a design spec in codebase terms; agents never copy the design's markup or styles. Without it the UX agent designs the experience itself. "
-            "feature-designed is a saved graph that runs Claude Design first. It needs -v design_file=/absolute/path/repo/design/<slug> pointing at a folder prepared on the Design brief page (BRIEF.md, CONTRACT.md, INSTRUCTIONS.md). It starts an interactive claude '/design ...' session with --permission-mode acceptEdits and --disallowedTools Bash in that folder's checkout, as a terminal tab you can watch and type into, and waits until design.json is valid, canvas-url.txt exists and the session is quiet (60 minute default; -v claude_design_timeout_minutes=N changes it, -v claude_design_launch=desktop skips the terminal and only watches the folder). A Design Approval step shows the screens; Request changes sends your text into the same Claude session, and Approve hands the folder to the feature stages as design_file. Local only; never publishes. "
+            "feature-designed is a saved graph that runs Claude Design first. It needs -v design_file=/absolute/path/repo/design/<slug> pointing at a folder prepared on the Design brief page (BRIEF.md, CONTRACT.md, INSTRUCTIONS.md). It starts an interactive claude '/design ...' session with --permission-mode acceptEdits and --disallowedTools Bash in that folder's checkout, as a terminal tab you can watch and type into, and waits until design.json is valid, canvas-url.txt exists and the session is quiet (60 minute default; -v claude_design_timeout_minutes=N changes it, -v claude_design_launch=desktop skips the terminal and only watches the folder). A Design Approval step shows the screens; Request changes sends your text into the same Claude session, and Approve hands the folder to the feature stages as design_file. Plan approval then passes on its own, with the reason recorded, when the approved folder is unchanged and the plan reports design_changes: none. Local only; never publishes. "
             "small-change uses implementer and reviewer at medium effort, read-only UX applicability before edits, combined source review, and up to 10 source revision rounds. The reviewer explains unresolved findings in the saved stop report. After three consecutive rounds where each fix introduces a new blocking finding in the same code area, the reviewer marks the churn and the task stops early for a design decision. "
             "Small tasks have one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small; file count alone does not stop work. "
             "Migrations, new background services or recovery systems, substantial contract or architectural changes, "
-            "or dependencies or design decisions that break those conditions require escalation. "
+            "or dependencies or design decisions that break those conditions require escalation, which asks you to fix it in this task, split it into a new task, or accept and continue. "
             "Scope escalation or unresolved review stops with a saved report for an explicit follow-up task; it never publishes. "
             "Existing worktrees are reused without switching branches; Main tasks create one when isolation is needed. New task branches and checkout folders use task words plus a unique suffix; continuation retains their identity. "
             "All workflow roles share the resolved checkout and a workspace lease. "
             "Continuing a stopped workflow retains task-owned agents and the workspace lease, and updates the task when execution ends. "
             "Saved runs predating reviewer-only approval retain their workspace, implementation, plans, and budget; continuation obtains fresh reviewer approval before completion or publication. "
-            "Continuing final validation retains prior setup and QA diagnoses for reassessment, authorizes fresh QA and up to three repair rounds with source review; repeated failures stop early. QA may request scoped execution approval and retry a sandbox-restricted command once per pass without consuming a repair round, subject to task/repository restrictions and approval decisions. Attempt- and commit-bound evidence is retained. Task pages show unresolved environment blockers, stopped repairs, and recovery actions. "
+            "Continuing final validation retains prior setup and QA diagnoses for reassessment, authorizes fresh QA and up to three repair rounds with source review; failures that also fail on the base commit are pre-existing and do not block, and a repair that leaves the same failures asks you before another one. QA may request scoped execution approval and retry a sandbox-restricted command once per pass without consuming a repair round, subject to task/repository restrictions and approval decisions. Attempt- and commit-bound evidence is retained. Task pages show unresolved environment blockers, stopped repairs, and recovery actions. "
             "Before each QA pass the implementer prepares declared dependencies and source resolution in checkout-local ignored environments, preserving source and existing edits, and supplies QA tool paths. Dependency/import-path-only blockers permit one setup repair and fresh QA per cycle without a source commit. Setup or QA reports requiring in-scope source, manifest or lockfile changes enter the existing three-round repair budget with a committed repair and fresh source approval before preparation and QA resume; external or persistent setup blockers stop with recovery guidance. Installation and check restrictions still apply. "
             "Continuation atomically queues its unarchived task, preventing archive until execution ends. "
             "Legacy workflow runs without an owning task must restart as workspace tasks. "
@@ -170,7 +191,7 @@ COMMANDS = (
             "feature-lite is a saved graph seeded on first start and changed in the workflow builder; deleting it is permanent. It keeps UX and architecture planning and developer approval, implements once, reports advisory findings from the advisory-reviewer role, and waits for manual acceptance, where requested fixes return to the implementer. It runs no QA or publication. "
             "design-system is a saved graph that creates or changes the repository design system in design-system/ (rules, tokens.json and component guidelines in the Claude Design export layout). Start the prompt with the mode: (Mode: extract) documents what the code already uses, (Mode: scratch) defines a new visual language, (Mode: update) applies a change request. It proposes a direction and asks questions at a direction approval step (answers and live chat keep approval pending; Request changes reruns direction planning), builds the foundation and one reference component with the architect, has the writer profile (Sonnet, medium effort) fill in the remaining components, split across up to four parallel subagents when there are seven or more. Only about six basic components are built per run: the developer picks build now, list for later or drop for each proposed component in the approval panel, listed ones go into project/inventory.md, and the Design system page starts an update task that writes the ones a feature needs, checks the folder with python -m orchestrator.design_system_tools check (which also generates css/tokens.css via its tokens command), runs one advisory UX review and waits for acceptance. It edits only design-system/, never app code, and never publishes; merge the worktree to adopt it. The repository's Design system page starts these tasks and previews unmerged versions. "
             "feature and feature-lite accept -v design_file=/absolute/path/repo/design/<slug>: a design folder (design.json, BRIEF.md, tokens.json, screens/*.html) written by Claude Desktop from a brief made on the workspace's Design brief page. The UX agent reads it as direction, maps every element and token to the project's own components and tokens, and hands the architect a design spec in codebase terms; agents never copy the design's markup or styles. Without it the UX agent designs the experience itself. "
-            "feature-designed is a saved graph that runs Claude Design first. It needs -v design_file=/absolute/path/repo/design/<slug> pointing at a folder prepared on the Design brief page (BRIEF.md, CONTRACT.md, INSTRUCTIONS.md). It starts an interactive claude '/design ...' session with --permission-mode acceptEdits and --disallowedTools Bash in that folder's checkout, as a terminal tab you can watch and type into, and waits until design.json is valid, canvas-url.txt exists and the session is quiet (60 minute default; -v claude_design_timeout_minutes=N changes it, -v claude_design_launch=desktop skips the terminal and only watches the folder). A Design Approval step shows the screens; Request changes sends your text into the same Claude session, and Approve hands the folder to the feature stages as design_file. Local only; never publishes. "
+            "feature-designed is a saved graph that runs Claude Design first. It needs -v design_file=/absolute/path/repo/design/<slug> pointing at a folder prepared on the Design brief page (BRIEF.md, CONTRACT.md, INSTRUCTIONS.md). It starts an interactive claude '/design ...' session with --permission-mode acceptEdits and --disallowedTools Bash in that folder's checkout, as a terminal tab you can watch and type into, and waits until design.json is valid, canvas-url.txt exists and the session is quiet (60 minute default; -v claude_design_timeout_minutes=N changes it, -v claude_design_launch=desktop skips the terminal and only watches the folder). A Design Approval step shows the screens; Request changes sends your text into the same Claude session, and Approve hands the folder to the feature stages as design_file. Plan approval then passes on its own, with the reason recorded, when the approved folder is unchanged and the plan reports design_changes: none. Local only; never publishes. "
             "--roles-dir selects role definitions independently. Required roles are started within the owning task. "
             "Built-in workflow roles have no elapsed-time turn limit; max_turn_seconds=0 disables it, while a positive role value opts into a hard timeout. "
             "Cancellation and workflow step limits still apply. feedback-analysis is managed by Feedback Loop; it categorises feedback and returns clarification questions or an editable brief without implementing changes. "
@@ -181,15 +202,19 @@ COMMANDS = (
             "require one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small and continue if those conditions hold. "
             "Migrations, new background services or recovery systems, substantial contract or architectural changes, "
-            "or dependencies or design decisions that break those conditions require escalation. Scope escalation or "
-            "unresolved findings after 10 source revisions, or three consecutive non-converging revision rounds, stop with the reviewer's explanations at a saved failed checkpoint. Scope reports propose standalone prompts, context, "
+            "or dependencies or design decisions that break those conditions require escalation. A scope escalation waits for your choice "
+            "(fix it in this task, split it into a new task, or accept and continue) instead of failing; a run with no task page to ask through stops as before. "
+            "Unresolved findings after 10 source revisions, or three consecutive non-converging revision rounds, stop with the reviewer's explanations at a saved failed checkpoint. Scope reports propose standalone prompts, context, "
             "required inputs and recommended workflows for retained and separate tasks. The task page can start each "
             "proposal explicitly in a new worktree from repository Main, with copied attachments and publication disabled, "
             "and shows a durable task link. Retries recover the same task. Old unstructured reports need manual submission. "
             "Continuing that checkpoint does not authorize additional implementation. "
             "pr-completion starts implementer and reviewer, publishes committed changes, "
-            "and monitors/repairs CI. feature is an editable graph seeded on first start: a Claude UX brief, a Codex technical plan, developer plan approval, Codex implementation reviewed by Claude (which can escalate one material question to the architect), automated checks whose failures return to implementation and review, an advisory Claude UX review, then developer acceptance. It never publishes; run pr-completion afterwards. "
+            "and monitors/repairs CI. On GitHub, when the commit has a deployment, green also needs its preview URL to respond (401/403 from a protected preview counts); the URL is recorded as mr_preview_url. "
+            "feature is an editable graph seeded on first start: a Claude UX brief, a Codex technical plan, developer plan approval, Codex implementation reviewed by Claude (which can escalate one material question to the architect), automated checks whose failures return to implementation and review, an advisory Claude UX review (skipped when no UI files changed), then developer acceptance. It never publishes; run pr-completion afterwards. "
             "Each graph QA checks pass starts a fresh conversation. Permission-blocked reports require saved evidence of the original command, a scoped approval request and a restricted retry in that pass; missing evidence stops with Continue guidance rather than an infrastructure diagnosis. QA networking remains unchanged. "
+            "The implement nodes of feature, feature-lite, feature-designed and feedback must report how_to_run (start command, URL or route, test data, env var names, setup and what to click), and acceptance shows it first. Stored copies of those graphs get it once at startup; edited wording is kept. "
+            "Those graphs also take screenshots in a capture step (feature: before the UX review; feature-lite: before acceptance; feedback: before review). QA captures the changed screens at 400px and 1280px in light and dark themes, using a running test instance of the worktree when there is one; the next agent receives the images and acceptance shows them in a gallery. The step is skipped when no UI files changed. Without Playwright it reports setup instructions once and the run continues. Stored copies of those graphs get the step once at startup when the surrounding nodes are still connected as seeded. "
             "The plan is shown before checkout validation, including recovery of saved planning output from a failed first approval entry. "
             "Section TL;DRs keep review compact, with Read more controls and the full saved document preserved for implementation. "
             "Feedback can return to planning even when checkout validation fails. "
@@ -242,7 +267,7 @@ COMMANDS = (
             ("make audit-quality", 'make audit-quality ARGS="--role reviewer"')),
     Command("install", "Create .venv if needed and install the Python project.", "install", (),
             "Uses the Python interpreter running this catalog to create .venv, then runs .venv/bin/python "
-            "-m pip install -e . with any ARGS. Choose Python 3.12+ with PYTHON=python3.12. "
+            "-m pip install -e '.[dev]' with any ARGS. The dev extra adds pyflakes for make lint-python. Choose Python 3.12+ with PYTHON=python3.12. "
             "An existing environment is reused. Agent execution also needs codex and/or claude on PATH.",
             ("make install PYTHON=python3.12",)),
     Command("web-install", "Install frontend dependencies from the lockfile.", "npm", ("ci",),
@@ -252,18 +277,19 @@ COMMANDS = (
             "Runs Vite in web/ with compact task navigation, a reversible task Archive, and task-scoped participant history. "
             "Tasks awaiting input remain visible beneath collapsed workspace groups with their review or input status. "
             "Worktree removal remains a separate confirmed operation. The toolbar can start, stop, or restart this checkout's backend on port 8420 while Vite stays running. "
-            "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Stop and restart interrupt active tasks. "
+            "Controls require a local same-origin connection, python3, lsof, ps, and an installed .venv. Start and restart first run the startup checks (make lint-python and make smoke); a failure shows the output under Details and leaves the running backend alone. "
+            "Stop and restart let running agent turns finish first, for up to 2 minutes, while new work waits. If turns are still running then, nothing is stopped and the menu offers Force, which interrupts them. "
             "Backend launches write to .backend.log; stop/start retains launch arguments while Vite stays running, and restart preserves the current CLI arguments. "
-            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports with that same interpreter before stopping the current process. "
+            "Launches use this checkout's .venv/bin/python and include its src directory on PYTHONPATH; restart checks backend imports and runs the startup checks with that same interpreter before stopping the current process. "
             "The development server proxies /api and /health to that API. Task home defaults to small-change "
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
             "Before QA, the implementer prepares checkout-local dependencies and Python source resolution and hands off tool paths. Dependency/import-path-only blockers permit one setup repair per validation cycle without a source commit. In-scope source, manifest or lockfile blockers from setup or QA enter the existing bounded implementation repair and source review path before fresh preparation and QA; installation restrictions remain in force. "
-            "ui-small adds a brief UX plan, reviewer-owned approval, optional advisory UX reporting, and up to 10 source revision rounds; backend-feature assesses UX applicability after architecture and before implementation; material UX impact stops with ui-small/feature scope proposals. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; repeated failures or unresolved blockers stop with task-page recovery guidance. Publication is opt-in for feature/backend-feature and "
+            "ui-small adds a brief UX plan, reviewer-owned approval, optional advisory UX reporting, and up to 10 source revision rounds; backend-feature assesses UX applicability after architecture and before implementation; material UX impact stops with ui-small/feature scope proposals. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; failures that also fail on the base commit are listed as pre-existing and do not block; unchanged repeat failures ask you before another repair, and unresolved blockers stop with task-page recovery guidance. Publication is opt-in for feature/backend-feature and "
             "required for pr-completion. The monitor remains read-only.",
             ("make dev", 'make dev ARGS="--port 5174"')),
     Command("preview", "Serve the production web build locally.", "npm", ("run", "preview"),
-            "Runs Vite preview in web/. Run make build first. Local toolbar controls can start, stop, or restart this checkout's API on port 8420, interrupting active tasks on stop/restart; launches write to .backend.log.",
+            "Runs Vite preview in web/. Run make build first. Local toolbar controls can start, stop, or restart this checkout's API on port 8420, after the startup checks pass and running agent turns finish (Force interrupts them); launches write to .backend.log.",
             ("make preview", 'make preview ARGS="--port 4174"')),
     Command("typecheck", "Check frontend TypeScript without emitting files.", "npm", ("run", "typecheck"),
             "Runs the web package's TypeScript compiler with --noEmit.",
@@ -287,6 +313,26 @@ COMMANDS = (
             "color-mix() of tokens and relative colors built from a token are allowed. Each problem prints with its file and line. "
             "Needs only Node, not installed dependencies.",
             ("make lint-css",)),
+    Command("lint-python", "Fail on Python errors that would crash at runtime, such as undefined names.", "python",
+            ("scripts/lint_python.py",),
+            "Runs pyflakes over src and scripts (pass other paths in ARGS). Undefined names, syntax errors, names used "
+            "before assignment and similar runtime errors fail the check. Style warnings such as unused imports are "
+            "counted but do not fail; ARGS='--all' prints them. Needs the dev extra from make install. "
+            "Backend start and restart run this check first.",
+            ("make lint-python", "make lint-python ARGS='--all'", "make lint-python ARGS='src/orchestrator/workflows'")),
+    Command("smoke", "Run every seeded graph workflow end to end with scripted agents.", "python",
+            ("-m", "unittest", "discover", "-s", "tests", "-p", "test_graph_smoke.py"),
+            "Runs tests/test_graph_smoke.py: feedback, feature, feature-lite, feature-designed and design-system "
+            "run through the real engine, SQLite state, Git and role files, with scripted agents (agents/fake.py) "
+            "and auto-answered approvals. Scenarios: each graph's happy path, a repository without commits, review "
+            "and acceptance loops back to implementation, a reply repaired after a missing result block, a capture step "
+            "skipped without UI changes and reporting missing Playwright only once, a usage limit on both providers "
+            "pausing the run and resuming it, a repeated blocked result asking the person, blocked checks getting one "
+            "environment-preparation turn, a reviewer repeating the same findings asking the person at round three, "
+            "an approved design skipping plan approval, findings without cause, origin and fix being sent back, a restart "
+            "while waiting for plan approval, and startup cleanup of runs left by a dead service. "
+            "No provider, network or live service is used. Backend start and restart run this check first.",
+            ("make smoke",)),
     Command("test-python", "Run Python tests with unittest discovery.", "python", ("-m", "unittest", "discover", "-s", "tests", "-v"),
             "Uses .venv/bin/python if installed, otherwise the catalog interpreter. ARGS adds unittest "
             "discovery options, such as -p to select a filename pattern.",
@@ -316,6 +362,16 @@ def show_command(command: Command) -> None:
 
 def run(command: Command) -> int:
     args = shlex.split(os.environ.get("ARGS", ""))
+    if command.startup_checks:
+        local = ROOT / ".venv/bin/python"
+        sys.path.insert(0, str(ROOT / "scripts"))
+        from restart_gate import run_checks
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT / "src"), os.environ.get("PYTHONPATH")]))}
+        try:
+            run_checks(str(local) if local.exists() else sys.executable, env=env, echo=True)
+        except RuntimeError as exc:
+            print(f"Not starting. {exc}", file=sys.stderr)
+            return 1
     cwd = ROOT
     if command.backend == "orch":
         local = ROOT / ".venv/bin/orch"
@@ -331,7 +387,7 @@ def run(command: Command) -> int:
         if command.backend == "install":
             if not local.exists():
                 subprocess.run([sys.executable, "-m", "venv", str(ROOT / ".venv")], cwd=ROOT, check=True)
-            argv = [str(local), "-m", "pip", "install", "-e", ".", *args]
+            argv = [str(local), "-m", "pip", "install", "-e", ".[dev]", *args]
         else:
             argv = [str(local) if local.exists() else sys.executable, *command.argv, *args]
     return subprocess.call(argv, cwd=cwd)

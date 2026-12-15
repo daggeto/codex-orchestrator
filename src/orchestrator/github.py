@@ -40,10 +40,16 @@ async def github_slug(repo_path: str) -> str:
         remote = await run_cli(repo_path, 'git', 'remote', 'get-url', 'origin')
     except RuntimeError as exc:
         raise Unavailable('Repository has no origin remote') from exc
-    match = _GITHUB_REMOTE.search(remote.strip())
-    if not match:
+    slug = remote_slug(remote)
+    if not slug:
         raise Unavailable('Origin is not a github.com repository')
-    return f'{match.group(1)}/{match.group(2)}'
+    return slug
+
+
+def remote_slug(remote: str) -> str | None:
+    """Return owner/name for a github.com remote URL, or None for other hosts."""
+    match = _GITHUB_REMOTE.search(remote.strip())
+    return f'{match.group(1)}/{match.group(2)}' if match else None
 
 
 def _checks(rollup) -> dict:
@@ -88,19 +94,26 @@ def normalize(row: dict) -> dict:
     }
 
 
+async def preview_deployment(repo_path: str, slug: str, sha: str) -> tuple[bool, str | None]:
+    """Return whether the commit has GitHub deployments, and the first preview URL among them.
+
+    Vercel publishes GitHub deployments whose latest status carries the preview URL.
+    Errors from gh propagate."""
+    deployments = json.loads(await run_cli(
+        repo_path, 'gh', 'api', f'repos/{slug}/deployments?sha={sha}&per_page=5'))
+    for deployment in deployments:
+        statuses = json.loads(await run_cli(
+            repo_path, 'gh', 'api', f"repos/{slug}/deployments/{deployment['id']}/statuses?per_page=1"))
+        if statuses and statuses[0].get('environment_url'):
+            return True, statuses[0]['environment_url']
+    return bool(deployments), None
+
+
 async def _preview_url(repo_path: str, slug: str, sha: str) -> str | None:
-    """Vercel publishes GitHub deployments whose latest status carries the preview URL."""
     try:
-        deployments = json.loads(await run_cli(
-            repo_path, 'gh', 'api', f'repos/{slug}/deployments?sha={sha}&per_page=5'))
-        for deployment in deployments:
-            statuses = json.loads(await run_cli(
-                repo_path, 'gh', 'api', f"repos/{slug}/deployments/{deployment['id']}/statuses?per_page=1"))
-            if statuses and statuses[0].get('environment_url'):
-                return statuses[0]['environment_url']
+        return (await preview_deployment(repo_path, slug, sha))[1]
     except (RuntimeError, ValueError, KeyError, TypeError):
         return None
-    return None
 
 
 async def list_pull_requests(repo_path: str, refresh: bool = False) -> dict:

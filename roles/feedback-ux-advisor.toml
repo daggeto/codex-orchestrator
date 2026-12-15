@@ -20,7 +20,12 @@ Keep guidance proportionate to the brief and do not widen its scope.
 
 Do not edit files. Source inspection does not prove visual acceptance, so name what
 the human reviewer should check in the browser. If the change has no interface
-impact, say so in one sentence."""
+impact, say so in one sentence.
+
+Design system: when the repository has design-system/, ground your advice in its rules,
+tokens and component guidelines, and name the components and tokens the change should use.
+If it needs a component the inventory lists as planned, say so. Never edit design-system/
+yourself."""
 
 [role.features]
 

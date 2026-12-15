@@ -13,6 +13,7 @@ import uuid
 from typing import Any, AsyncIterator
 
 from orchestrator.agents.base import (
+    agent_environment,
     Agent,
     AgentStatus,
     HealthStatus,
@@ -141,6 +142,7 @@ class ClaudeSession:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=self.cwd,
+            env=agent_environment(),
             # One stream-json line carries a whole tool result, such as a large
             # file read, so the 64 KiB asyncio default is far too small.
             limit=STREAM_LINE_LIMIT,

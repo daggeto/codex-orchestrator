@@ -232,6 +232,12 @@ class AssignStep(Step):
             message += "\nThe approved plan below supersedes historical planning outputs. Preserve the original request:\n" + ctx.variables["approved_plan"]
         if self.role == "implementer":
             message += checkout_instructions(ctx)
+        if self.role in {"implementer", "reviewer"}:
+            from orchestrator.workflows.decisions import scope_note
+            message += scope_note(ctx.variables)
+        retry_note = (ctx.variables.get("_retry_guidance") or {}).get(self.step_id)
+        if retry_note:
+            message += "\nThis step failed the same way before. Guidance from the person for this attempt:\n" + retry_note
         if ctx.variables.get('workspace_kind') == 'main':
             message += MAIN_CHECKOUT_INSTRUCTIONS
         cwd = ctx.variables.get("cwd") if ctx.variables.get("workspace_resolved") else (self.cwd.format(**ctx.variables) if self.cwd else ctx.variables.get("cwd"))
@@ -242,11 +248,13 @@ class AssignStep(Step):
             return StepResult(success=False, error=str(exc))
         if before:
             message += committed_source_instructions(before)
-        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id, cwd=cwd,
-                                          model=self.model, fresh=getattr(self, 'fresh_thread', False))
-
-        await ctx.persist_step_thread(agent, thread)
-        result = await agent.send_message(thread, turn_input(message, self), model=self.model)
+        from orchestrator.fallback import limit_pause, send_with_fallback
+        result, used, limit = await send_with_fallback(
+            ctx, self.step_id, agent, getattr(self, 'thread_key', None) or self.step_id, turn_input(message, self),
+            cwd=cwd, fresh=getattr(self, 'fresh_thread', False), model=self.model)
+        if limit:
+            return limit_pause(self.step_id, limit, {self.output_key: result.full_text},
+                               backends=[agent.role.backend, used.role.backend])
         if not result.ok:
             return StepResult(success=False, output={self.output_key: result.full_text}, error=result.error or "Agent turn did not complete")
 
@@ -361,12 +369,11 @@ class ReviewStep(Step):
         message = self.review_template.format(**{**ctx.variables, "source": source})
         if self.role == "reviewer":
             message += reviewer_criteria(ctx.variables)
+            from orchestrator.workflows.decisions import scope_note
+            message += scope_note(ctx.variables)
             from orchestrator.workflows.ux_contract import VERSION, protocol, handoff
             if ctx.variables.get('_ux_policy_version') == VERSION:
                 message += protocol('review_mapping') + handoff(ctx)
-
-        thread = await ctx.acquire_thread(agent, getattr(self, 'thread_key', None) or self.step_id,
-                                          cwd=ctx.variables.get("cwd"), fresh=getattr(self, 'fresh_thread', False))
 
         reviewed = {}
         if ctx.variables.get("task_worktree"):
@@ -378,8 +385,14 @@ class ReviewStep(Step):
                 message += committed_source_instructions(head)
             except (OSError, RuntimeError, ValueError) as exc:
                 return StepResult(success=False, error=str(exc))
-        await ctx.persist_step_thread(agent, thread)
-        result = await agent.send_message(thread, turn_input(message, self, self.evidence(ctx)))
+        from orchestrator.fallback import limit_pause, send_with_fallback
+        result, used, limit = await send_with_fallback(
+            ctx, self.step_id, agent, getattr(self, 'thread_key', None) or self.step_id,
+            turn_input(message, self, self.evidence(ctx)), cwd=ctx.variables.get("cwd"),
+            fresh=getattr(self, 'fresh_thread', False))
+        if limit and not self.advisory:
+            return limit_pause(self.step_id, limit, {f'{self.output_namespace}_text': result.full_text},
+                               backends=[agent.role.backend, used.role.backend])
         if reviewed:
             try:
                 if await task_snapshot(ctx, committed_only=True) != reviewed[f"{self.output_namespace}_commit"]:

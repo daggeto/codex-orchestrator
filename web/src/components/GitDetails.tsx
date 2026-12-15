@@ -1,6 +1,7 @@
 import { useResource } from '../useResource';
 import type { MergeOperation, WorkspaceRecord } from '../types';
 import type { useWorkspaceMerge } from '../useWorkspaceMerge';
+import { MergeBlockers } from './MergeBlockers';
 import { RecoveryHistory } from './RecoveryHistory';
 
 export function GitDetails({ workspace, merge, stale }: { workspace: WorkspaceRecord; merge: ReturnType<typeof useWorkspaceMerge>; stale: boolean }) {
@@ -14,7 +15,7 @@ export function GitDetails({ workspace, merge, stale }: { workspace: WorkspaceRe
     <p>Source: <code>{eligibility?.source_branch || workspace.branch}</code> <code>{eligibility?.source_sha}</code></p>
     <p>Destination: local <code>main</code> <code>{eligibility?.destination_sha}</code><br /><code>{eligibility?.destination_path || 'No verified main checkout'}</code></p>
     {eligibility && eligibility.can_commit === undefined && <p className="muted">Restart the orchestrator service to load Commit and merge. Eligibility updates automatically.</p>}
-    {eligibility?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
+    {eligibility && <MergeBlockers workspaceId={id} eligibility={eligibility} disabled={stale} refresh={merge.eligibility.refresh} />}
     {!!eligibility?.dirty_checkouts?.length && <>
       <p>Merge to main preserves local changes and merges committed work. Git will stop if local changes would be overwritten. Commit and merge explicitly commits all listed changes first.</p>
       {eligibility.dirty_checkouts.map(checkout => <div key={checkout.path}><p>Changes in {checkout.path === eligibility.destination_path ? 'destination main' : 'source worktree'}: <code>{checkout.path}</code></p>
