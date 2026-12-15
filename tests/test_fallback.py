@@ -41,11 +41,11 @@ class CooldownTests(unittest.TestCase):
         self.assertEqual(limit_reset_seconds(CAPACITY), fallback.DEFAULT_COOLDOWN_SECONDS)
 
     def test_cooldown_expires(self):
-        with patch.object(fallback.time, "monotonic", return_value=1000.0):
+        with patch.object(fallback.time, "time", return_value=1000.0):
             mark_limited("claude", CAPACITY)
             self.assertTrue(is_cooling("claude"))
             self.assertFalse(is_cooling("codex"))
-        with patch.object(fallback.time, "monotonic", return_value=1000.0 + fallback.DEFAULT_COOLDOWN_SECONDS):
+        with patch.object(fallback.time, "time", return_value=1000.0 + fallback.DEFAULT_COOLDOWN_SECONDS):
             self.assertFalse(is_cooling("claude"))
 
 

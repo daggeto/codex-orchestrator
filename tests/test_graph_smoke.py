@@ -17,7 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from orchestrator.agents.fake import FakeAgent, FakeReply, FakeTurn
+from orchestrator import fallback
+from orchestrator.agents.fake import USAGE_LIMIT_ERROR, FakeAgent, FakeReply, FakeTurn
 from orchestrator.events.bus import EventBus
 from orchestrator.roles.loader import load_all_roles
 from orchestrator.state.store import AgentRecord, StateStore
@@ -99,10 +100,22 @@ class FakePeople:
 
 
 class Registry:
-    def __init__(self, script, people):
+    def __init__(self, script, people, store=None):
         self.turns: list[FakeTurn] = []
+        self.script, self.store = script, store
         self.agents = {name: FakeAgent(f"fake-{name}", role, script, self.turns) for name, role in ROLES.items()}
         self.task_service = people
+
+    async def create_agent(self, role, task_id=None):
+        """Fallback roles get a fake agent that shares the script, keyed by node label."""
+        agent = FakeAgent(f"fake-{role.name}", role, self.script, self.turns)
+        self.agents[role.name] = agent
+        if self.store:
+            await self.store.save_agent(AgentRecord(agent.agent_id, role.name, "fake", status="running"))
+        return agent
+
+    async def start_agent(self, agent_id):
+        return None
 
     def get_agents_by_role(self, role, task_id=None):
         return [self.agents[role]] if role in self.agents else []
@@ -130,6 +143,9 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         design.start()
         self.addCleanup(design.stop)
         self.count = 0
+        # Limit cooldowns are process-wide; no scenario may leak one into the next.
+        fallback._cooldowns.clear()
+        self.addCleanup(fallback._cooldowns.clear)
 
     async def start(self, seed, *, script=None, people=None, repo=None):
         """Create a repository and task row, and return a ready engine and run variables."""
@@ -145,7 +161,7 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
             "VALUES (?,?,'Smoke','Add a greeting','workflow',?,'active','','now','now')",
             (task_id, f"ws-{self.count}", json.dumps({"workflow": seed["name"]})))
         self.people = people or FakePeople()
-        self.registry = Registry(script or {}, self.people)
+        self.registry = Registry(script or {}, self.people, self.store)
         # Step executions reference their agent, as the live service's registered agents do.
         for agent in self.registry.agents.values():
             await self.store.save_agent(AgentRecord(agent.agent_id, agent.role.name, "fake", status="running"))
@@ -253,6 +269,52 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, people.asked.count(approval))
         self.assertEqual(planned, [turn.label for turn in self.registry.turns][:len(planned)])
         self.assertNotIn(self.labels(graph, "plan")[0], [turn.label for turn in self.registry.turns][len(planned):])
+
+    async def test_usage_limit_pauses_then_resumes(self):
+        graph, workflow = compile_seed(FEATURE_LITE_GRAPH)
+        implement, = self.labels(graph, "implement")
+        limited = FakeReply(error=USAGE_LIMIT_ERROR)
+        # The primary and its fallback both hit their limits.
+        repo, variables = await self.start(FEATURE_LITE_GRAPH, script={implement: [limited, limited]})
+        result = await asyncio.wait_for(self.engine.run(workflow, variables, run_id="limit-run"), timeout=60)
+        self.assertTrue(result.success, result.error)
+        record = await self.store.get_workflow_run("limit-run")
+        self.assertEqual(("paused", fallback.USAGE_LIMIT_PAUSE), (record.status, record.state["phase"]))
+        pause = record.state["checkpoint"]["variables"]["_usage_pause"]
+        self.assertEqual(("implement", "implement"), (pause["step"], record.state["checkpoint"]["next_step"]))
+        self.assertTrue(pause["resume_at"])
+        self.assertEqual(1, len(result.outputs["_fallbacks"]))
+
+        # At resume_at the service continues the run from the paused step.
+        fallback._cooldowns.clear()
+        record.state.update(checkpoint=continuation_checkpoint(workflow, record), phase="accepted", error=None)
+        record.status = "accepted"
+        await self.store.save_workflow_run(record)
+        result = await asyncio.wait_for(self.engine.run(workflow, run_id="limit-run", accepted=True, continuing=True), timeout=60)
+        self.assertTrue(result.success, result.error)
+        self.assertEqual(3, [turn.label for turn in self.registry.turns].count(implement))
+        self.assertEqual("completed", (await self.store.get_workflow_run("limit-run")).status)
+
+    async def test_repeated_blocked_result_asks_the_person(self):
+        graph, _ = compile_seed(FEATURE_LITE_GRAPH)
+        implement, = self.labels(graph, "implement")
+        blocked = FakeReply(status="blocked", summary="Needs the PAYMENTS_KEY secret.", edit=False)
+        graph, result, _ = await self.run_to_end(FEATURE_LITE_GRAPH, script={implement: [blocked, blocked]})
+        # The first blocked goes back to planning; the identical second one asks the person, who says retry.
+        self.assertEqual(1, self.people.asked.count(implement))
+        self.assertEqual(3, [turn.label for turn in self.registry.turns].count(implement))
+
+    async def test_blocked_checks_prepare_the_environment_once(self):
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        checks, = self.labels(graph, "checks")
+        blocked = FakeReply(status="blocked", summary="pytest is not installed.")
+        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={checks: [blocked, blocked]})
+        labels = [turn.label for turn in self.registry.turns]
+        # One implementer setup turn (no assignment header), then the person is asked.
+        self.assertEqual(1, labels.count("unknown"))
+        self.assertEqual(1, self.people.asked.count(checks))
+        self.assertEqual(3, labels.count(checks))
+        self.assertIn("checks", result.outputs["_environment_reports"])
 
 
 class OrphanedRunTests(unittest.IsolatedAsyncioTestCase):

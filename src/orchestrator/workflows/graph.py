@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import uuid
 from datetime import datetime, timezone
 import json
@@ -28,7 +29,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from orchestrator.fallback import INHERIT, check_fallback, fallback_role, is_cooling, is_limit_error, mark_limited, node_fallback
+from orchestrator.fallback import (INHERIT, check_fallback, fallback_agent, is_limit_error, limit_pause, node_fallback,
+                                   primary_limited, record_limit, send_with_fallback, switch_to_fallback)
 from orchestrator.providers import get_provider
 from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
@@ -76,6 +78,30 @@ APPROVALS = {"approve", "approved", "lgtm", "ok", "okay", "yes", "y", "ship it",
 SUCCESS = ("done", "approved")
 MAX_REPAIRS = 2
 MAX_QUESTION_ROUNDS = 3
+# Nodes whose first "blocked" gets one environment-preparation turn from the node
+# their failures go back to (the implementer), before the person is asked.
+ENVIRONMENT_PREP_NODES = {"checks"}
+MAX_ENVIRONMENT_PREPS = 1
+ENVIRONMENT_PREP = (
+    'The automated checks for this task are blocked by the environment. QA reported:\n{summary}\n{details}\n\n'
+    'Prepare this checkout\'s test environment so the checks can run. Install declared dependencies with '
+    'repository setup commands and existing lockfiles into checkout-local ignored directories, and make tool '
+    'paths resolve to this checkout. Do not edit source, run tests, typecheck, lint or builds, change global '
+    'configuration, or touch live services. Report the exact setup commands, the absolute tool paths and '
+    'command environment QA should use, and any blocker you could not resolve, such as missing credentials.'
+)
+STOP_ANSWERS = {"stop", "cancel", "end", "abort"}
+
+
+def blocked_fingerprint(node_id: str, summary: str, head: str | None) -> str:
+    """Identity of a blocked result: same node, same reason, same commit.
+
+    Numbers, hashes and paths are dropped from the reason, as in validation
+    failure signatures, so a timestamp or temp path does not make it look new."""
+    text = re.sub(r"(/[^\s]+)+", "<path>", (summary or "").lower())
+    text = re.sub(r"\b[0-9a-f]{7,}\b|\d+", "#", text)
+    text = " ".join(text.split())[:500]
+    return hashlib.sha256(json.dumps([node_id, text, head or ""]).encode()).hexdigest()[:16]
 # Run-state key naming the human node currently waiting, and the phase a run
 # keeps when the service stops during that wait.
 WAITING_FOR_HUMAN = "waiting_for_human"
@@ -248,6 +274,13 @@ def routes(graph: GraphDef, node: Node) -> dict[str, str]:
                 if status in SUCCESS:
                     table.setdefault(status, edge.target)
     return table
+
+
+def repairer(graph: GraphDef, node: Node) -> str | None:
+    """Profile of the agent node this node's requested changes go to, if any."""
+    target = routes(graph, node).get("changes_requested")
+    found = graph.node(target) if target else None
+    return found.profile if found and found.kind == "agent" else None
 
 
 def consults(graph: GraphDef, node_id: str) -> list[str]:
@@ -532,7 +565,8 @@ class GraphNodeStep(Step):
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
-                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None, **kwargs):
+                 reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None,
+                 repairer: str | None = None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -550,6 +584,8 @@ class GraphNodeStep(Step):
         self.reviews = reviews or []
         self.author, self.context_nodes = author, context_nodes or []
         self.summarize = summarize
+        # Profile of the node this node's changes_requested goes to; it prepares the environment.
+        self.repairer = repairer
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -570,6 +606,12 @@ class GraphNodeStep(Step):
         visits = (v.get("_graph_visits") or {}).get(self.step_id, 0)
         if visits:
             context["revision"] = visits
+        guidance = (v.get("_graph_guidance") or {}).get(self.step_id)
+        if guidance:
+            context["developer_guidance"] = guidance
+        environment = (v.get("_environment_reports") or {}).get(self.step_id)
+        if environment:
+            context["environment_handoff"] = environment
         return context
 
     def _turn(self, message, attachments=None):
@@ -579,15 +621,6 @@ class GraphNodeStep(Step):
             return message
         from orchestrator.agents.base import AgentInput
         return AgentInput(message, attachments=attachments, effort=effort)
-
-    async def _fallback_agent(self, ctx, primary, fb):
-        role = fallback_role(primary.role, fb)
-        agent = ctx.get_agent_for_role(role.name)
-        if agent:
-            return agent
-        agent = await ctx.registry.create_agent(role, task_id=ctx.variables.get("task_id"))
-        await ctx.registry.start_agent(agent.agent_id)
-        return agent
 
     async def execute(self, ctx) -> StepResult:
         for advisor in self.sub_steps:
@@ -609,9 +642,8 @@ class GraphNodeStep(Step):
         using_fallback = False
         primary_error = None
         fb = node_fallback(self.node.get("fallback", INHERIT), primary.role)
-        if fb and (primary.role.backend in ctx.variables.get("_limited_backends", [])
-                   or is_cooling(primary.role.backend)):
-            agent = await self._fallback_agent(ctx, primary, fb)
+        if fb and primary_limited(ctx, primary.role.backend):
+            agent = await fallback_agent(ctx, primary, fb)
             using_fallback = True
         assignment = render_template(self.node.get("instructions", ""), ctx.variables, results)
         if self.caller:
@@ -652,26 +684,14 @@ class GraphNodeStep(Step):
             spent.append(turn.token_usage or {})
             text = turn.full_text
             if not turn.ok:
-                if fb and not using_fallback and is_limit_error(turn.error or "", text):
+                limited = is_limit_error(turn.error or "", text)
+                if fb and not using_fallback and limited:
                     primary_error = turn.error or text or "Agent turn did not complete"
-                    limited = ctx.variables.setdefault("_limited_backends", [])
-                    if primary.role.backend not in limited:
-                        limited.append(primary.role.backend)
-                    mark_limited(primary.role.backend, primary_error)
                     entry = usage_entry(self.step_id, label, agent, spent)
                     if entry:
                         entries.append(entry)
                     spent = []
-                    agent = await self._fallback_agent(ctx, primary, fb)
-                    switch = {
-                        "step": self.step_id,
-                        "from": f"{primary.role.backend}/{primary.role.configured_model}",
-                        "to": f"{agent.role.backend}/{agent.role.configured_model}",
-                        "error": primary_error,
-                    }
-                    ctx.variables.setdefault("_fallbacks", []).append(switch)
-                    logger.warning("Graph node %s switching from %s to %s: %s",
-                                   self.step_id, switch["from"], switch["to"], primary_error)
+                    agent = await switch_to_fallback(ctx, self.step_id, primary, fb, primary_error)
                     using_fallback = True
                     thread = await ctx.acquire_thread(agent, f"{self.thread_key}:fallback", cwd=cwd, fresh=fresh)
                     await ctx.persist_step_thread(agent, thread)
@@ -680,6 +700,14 @@ class GraphNodeStep(Step):
                     pending, repairs = message, 0
                     continue
                 failure = turn.error or "Agent turn did not complete"
+                if limited:
+                    # Every usable provider is limited: wait for the reset instead of failing.
+                    await record_limit(ctx, agent.role.backend, turn.error or text)
+                    reason = f"{agent.role.backend} limit: {turn.error or text}"
+                    if primary_error:
+                        reason = f"{primary.role.backend} limit: {primary_error}; {reason}"
+                    return limit_pause(self.step_id, reason, with_usage({}),
+                                       backends=[primary.role.backend, agent.role.backend])
                 if using_fallback:
                     failure = f"Fallback {agent.role.backend} failed: {failure}"
                     if primary_error:
@@ -737,12 +765,81 @@ class GraphNodeStep(Step):
             output["_graph_summaries"] = summaries
         if self.caller:
             return StepResult(True, output=output)
+        if envelope.status == "blocked":
+            handled = await self._blocked(ctx, envelope, output, (data.get("artifacts") or {}).get("commit"))
+            if handled:
+                return handled
         target = self.table.get(envelope.status)
         if target:
             return StepResult(True, output=output, next_step=target)
         if envelope.status in SUCCESS:
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
+
+    async def _blocked(self, ctx, envelope, output: dict, head: str | None) -> StepResult | None:
+        """Handle a blocked result before normal routing. None means route as usual.
+
+        Checks get one environment-preparation turn from the implementer and run
+        again. After that, or when a node repeats the same blocked result on the
+        same commit, the person is asked instead of failing or rerunning."""
+        v = ctx.variables
+        if head is None and v.get("task_worktree"):
+            try:
+                head = await task_snapshot(ctx, committed_only=True)
+            except (OSError, RuntimeError, ValueError):
+                head = None
+        fingerprint = blocked_fingerprint(self.step_id, envelope.summary, head)
+        seen = dict(v.get("_blocked_fingerprints") or {})
+        earlier = list(seen.get(self.step_id) or [])
+        seen[self.step_id] = (earlier + [fingerprint])[-10:]
+        output["_blocked_fingerprints"] = seen
+        label = self.node.get("label") or self.step_id
+        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" for f in envelope.findings if f)
+        if self.step_id in ENVIRONMENT_PREP_NODES and self.repairer:
+            preps = dict(v.get("_environment_preps") or {})
+            if preps.get(self.step_id, 0) < MAX_ENVIRONMENT_PREPS:
+                preps[self.step_id] = preps.get(self.step_id, 0) + 1
+                output["_environment_preps"] = preps
+                return await self._prepare_environment(ctx, envelope.summary, details, output)
+            question = (f"{label} is still blocked after the implementer prepared the environment:\n\n"
+                        f"{envelope.summary}\n{details}")
+        elif fingerprint in earlier:
+            question = (f"{label} returned the same blocked result again on the same commit:\n\n"
+                        f"{envelope.summary}\n{details}")
+        else:
+            return None
+        question += ("\n\nFix the cause and reply retry, or write guidance for the next attempt. "
+                     "Reply stop to end the run here.")
+        ctx.variables.update(output)
+        await ctx.persist()
+        answer = await self._ask(ctx, [question], timeout=None)
+        text = (answer or "").strip()
+        if answer is None or text.lower().rstrip(".") in STOP_ANSWERS:
+            return StepResult(False, output={**output, "_developer_stopped": True},
+                              error=f"{label} blocked: {envelope.summary}")
+        guidance = dict(v.get("_graph_guidance") or {})
+        if text and not is_approval(text) and text.lower().rstrip(".") not in {"retry", "continue"}:
+            guidance[self.step_id] = text
+        output["_graph_guidance"] = guidance
+        return StepResult(True, output=output, next_step=self.step_id)
+
+    async def _prepare_environment(self, ctx, summary: str, details: str, output: dict) -> StepResult:
+        agent = ctx.get_agent_for_role(self.repairer)
+        if not agent:
+            return StepResult(False, output=output, error=f"No running agent for profile '{self.repairer}'")
+        message = ENVIRONMENT_PREP.format(summary=summary, details=details) + checkout_instructions(ctx)
+        prep_id = f"{self.step_id}-environment"
+        turn, used, limit = await send_with_fallback(ctx, prep_id, agent, f"graph:{prep_id}", message,
+                                                     cwd=ctx.variables.get("cwd"), fresh=True)
+        if limit:
+            return limit_pause(self.step_id, limit, output, backends=[agent.role.backend, used.role.backend])
+        if not turn.ok:
+            return StepResult(False, output=output, error=f"Environment preparation failed: {turn.error or 'no reply'}")
+        reports = dict(ctx.variables.get("_environment_reports") or {})
+        reports[self.step_id] = turn.full_text[-6000:]
+        output["_environment_reports"] = reports
+        # The checks run again with the setup report as their environment handoff.
+        return StepResult(True, output=output, next_step=self.step_id)
 
     async def _ask(self, ctx, questions: list[str], kind: str = "text", timeout: float | None = 3600, options=None, channel=None) -> str | dict | None:
         service = getattr(ctx.registry, "task_service", None)
@@ -976,6 +1073,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             caller=caller, author=author, context_nodes=context_nodes,
             reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             summarize=not caller and node.id in sources,
+            repairer=None if caller else repairer(graph, node),
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]

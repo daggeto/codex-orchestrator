@@ -118,7 +118,8 @@ async def _source_repair(service, ctx, decision, incident, attempt, expected_sna
         'stage, commit, switch branches, create worktrees, reset, stash, fetch, push, or publish. '
         'Use relevant installed skills. Service code will verify and commit the edits and require fresh source review. '
         'If intent is ambiguous, report the required decision without calling user-input tools. Return a report of edits, evidence and blockers.')
-    agent = await service.orch.registry.create_agent(role, task_id=ctx.variables['task_id'])
+    from orchestrator.fallback import usable_role
+    agent = await service.orch.registry.create_agent(usable_role(role), task_id=ctx.variables['task_id'])
     try:
         async with asyncio.timeout(180):
             await service.orch.registry.start_agent(agent.agent_id)
@@ -172,6 +173,11 @@ async def _source_repair(service, ctx, decision, incident, attempt, expected_sna
 
 async def recover_step(service, ctx, workflow, step, failure):
     """Never replay an arbitrary step or grant a missing developer approval."""
+    from orchestrator.fallback import is_limit_error
+    if is_limit_error(failure.error or '') or failure.output.get('_developer_stopped'):
+        # A usage limit is not a blocker an assistant can fix, and its turn would hit the same limit.
+        # A person who chose to stop a blocked node has already decided.
+        return failure
     if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
         # This is an explicit planning/protocol boundary, never a repairable source defect.
         return failure

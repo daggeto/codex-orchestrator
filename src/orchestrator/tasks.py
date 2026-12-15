@@ -12,6 +12,7 @@ import uuid
 
 from orchestrator.processes import owner_alive, process_identity
 from orchestrator.workflows.engine import PAUSED_FOR_RESTART
+from orchestrator.fallback import USAGE_LIMIT_PAUSE, resume_label
 from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
 from orchestrator.workflows.merge_request import _run, resolve_publication_identity
 from orchestrator.roles.loader import RoleConfig
@@ -473,6 +474,13 @@ class TaskService:
                 if saved_run.state.get('phase') == PAUSED_FOR_RESTART:
                     # A drain stopped the run between steps; Continue resumes it.
                     await self.store.task_status(task_id, 'interrupted', 'Paused for a service restart; continue when it is back',
+                                                 expected=('active', 'waiting_input'))
+                    await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
+                    return
+                if saved_run.state.get('phase') == USAGE_LIMIT_PAUSE:
+                    # Every usable provider is limited; recovery.resume_limited_runs continues it at resume_at.
+                    pause = (saved_run.state.get('final_variables') or {}).get('_usage_pause') or {}
+                    await self.store.task_status(task_id, 'interrupted', f"Paused for a usage limit until {resume_label(pause.get('resume_at'))}",
                                                  expected=('active', 'waiting_input'))
                     await self.store.write('UPDATE tasks SET owner_pid=NULL,owner_started=NULL WHERE task_id=?', (task_id,))
                     return

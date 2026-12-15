@@ -114,6 +114,8 @@ class Orchestrator:
             if n:
                 logger.info("Restored %d agent(s)", n)
 
+        from orchestrator.fallback import load_cooldowns
+        await load_cooldowns(self.store)
         await self.registry.start_health_monitor()
         self._running = True
         await self.recovery.start()
