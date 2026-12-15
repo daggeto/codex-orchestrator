@@ -308,3 +308,91 @@ this commit's clean export with permitted loopback sockets, retaining the import
 origin and final exit status. Frontend source is unchanged; the reported 180 web
 tests and typecheck pass are prior QA evidence. Browser acceptance remains a
 separate pending gate under the original criteria and prior repair handoffs.
+
+
+## QA repair revision 6
+
+F1 / AC3, AC7, AC20: RoutingTests now loads the checkout's shipped role TOMLs
+through load_all_roles rather than using object() placeholders. Graph validation
+reads backend for per-node effort and may read fallback settings; the complete
+RoleConfig contract is now available in all three routing-test compilation sites.
+The real cross-provider role choices are retained. Every existing routing,
+publication, preamble and recovery assertion stays unchanged. No production code,
+workflow definitions, roles or approved UX criteria changed.
+
+The selected branch was already at 47def3cb31cd05956d4367e738170d6ee69e3856 when
+this repair began, with no working edits. Existing commits were retained. No tests,
+typecheck, lint, builds or browser checks ran here. Only dependency-free start/dev
+help was read. The preceding QA retry remains reported evidence with one Python
+error, and frontend QA remains reported evidence of 180 passing tests/typecheck.
+Fresh source review and QA are required; browser acceptance remains separate.
+
+## How to try the workflow migration locally
+
+Requires the worktree's installed .venv and web/node_modules (already used by QA).
+For a new environment, the repository setup commands are make install and
+make web-install; respect any installation restrictions. The UI list/editor needs
+no provider account, secrets or seeded tasks. First start seeds the workflows and
+roles into a fresh disposable SQLite database. Actual runs and the assistant need
+the codex/claude CLIs and their normal authenticated accounts with access to the
+models in roles/*.toml; use each CLI's normal account setup. This migration adds
+no required secret environment variables and needs no deployment.
+
+Run from the selected worktree. The following commands create only disposable
+configuration/data, use API port 18420 and UI port 15173, and disable the UI's
+backend-control plugin so it cannot address the live service on port 8420.
+ORCH_MANUAL_DIR is a temporary path generated locally; PYTHONPATH selects this
+worktree's src. Neither variable contains a secret.
+
+```sh
+cd /Users/arturingelevic/.codex-orchestrator/worktrees/migrate-every-workflow-registered-in-src-orchest-39aea2f50fd4
+export ORCH_MANUAL_DIR="$(mktemp -d /private/tmp/orch-workflow-manual.XXXXXX)"
+cat > "$ORCH_MANUAL_DIR/config.toml" <<EOF
+data_dir = "$ORCH_MANUAL_DIR/data"
+roles_dir = "$PWD/roles"
+project_dir = "$PWD"
+api_port = 18420
+base_port = 19001
+browser_origins = ["http://127.0.0.1:15173"]
+EOF
+cat > "$ORCH_MANUAL_DIR/vite.config.ts" <<EOF
+import config from '$PWD/web/vite.config.ts';
+export default {
+  ...config,
+  root: '$PWD/web',
+  plugins: config.plugins?.filter(plugin => (plugin as { name?: string })?.name !== 'local-backend-controls'),
+  server: {
+    host: '127.0.0.1', port: 15173, strictPort: true,
+    proxy: {
+      '/api/terminal/ws': { target: 'ws://127.0.0.1:18420', ws: true },
+      '/api': { target: 'http://127.0.0.1:18420', changeOrigin: true },
+      '/health': { target: 'http://127.0.0.1:18420', changeOrigin: true }
+    }
+  }
+};
+EOF
+printf 'Manual configuration: %s\n' "$ORCH_MANUAL_DIR"
+PYTHONPATH="$PWD/src" make start ORCH_ARGS="--config $ORCH_MANUAL_DIR/config.toml" ARGS="--api-port 18420 --cwd $PWD --roles-dir $PWD/roles"
+```
+
+Keep that terminal open. In a second terminal, cd to the same worktree and set
+ORCH_MANUAL_DIR to the printed directory, then run:
+
+```sh
+make dev ARGS="--config $ORCH_MANUAL_DIR/vite.config.ts"
+```
+
+Open http://127.0.0.1:15173/#/workflows. Verify link cards, feedback-analysis's
+Internal hint, public scope-options, and small-change's Fixed settings. Open
+small-change, edit its description/limit, drag cards and save; reopen it and inspect
+History. Exercise assistant application with and without draft context if an
+account is available. Delete a disposable default and cancel/confirm its dependency
+warning; restarting with the same config should keep it deleted. The API catalog
+is GET http://127.0.0.1:18420/api/workflow-defs. Normal listing has no test tasks.
+
+Real-run acceptance requires a disposable Git repository registered in this local
+service and authenticated model accounts. Keep publication disabled. For UX10,
+use a paused pre-upgrade run in developer-owned disposable data; a fresh database
+cannot demonstrate historical continuation. Those real-run and browser gates have
+not been executed by the source stage. Stop these local processes with Ctrl+C in
+their respective terminals; keep the disposable data if checking restart behavior.
