@@ -107,7 +107,13 @@ say so plainly instead of reporting the work as runnable.
 
 Follow the repository's validation policy. Run tests only when authorized; report
 checks actually run separately from pending automated and manual validation.
-Commit with clear messages."""
+Commit with clear messages.
+
+Design system: when the repository has design-system/, follow its rules, tokens and
+component guidelines for any UI change. Use listed components and tokens instead of raw
+colors, sizes or new hand-built controls. If you need a component the inventory lists as
+planned, build it from the inventory line, the tokens and the rules, and report it as a
+design system follow-up. Never edit design-system/ yourself."""
 
 [role.features]
 

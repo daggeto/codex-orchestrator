@@ -18,6 +18,14 @@ from pathlib import Path
 from orchestrator.workflows.steps import ReviewStep, Step, StepResult
 
 MAX_SCREENSHOTS = 8
+# Screenshots live under <data_dir>/ux-evidence/<run_id>/<capture id>/.
+EVIDENCE_DIR = 'ux-evidence'
+
+
+def data_dir(ctx) -> Path:
+    from orchestrator.config import DEFAULT_DATA_DIR
+    orch = getattr(getattr(ctx.registry, 'task_service', None), 'orch', None)
+    return orch.config.data_dir if orch else DEFAULT_DATA_DIR
 
 CAPTURE_MESSAGE = (
     'Capture visual UX evidence for an advisory UX report. You work in a disposable '
@@ -74,47 +82,58 @@ class UXCaptureStep(Step):
 
     role = 'qa'
 
-    def __init__(self, step_id='ux-capture', name='Capture UX Evidence', next_step='ux-report', **kwargs):
+    def __init__(self, step_id='ux-capture', name='Capture UX Evidence', next_step='ux-report',
+                 message=CAPTURE_MESSAGE, limit=MAX_SCREENSHOTS, role=None, **kwargs):
         super().__init__(step_id, name=name, **kwargs)
         self.next_step = next_step
-
-    def _unavailable(self, reason):
-        return StepResult(True, output={'ux_capture': {'status': 'unavailable', 'reason': reason,
-                                                       'screenshots': [], 'accessibility': []}},
-                          next_step=self.next_step)
+        self.message, self.limit = message, limit
+        if role:
+            self.role = role
 
     async def execute(self, ctx):
+        capture = await self.capture(ctx)
+        if capture['status'] != 'captured':
+            capture = {**capture, 'status': 'unavailable'}
+        return StepResult(True, output={'ux_capture': capture}, next_step=self.next_step)
+
+    async def capture(self, ctx, **fields):
+        """Run the QA capture turn and return the ux_capture record.
+
+        Status is captured, unavailable, or whatever other status the agent
+        reported (such as playwright_missing). ``fields`` fill extra message placeholders."""
         from orchestrator.agents.base import AgentInput
         from orchestrator.attachments import AttachmentService
         from orchestrator.workflows.merge_request import _run
+
+        def unavailable(reason, status='unavailable'):
+            return {'status': status, 'reason': reason, 'screenshots': [], 'accessibility': []}
+
         root = ctx.variables.get('task_worktree') or ctx.variables.get('cwd')
         agent = ctx.get_agent_for_role(self.role)
         if not agent or not root:
-            return self._unavailable('No QA agent or checkout is available for visual capture.')
+            return unavailable('No QA agent or checkout is available for visual capture.')
         scratch = Path(tempfile.mkdtemp(prefix='orch-ux-capture-'))
         checkout = scratch / 'checkout'
         shots = checkout / '.orch-ux-evidence'
         try:
             await _run(root, 'git', 'worktree', 'add', '--detach', str(checkout), 'HEAD')
             shots.mkdir()
-            message = CAPTURE_MESSAGE.format(**{
+            message = self.message.format(**{
                 **ctx.variables, 'capture_checkout': checkout, 'capture_dir': shots,
-                'capture_port': _free_port(), 'ux_criteria': _criteria(ctx.variables)})
+                'capture_port': _free_port(), 'ux_criteria': _criteria(ctx.variables), **fields})
             thread = await ctx.acquire_thread(agent, self.step_id, cwd=str(checkout), fresh=True)
             await ctx.persist_step_thread(agent, thread)
             result = await agent.send_message(thread, AgentInput(message, effort='medium'))
             report = _report(result.full_text) or {}
             if not result.ok or report.get('status') != 'captured':
-                return self._unavailable(report.get('reason') or result.error or 'Capture returned no report.')
-            from orchestrator.config import DEFAULT_DATA_DIR
-            service = getattr(ctx.registry, 'task_service', None)
-            data_dir = service.orch.config.data_dir if service else DEFAULT_DATA_DIR
-            target = data_dir / 'ux-evidence' / ctx.run_id / uuid.uuid4().hex[:8]
+                status = str(report.get('status') or 'unavailable') if result.ok else 'unavailable'
+                return unavailable(report.get('reason') or result.error or 'Capture returned no report.', status)
+            target = data_dir(ctx) / EVIDENCE_DIR / ctx.run_id / uuid.uuid4().hex[:8]
             target.mkdir(parents=True, mode=0o700)
             described = {Path(str(s.get('file', ''))).name: s for s in report.get('screenshots') or []
                          if isinstance(s, dict)}
             evidence = []
-            for path in sorted(shots.glob('*.png'))[:MAX_SCREENSHOTS]:
+            for path in sorted(shots.glob('*.png'))[:self.limit]:
                 if path.is_symlink() or not path.is_file():
                     continue
                 try:
@@ -129,17 +148,16 @@ class UXCaptureStep(Step):
                 info = described.get(path.name, {})
                 evidence.append({'file': path.name, 'path': str(stored), 'media_type': media, 'width': width,
                                  'bytes': stored.stat().st_size, 'screen': info.get('screen'),
-                                 'state': info.get('state'), 'viewport': info.get('viewport')})
+                                 'state': info.get('state'), 'viewport': info.get('viewport'),
+                                 'theme': info.get('theme')})
             if not evidence:
-                return self._unavailable('Capture reported success but produced no valid PNG screenshots.')
-            return StepResult(True, output={'ux_capture': {
-                'status': 'captured', 'reason': report.get('reason', ''), 'url': report.get('url'),
-                'commit': await _run(root, 'git', 'rev-parse', 'HEAD'),
-                'screenshots': evidence,
-                'accessibility': [a for a in report.get('accessibility') or [] if isinstance(a, dict)][:30]}},
-                next_step=self.next_step)
+                return unavailable('Capture reported success but produced no valid PNG screenshots.')
+            return {'status': 'captured', 'reason': report.get('reason', ''), 'url': report.get('url'),
+                    'commit': await _run(root, 'git', 'rev-parse', 'HEAD'),
+                    'directory': str(target), 'screenshots': evidence,
+                    'accessibility': [a for a in report.get('accessibility') or [] if isinstance(a, dict)][:30]}
         except (OSError, RuntimeError, ValueError) as exc:
-            return self._unavailable(f'Visual capture failed: {exc}')
+            return unavailable(f'Visual capture failed: {exc}')
         finally:
             try:
                 await _run(root, 'git', 'worktree', 'remove', '--force', str(checkout))
@@ -157,8 +175,9 @@ def capture_summary(variables) -> str:
     lines = ['Visual evidence: screenshots of commit ' + str(capture.get('commit', ''))[:12] +
              ' are attached as images:']
     for shot in capture['screenshots']:
+        theme = f", {shot['theme']} theme" if shot.get('theme') else ''
         lines.append(f"- {shot['file']}: {shot.get('screen') or 'screen'}, {shot.get('state') or 'default'}, "
-                     f"{shot.get('viewport') or str(shot['width']) + 'px'}")
+                     f"{shot.get('viewport') or str(shot['width']) + 'px'}{theme}")
     if capture.get('accessibility'):
         lines.append('Automated accessibility scan (axe):')
         lines += [f"- {a.get('impact', '?')} {a.get('rule', '')}: {a.get('target', '')} {a.get('summary', '')}"

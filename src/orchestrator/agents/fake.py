@@ -47,6 +47,8 @@ class FakeReply:
     error: str | None = None
     text: str | None = None
     edit: bool | None = None
+    # Repository path the committed change touches, such as a UI file.
+    path: str | None = None
 
 
 @dataclass
@@ -137,7 +139,7 @@ class FakeAgent(Agent):
         checkout = _CHECKOUT.search(message)
         writes = self.role.sandbox != "read-only"
         if checkout and (scripted.edit if scripted.edit is not None else writes):
-            artifacts["commit"] = _commit(checkout.group(1), label)
+            artifacts["commit"] = _commit(checkout.group(1), label, scripted.path)
         envelope = {"status": status, "summary": scripted.summary or f"{label} returned {status}.",
                     "outputs": outputs, "findings": scripted.findings, "artifacts": artifacts,
                     "questions": scripted.questions, "next": None}
@@ -158,10 +160,10 @@ class FakeAgent(Agent):
                                                       "error": result.error}})
 
 
-def _commit(checkout: str, label: str) -> str:
+def _commit(checkout: str, label: str, relative: str | None = None) -> str:
     """Commit one small file so review sees committed work, then return HEAD."""
     root = Path(checkout)
-    path = root / "fake-agent" / (re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") + ".md")
+    path = root / relative if relative else root / "fake-agent" / (re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-") + ".md")
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(f"{label} turn {uuid.uuid4().hex[:8]}\n")

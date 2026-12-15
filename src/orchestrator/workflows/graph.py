@@ -67,7 +67,7 @@ def usage_entry(step_id: str, label: str, agent, turns: list[dict]) -> dict | No
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 RELATIONS = ("handoff", "review", "consult")
-KINDS = ("agent", "human", "design")
+KINDS = ("agent", "human", "design", "capture")
 DESIGN_STATUSES = ["done", "blocked"]
 REVIEWER_STATUSES = ["approved", "changes_requested", "blocked", "needs_input"]
 WORKER_STATUSES = ["done", "blocked", "needs_input"]
@@ -222,6 +222,9 @@ def statuses(graph: GraphDef, node: Node) -> list[str]:
         return list(HUMAN_REVIEW_STATUSES) if reviews else ["done"]
     if node.kind == "design":
         return list(DESIGN_STATUSES)
+    if node.kind == "capture":
+        from orchestrator.workflows.capture import CAPTURE_STATUSES
+        return list(CAPTURE_STATUSES)
     if reviews:
         return list(REVIEWER_STATUSES)
     return list(WORKER_STATUSES)
@@ -251,12 +254,18 @@ def consults(graph: GraphDef, node_id: str) -> list[str]:
     return [e.target for e in graph.edges if e.relation == "consult" and e.source == node_id]
 
 
-def inputs(graph: GraphDef, node_id: str) -> list[str]:
-    """Nodes whose results this node receives as upstream context."""
+def inputs(graph: GraphDef, node_id: str, _seen: frozenset = frozenset()) -> list[str]:
+    """Nodes whose results this node receives as upstream context.
+
+    Capture nodes are transparent: a node after a capture also receives what the
+    capture received, so inserting screenshots never hides the work being shown."""
     found = []
     for other in graph.nodes:
         if other.id != node_id and node_id in routes(graph, other).values():
             found.append(other.id)
+            if other.kind == "capture" and other.id not in _seen:
+                found += [nid for nid in inputs(graph, other.id, _seen | {other.id})
+                          if nid != node_id and nid not in found]
     return found
 
 
@@ -269,6 +278,8 @@ def review_sources(graph: GraphDef) -> set[str]:
 def relation_notes(graph: GraphDef, node_id: str) -> list[str]:
     def name(nid):
         n = graph.node(nid)
+        if n and n.kind == "capture":
+            return f"{n.label or n.id} (screenshots)"
         return f"{n.label or n.id} ({n.profile or ('Claude Design' if n.kind == 'design' else 'human')})" if n else nid
     notes = []
     for e in graph.edges:
@@ -317,6 +328,8 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
                 add(f"{path}.profile", f"unknown profile '{node.profile}'")
         if node.kind == "design" and node.profile:
             add(f"{path}.profile", "a Claude Design step runs Claude Code itself and has no agent profile")
+        if node.kind == "capture" and node.profile and node.profile not in profiles:
+            add(f"{path}.profile", f"unknown profile '{node.profile}'")
         if isinstance(node.fallback, dict):
             if node.kind != "agent":
                 add(f"{path}.fallback", f"{node.kind} nodes cannot have a fallback")
@@ -524,6 +537,9 @@ class GraphNodeStep(Step):
         self.graph = graph
         self.node = node
         self.role = node.get("profile")
+        if node.get("kind") == "capture" and not self.role:
+            from orchestrator.workflows.capture import CAPTURE_PROFILE
+            self.role = CAPTURE_PROFILE
         self.allowed = allowed
         self.table = table
         self.upstream = upstream
@@ -556,13 +572,13 @@ class GraphNodeStep(Step):
             context["revision"] = visits
         return context
 
-    def _turn(self, message):
-        """Carry the node's reasoning effort with every turn, including repairs."""
+    def _turn(self, message, attachments=None):
+        """Carry the node's reasoning effort with every turn, including repairs, and any images."""
         effort = self.node.get("effort")
-        if not effort:
+        if not effort and not attachments:
             return message
         from orchestrator.agents.base import AgentInput
-        return AgentInput(message, effort=effort)
+        return AgentInput(message, attachments=attachments, effort=effort)
 
     async def _fallback_agent(self, ctx, primary, fb):
         role = fallback_role(primary.role, fb)
@@ -583,6 +599,9 @@ class GraphNodeStep(Step):
         if self.node.get("kind") == "design":
             from orchestrator.workflows.claude_design import run_design_node
             return await run_design_node(self, ctx, results)
+        if self.node.get("kind") == "capture":
+            from orchestrator.workflows.capture import run_capture_node
+            return await run_capture_node(self, ctx, results)
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
@@ -616,6 +635,9 @@ class GraphNodeStep(Step):
 
         envelope, text, error = None, "", None
         pending, repairs, rounds = message, 0, 0
+        from orchestrator.workflows.capture import capture_attachments
+        # Screenshots from an upstream capture go with the first turn as image inputs.
+        images = capture_attachments(self.upstream, results) or None
         label = self.node.get("label") or self.step_id
         spent: list[dict] = []
         entries: list[dict] = []
@@ -626,7 +648,7 @@ class GraphNodeStep(Step):
             return output
 
         while True:
-            turn = await agent.send_message(thread, self._turn(pending))
+            turn = await agent.send_message(thread, self._turn(pending, images if pending is message else None))
             spent.append(turn.token_usage or {})
             text = turn.full_text
             if not turn.ok:
@@ -765,6 +787,11 @@ class GraphNodeStep(Step):
                     'summary': saved[nid]['summary']} for nid in self.upstream
                    if nid in results and nid in saved] if reviewing else None
         design = design_review_options(self.upstream, results, ctx.variables) if reviewing else []
+        from orchestrator.workflows.capture import screenshot_options
+        # The run's latest screenshots, even when a reviewer sits between capture and this person.
+        screenshots = screenshot_options(list(results), results, ctx.run_id)
+        if screenshots:
+            options = [*(options or []), *screenshots]
         if reviewing:
             options += component_choice_options(self.upstream, results) + design
             if self.author:

@@ -83,12 +83,14 @@ class FakePeople:
         self.answers = {label: list(values) for label, values in (answers or {}).items()}
         self.hold = hold
         self.asked: list[str] = []
+        self.options: dict[str, list] = {}
         self.waiting = asyncio.Event()
 
     async def request_input(self, task_id, prompt, kind="text", agent_id=None, execution_id=None,
                             options=None, timeout=3600, channel=None):
         label = prompt.split("**")[1].removesuffix(" needs input") if prompt.startswith("**") else ""
         self.asked.append(label)
+        self.options[label] = list(options or [])
         if label == self.hold:
             self.waiting.set()
             await asyncio.Event().wait()
@@ -197,6 +199,28 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         # Once for the plan, once after review, once after acceptance.
         self.assertEqual(3, len(implemented))
         self.assertEqual(2, people.asked.count(acceptance))
+
+    async def test_capture_reports_missing_playwright_once(self):
+        graph, _ = compile_seed(FEEDBACK_GRAPH)
+        implement, review, human = self.labels(graph, "implement", "review", "human-review")
+        ui = FakeReply(path="web/src/Greeting.tsx")
+        # The capture turn carries no assignment header, so the fake sees it as "unknown".
+        missing = FakeReply(text='{"status": "playwright_missing", "reason": "Run npm i -D @playwright/test."}')
+        script = {implement: [ui, ui], "unknown": [missing],
+                  review: [FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Label"}])]}
+        graph, result, _ = await self.run_to_end(FEEDBACK_GRAPH, script=script)
+        # Two implementation rounds pass the capture step twice; QA is asked only the first time.
+        self.assertEqual(1, [turn.label for turn in self.registry.turns].count("unknown"))
+        self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
+        capture = result.outputs["_graph"]["capture"]["artifacts"]["capture"]
+        self.assertEqual("unavailable", capture["status"])
+        self.assertIn("Playwright is still not installed", capture["reason"])
+        shown = [o for o in self.people.options[human] if o.get("type") == "screenshots"]
+        self.assertEqual(["unavailable"], [o["status"] for o in shown])
+
+    async def test_capture_skips_changes_without_ui_files(self):
+        await self.run_to_end(FEATURE_LITE_GRAPH)
+        self.assertNotIn("unknown", [turn.label for turn in self.registry.turns])
 
     async def test_invalid_reply_is_repaired(self):
         graph, _ = compile_seed(FEATURE_LITE_GRAPH)

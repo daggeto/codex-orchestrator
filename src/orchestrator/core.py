@@ -163,6 +163,7 @@ class Orchestrator:
         await self.workflow_defs.adopt_design_folder_inputs()
         await self.workflow_defs.adopt_split_design_system_build()
         await self.workflow_defs.adopt_how_to_run()
+        await self.workflow_defs.adopt_capture_nodes()
 
     # ── Agent Management ────────────────────────────────────────────────
 

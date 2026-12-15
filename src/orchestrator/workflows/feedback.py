@@ -331,3 +331,8 @@ FEEDBACK_GRAPH = {
          'condition': 'changes_requested', 'note': 'Requested changes return to the implementer'},
     ],
 }
+
+# Screenshots of the implementation go to the reviewer (workflows/capture.py).
+from orchestrator.workflows.capture import insert_capture  # noqa: E402
+
+insert_capture(FEEDBACK_GRAPH, 'implement', 'review')

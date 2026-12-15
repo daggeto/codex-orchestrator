@@ -196,6 +196,7 @@ COMMANDS = (
             "and monitors/repairs CI. On GitHub, when the commit has a deployment, green also needs its preview URL to respond (401/403 from a protected preview counts); the URL is recorded as mr_preview_url. "
             "feature is an editable graph seeded on first start: a Claude UX brief, a Codex technical plan, developer plan approval, Codex implementation reviewed by Claude (which can escalate one material question to the architect), automated checks whose failures return to implementation and review, an advisory Claude UX review, then developer acceptance. It never publishes; run pr-completion afterwards. "
             "The implement nodes of feature, feature-lite, feature-designed and feedback must report how_to_run (start command, URL or route, test data, env var names, setup and what to click), and acceptance shows it first. Stored copies of those graphs get it once at startup; edited wording is kept. "
+            "Those graphs also take screenshots in a capture step (feature: before the UX review; feature-lite: before acceptance; feedback: before review). QA captures the changed screens at 400px and 1280px in light and dark themes, using a running test instance of the worktree when there is one; the next agent receives the images and acceptance shows them in a gallery. The step is skipped when no UI files changed. Without Playwright it reports setup instructions once and the run continues. Stored copies of those graphs get the step once at startup when the surrounding nodes are still connected as seeded. "
             "The plan is shown before checkout validation, including recovery of saved planning output from a failed first approval entry. "
             "Section TL;DRs keep review compact, with Read more controls and the full saved document preserved for implementation. "
             "Feedback can return to planning even when checkout validation fails. "
@@ -306,7 +307,8 @@ COMMANDS = (
             "Runs tests/test_graph_smoke.py: feedback, feature, feature-lite, feature-designed and design-system "
             "run through the real engine, SQLite state, Git and role files, with scripted agents (agents/fake.py) "
             "and auto-answered approvals. Scenarios: each graph's happy path, a repository without commits, review "
-            "and acceptance loops back to implementation, a reply repaired after a missing result block, a restart "
+            "and acceptance loops back to implementation, a reply repaired after a missing result block, a capture step "
+            "skipped without UI changes and reporting missing Playwright only once, a restart "
             "while waiting for plan approval, and startup cleanup of runs left by a dead service. "
             "No provider, network or live service is used. Backend start and restart run this check first.",
             ("make smoke",)),

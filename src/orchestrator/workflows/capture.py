@@ -1,0 +1,234 @@
+"""Screenshot capture as a graph node kind ("capture").
+
+A capture node asks the QA agent to screenshot the changed UI at 400px and
+1280px wide, in light and dark themes, from a disposable copy of the task
+commit (``UXCaptureStep``). It prefers a test instance already running for the
+task worktree. It is skipped when the task diff touches no UI files.
+
+The next agent node receives the screenshots as image inputs, and human nodes
+show them in a gallery. When Playwright is missing the node returns ``blocked``
+once with setup instructions; later visits do not ask QA again. Either way the
+run continues along the node's route, and reviewers judge from source.
+
+``insert_capture`` adds a capture node between two nodes. The seeded graphs use
+it, and ``adopt`` uses it once on stored copies of those graphs.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from orchestrator.workflows.steps import StepResult
+
+CAPTURE_STATUSES = ["done", "blocked"]
+CAPTURE_LIMIT = 12
+CAPTURE_PROFILE = "qa"
+# Files whose changes can alter what a person sees.
+UI_FILE = re.compile(r"(^|/)(web|frontend|ui|static|templates|public|components|pages)/"
+                     r"|\.(tsx|jsx|vue|svelte|css|scss|sass|less|html?)$")
+
+GRAPH_CAPTURE_MESSAGE = (
+    'Capture screenshots of the changed UI for review. You work in a disposable detached copy '
+    'of the task commit: {capture_checkout}\n'
+    'Request: {task_description}\nChanged UI files:\n{capture_files}\n\n'
+    'What to capture:\n{capture_focus}\n\n'
+    '1. First check for Playwright (a repository dependency or a global install). If it is '
+    'missing, do not install it and do not start the app: return status playwright_missing '
+    'with short setup instructions for this repository in reason, such as the install command '
+    'and npx playwright install chromium.\n'
+    '2. {capture_target}\n'
+    '3. Capture PNG screenshots of the affected screens at 400px and 1280px wide (height 900, '
+    'full page), each in the light and the dark color scheme (Playwright colorScheme). Include '
+    'empty, loading or error states only when reachable without editing code. When axe-core is '
+    'available, run it on the same pages.\n'
+    '4. Save at most {capture_limit} PNG files in {capture_dir}, named '
+    '<screen>-<state>-<width>-<theme>.png.\n'
+    '5. Stop every process you started before you finish.\n'
+    'Do not edit or commit tracked files, run tests, typecheck or lint, or push. Spend little '
+    'effort on setup: if the app cannot start after one reasonable attempt, stop and report '
+    'unavailable.\n'
+    'Return ONLY JSON: status (captured, unavailable or playwright_missing), reason, url, '
+    'screenshots (array of {{file, screen, state, viewport, theme}}), accessibility (array of '
+    '{{rule, impact, target, summary}}, empty when not run), commands (array of commands run).'
+)
+START_APP = (
+    'Find how to run the UI locally from repository instructions and command definitions (use '
+    'make help when available). Install missing declared dependencies only with repository '
+    'setup commands into ignored directories inside this copy. Start the app bound to '
+    '127.0.0.1, preferring port {capture_port}. Use isolated temporary data; never the '
+    'developer\'s live services, data or configuration.'
+)
+RUNNING_INSTANCE = (
+    'A test instance of this worktree is already running at {url}. Open it instead of starting '
+    'the app. If it does not show the change (it may predate the latest commit), start the app '
+    'yourself: '
+)
+
+SCREENSHOT_REVIEW = (
+    '\n\nScreenshots from the capture step are attached as images when the app could run; the '
+    'capture result in your context says which. Check each for overlapping or clipped content, '
+    'horizontal scrolling at 400px, contrast and legibility in both light and dark themes, and '
+    'use of design-system/ tokens and components instead of raw colors and sizes. Name the '
+    'screenshot file for each visual finding. If capture was skipped or unavailable, say so and '
+    'list the visual checks that remain.'
+)
+DEFAULT_FOCUS = ('The screens and states the request and the changed UI files concern.')
+
+
+async def changed_ui_files(root: str | None, baseline: str | None) -> list[str] | None:
+    """UI files changed since the task baseline, or None when that cannot be told."""
+    from orchestrator.workflows.merge_request import _run
+    if not root or not baseline:
+        return None
+    try:
+        names = await _run(root, "git", "diff", "--name-only", f"{baseline}..HEAD")
+    except (OSError, RuntimeError):
+        return None
+    return [name for name in names.splitlines() if UI_FILE.search(name.strip())]
+
+
+async def instance_url(ctx, root: str | None) -> str | None:
+    """URL of a running test instance for the task worktree, if there is one."""
+    orch = getattr(getattr(ctx.registry, "task_service", None), "orch", None)
+    instances = getattr(orch, "test_instances", None)
+    if not instances or not root:
+        return None
+    paths = {str(root), str(Path(root).resolve())}
+    for wid in list(instances.items):
+        workspace = await ctx.store.workspace_record(wid)
+        if workspace and workspace["path"] in paths:
+            status = instances.status(wid)
+            if status.get("state") == "running" and status.get("url"):
+                return status["url"]
+    return None
+
+
+def _summary(capture: dict) -> str:
+    from orchestrator.workflows.ux_evidence import capture_summary
+    if capture["status"] == "skipped":
+        return "Screenshots skipped: " + capture["reason"]
+    if capture["status"] == "playwright_missing":
+        return "Screenshots blocked: Playwright is not installed. " + capture["reason"]
+    return capture_summary({"ux_capture": capture})
+
+
+async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
+    from orchestrator.workflows.graph import render_template
+    from orchestrator.workflows.ux_evidence import UXCaptureStep, _free_port
+    v = ctx.variables
+    root = v.get("task_worktree") or v.get("cwd")
+    missing = dict(v.get("_capture_missing") or {})
+    files = await changed_ui_files(root, v.get("task_baseline"))
+    if files == []:
+        capture = {"status": "skipped", "reason": "the change touches no UI files.", "screenshots": [], "accessibility": []}
+    elif step.step_id in missing:
+        capture = {"status": "unavailable", "reason": "Playwright is still not installed. " + missing[step.step_id],
+                   "screenshots": [], "accessibility": []}
+    else:
+        url = await instance_url(ctx, root)
+        start = START_APP.format(capture_port=_free_port())
+        capture = await UXCaptureStep(
+            step.step_id, name=step.name, message=GRAPH_CAPTURE_MESSAGE, limit=CAPTURE_LIMIT,
+            role=step.role or CAPTURE_PROFILE,
+        ).capture(ctx, capture_files="\n".join(f"- {name}" for name in files) if files else "(unknown)",
+                  capture_focus=render_template(step.node.get("instructions") or DEFAULT_FOCUS, v, results),
+                  capture_target=(RUNNING_INSTANCE.format(url=url) if url else "") + start,
+                  capture_limit=CAPTURE_LIMIT)
+        if capture["status"] not in {"captured", "playwright_missing"}:
+            capture["status"] = "unavailable"
+    status = "blocked" if capture["status"] == "playwright_missing" else "done"
+    if status == "blocked":
+        missing[step.step_id] = capture["reason"]
+    summary = _summary(capture)
+    results[step.step_id] = {"status": status, "summary": summary, "outputs": {"screenshots": summary},
+                             "findings": [], "artifacts": {"capture": capture}, "questions": [],
+                             "next": None, "legacy": False}
+    visits = dict(v.get("_graph_visits") or {})
+    visits[step.step_id] = visits.get(step.step_id, 0) + 1
+    output = {"_graph": results, "_graph_visits": visits, "_capture_missing": missing,
+              f"{step.step_id}_summary": summary}
+    # A missing Playwright is reported, not fatal: the run continues and reviewers judge from source.
+    return StepResult(True, output=output, next_step=step.table.get(status) or step.table.get("done") or "__end__")
+
+
+def _captures(upstream: list[str], results: dict[str, Any]):
+    for nid in upstream:
+        capture = ((results.get(nid) or {}).get("artifacts") or {}).get("capture")
+        if isinstance(capture, dict):
+            yield nid, capture
+
+
+def capture_attachments(upstream: list[str], results: dict[str, Any]) -> list[dict]:
+    """Screenshots from upstream capture nodes, as native image inputs for an agent turn."""
+    return [{"attachment_id": f"capture-{nid}-{shot['file']}", "filename": shot["file"],
+             "media_type": shot["media_type"], "byte_count": shot["bytes"], "path": shot["path"],
+             "width": shot["width"], "step_evidence": True}
+            for nid, capture in _captures(upstream, results) if capture.get("status") == "captured"
+            for shot in capture.get("screenshots") or [] if Path(shot["path"]).is_file()]
+
+
+def screenshot_options(upstream: list[str], results: dict[str, Any], run_id: str) -> list[dict]:
+    """The screenshots option human nodes attach to their input request for the gallery."""
+    options = []
+    for nid, capture in _captures(upstream, results):
+        if capture.get("status") == "skipped":
+            continue
+        folder = Path(capture.get("directory") or "").name
+        options.append({
+            "type": "screenshots", "node": nid, "status": capture.get("status"), "reason": capture.get("reason") or "",
+            "commit": capture.get("commit"), "url": capture.get("url"),
+            "items": [{"file": shot["file"], "path": f"{run_id}/{folder}/{shot['file']}", "screen": shot.get("screen"),
+                       "state": shot.get("state"), "viewport": shot.get("viewport"), "theme": shot.get("theme"),
+                       "width": shot.get("width")} for shot in capture.get("screenshots") or []],
+        })
+    return options
+
+
+# Where each seeded graph captures: between these two nodes.
+CAPTURE_POINTS = {"feedback": ("implement", "review"), "feature": ("checks", "ux-review"),
+                  "feature-designed": ("checks", "ux-review"), "feature-lite": ("advisory-review", "acceptance")}
+
+
+def insert_capture(data: dict[str, Any], after: str, before: str, node_id: str = "capture") -> bool:
+    """Route ``after`` through a new capture node to ``before``. Returns whether it changed.
+
+    A handoff edge after -> before is retargeted. A review edge (before reviews
+    after) is kept for requested changes, and a handoff on done goes to the capture."""
+    nodes = {node.get("id"): node for node in data.get("nodes", [])}
+    if node_id in nodes or any(n.get("kind") == "capture" for n in nodes.values()):
+        return False
+    if after not in nodes or before not in nodes:
+        return False
+    edges = data.setdefault("edges", [])
+    handoff = next((e for e in edges if e.get("from") == after and e.get("to") == before
+                    and e.get("relation", "handoff") == "handoff"), None)
+    review = next((e for e in edges if e.get("from") == after and e.get("to") == before
+                   and e.get("relation") == "review"), None)
+    if handoff:
+        handoff["to"] = node_id
+    elif review:
+        edges.append({"id": f"{after}-{node_id}", "from": after, "to": node_id, "relation": "handoff",
+                      "condition": "done", "note": "Screenshots are taken before review"})
+    else:
+        return False
+    edges.append({"id": f"{node_id}-{before}", "from": node_id, "to": before, "relation": "handoff",
+                  "condition": "*", "note": "Screenshots go to the next step; a missing Playwright is reported, not fatal"})
+    position = nodes[before].get("position") or {}
+    data["nodes"].insert(list(nodes).index(before), {
+        "id": node_id, "label": "Screenshots", "kind": "capture", "profile": CAPTURE_PROFILE,
+        "instructions": DEFAULT_FOCUS, "allowed_statuses": [], "outputs": [],
+        "position": {"x": float(position.get("x", 0)) - 150.0, "y": float(position.get("y", 0)) + 180.0},
+    })
+    target = nodes[before]
+    if target.get("kind") == "agent" and SCREENSHOT_REVIEW not in (target.get("instructions") or ""):
+        target["instructions"] = (target.get("instructions") or "") + SCREENSHOT_REVIEW
+    if isinstance(data.get("max_iterations"), int):
+        # Each loop through the capture costs one more step.
+        data["max_iterations"] = min(500, data["max_iterations"] + 6)
+    return True
+
+
+def adopt(name: str, data: dict[str, Any]) -> bool:
+    point = CAPTURE_POINTS.get(name)
+    return bool(point) and insert_capture(data, *point)

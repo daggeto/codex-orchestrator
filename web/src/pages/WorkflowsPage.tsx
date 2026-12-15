@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { ArrowRight, Bot, Eye, LoaderCircle, MessageSquareText, Palette, Plus, Save, Sparkles, Trash2, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
+import { ArrowRight, Bot, Camera, Eye, LoaderCircle, MessageSquareText, Palette, Plus, Save, Sparkles, Trash2, UserRound, Workflow as WorkflowIcon } from 'lucide-react';
 import { ApiError, get, post, send } from '../api';
 import { useResource } from '../useResource';
 import { Badge } from '../components/ui/Badge';
@@ -162,14 +162,14 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
 
   function addNode(kind: GraphNode['kind'], at?: Point) {
     const taken = new Set(draft.nodes.map(node => node.id));
-    const base = kind === 'human' ? 'question' : kind === 'design' ? 'claude-design' : 'agent';
+    const base = kind === 'human' ? 'question' : kind === 'design' ? 'claude-design' : kind === 'capture' ? 'screenshots' : 'agent';
     let index = draft.nodes.length + 1;
     while (taken.has(`${base}-${index}`)) index++;
     const id = `${base}-${index}`;
     const previous = draft.nodes.at(-1);
     const position = at || (previous ? { x: positionOf(previous).x + COL, y: positionOf(previous).y } : { x: PAD, y: PAD });
-    const node: GraphNode = { id, label: '', kind, profile: kind === 'agent' ? profiles[0]?.name || null : null,
-      instructions: kind === 'design' ? 'Read {{design_folder}}/INSTRUCTIONS.md and follow it.' : '', allowed_statuses: [], outputs: [], position };
+    const node: GraphNode = { id, label: '', kind, profile: kind === 'agent' ? profiles[0]?.name || null : kind === 'capture' ? 'qa' : null,
+      instructions: kind === 'design' ? 'Read {{design_folder}}/INSTRUCTIONS.md and follow it.' : kind === 'capture' ? 'The screens and states the request and the changed UI files concern.' : '', allowed_statuses: [], outputs: [], position };
     const edges = previous && !at ? [...draft.edges, { id: crypto.randomUUID(), from: previous.id, to: id, relation: 'handoff' as const, condition: '*', note: '' }] : draft.edges;
     update({ nodes: [...draft.nodes, node], edges, entry: draft.entry || id });
     setSelected({ type: 'node', id });
@@ -319,6 +319,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
           <button type="button" className="tool-button" onClick={() => addNode('agent')}><Bot size={15} aria-hidden /> Agent</button>
           <button type="button" className="tool-button" onClick={() => addNode('human')}><UserRound size={15} aria-hidden /> Ask me</button>
           <button type="button" className="tool-button" onClick={() => addNode('design')}><Palette size={15} aria-hidden /> Claude Design</button>
+          <button type="button" className="tool-button" onClick={() => addNode('capture')}><Camera size={15} aria-hidden /> Screenshots</button>
           <button type="button" className="tool-button" disabled={nodeCount < 2} onClick={() => setDraft(autoLayout(draft, true))}><WorkflowIcon size={15} aria-hidden /> Tidy up</button>
           <span className="wf-tip">Drag cards to move · drag <span className="wf-port-sample" aria-hidden /> to connect · double-click to add</span>
         </div>
@@ -359,8 +360,8 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
                 onPointerDown={event => startDrag(event, node)} onPointerMove={moveDrag} onPointerUp={() => { drag.current = null; }}
                 onFocus={() => setSelected({ type: 'node', id: node.id })}>
                 {draft.entry === node.id && <span className="wf-start">Start</span>}
-                <div className="wf-node-head">{node.kind === 'human' ? <UserRound size={15} aria-hidden /> : node.kind === 'design' ? <Palette size={15} aria-hidden /> : <Bot size={15} aria-hidden />}<strong>{node.label || <em>Untitled</em>}</strong>{issues > 0 && <span className="wf-dot" title={`${issues} problem${issues === 1 ? '' : 's'}`} />}</div>
-                <small>{node.kind === 'human' ? 'Asks you a question' : node.kind === 'design' ? 'Runs Claude Design in a terminal' : profile ? `${profile.name} · ${profile.config.model || profile.provider}` : node.profile ? `${node.profile} (missing)` : 'Choose an agent'}</small>
+                <div className="wf-node-head">{node.kind === 'human' ? <UserRound size={15} aria-hidden /> : node.kind === 'design' ? <Palette size={15} aria-hidden /> : node.kind === 'capture' ? <Camera size={15} aria-hidden /> : <Bot size={15} aria-hidden />}<strong>{node.label || <em>Untitled</em>}</strong>{issues > 0 && <span className="wf-dot" title={`${issues} problem${issues === 1 ? '' : 's'}`} />}</div>
+                <small>{node.kind === 'human' ? 'Asks you a question' : node.kind === 'design' ? 'Runs Claude Design in a terminal' : node.kind === 'capture' ? 'Takes screenshots of UI changes' : profile ? `${profile.name} · ${profile.config.model || profile.provider}` : node.profile ? `${node.profile} (missing)` : 'Choose an agent'}</small>
                 <p>{node.instructions || (node.kind === 'human' ? 'No question yet' : 'No instructions yet')}</p>
                 <button type="button" className="wf-port" aria-label={`Connect ${node.label || node.id} to another node`}
                   onPointerDown={event => startLink(event, node.id)} onPointerMove={event => { if (link) setLink({ ...link, to: local(event) }); }} onPointerUp={endLink} />
@@ -421,7 +422,9 @@ function NodeInspector({ node, draft, profiles, providers, meta, problems, onCha
       <button type="button" role="radio" aria-checked={node.kind === 'agent'} onClick={() => onChange({ kind: 'agent', profile: node.profile || profiles[0]?.name || null })}><Bot size={14} aria-hidden /> Agent</button>
       <button type="button" role="radio" aria-checked={node.kind === 'human'} onClick={() => onChange({ kind: 'human', profile: null, fallback: undefined })}><UserRound size={14} aria-hidden /> Ask me</button>
       <button type="button" role="radio" aria-checked={node.kind === 'design'} onClick={() => onChange({ kind: 'design', profile: null, fallback: undefined, effort: undefined })}><Palette size={14} aria-hidden /> Claude Design</button>
+      <button type="button" role="radio" aria-checked={node.kind === 'capture'} onClick={() => onChange({ kind: 'capture', profile: 'qa', fallback: undefined, effort: undefined })}><Camera size={14} aria-hidden /> Screenshots</button>
     </div>
+    {node.kind === 'capture' && <p className="muted">The QA agent screenshots the changed screens at 400px and 1280px wide, in light and dark themes, using a running test instance of the worktree when there is one. The next agent gets the images and your next review shows them. It is skipped when no UI files changed. Without Playwright it reports setup steps once and the workflow continues.</p>}
     {node.kind === 'design' && <p className="muted">Starts an interactive Claude Code session that runs <code>/design</code> on the task's prepared design folder, in a terminal tab you can watch. It finishes when design.json and canvas-url.txt are written. Put a human review after it to approve the screens. <code>{'{{design_folder}}'}</code> is the folder, relative to the checkout.</p>}
     <label>Name<input value={node.label} placeholder={node.kind === 'human' ? 'e.g. Confirm scope' : 'e.g. Planner'} autoFocus={!node.label} onChange={event => {
       const label = event.target.value;
@@ -440,7 +443,7 @@ function NodeInspector({ node, draft, profiles, providers, meta, problems, onCha
       <option value="">Agent default{profile?.config.effort ? ` (${profile.config.effort})` : ''}</option>
       {(providers.find(item => item.id === profile?.provider)?.capabilities.reasoning_effort_levels || []).map(level => <option key={level} value={level}>{level}</option>)}
     </NativeSelect><small>Overrides the agent's effort for this step only.</small></label>}
-    <label>{node.kind === 'human' ? 'Question for you' : node.kind === 'design' ? 'Prompt after /design' : 'Instructions for this step'}
+    <label>{node.kind === 'human' ? 'Question for you' : node.kind === 'design' ? 'Prompt after /design' : node.kind === 'capture' ? 'What to capture' : 'Instructions for this step'}
       <textarea ref={area} className="workflow-instructions" value={node.instructions} onChange={event => onChange({ instructions: event.target.value })}
         placeholder={node.kind === 'human' ? 'What should the workflow ask you here?' : 'What this agent must do in this workflow.'} /></label>
     {node.kind === 'agent' && <div className="chip-row" aria-label="Insert a variable">

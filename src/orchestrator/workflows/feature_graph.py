@@ -198,3 +198,11 @@ FEATURE_GRAPH = {
          'condition': 'changes_requested', 'note': 'Requested fixes return to the implementer'},
     ],
 }
+
+# Screenshots of the checked commit go to the UX review (workflows/capture.py).
+from orchestrator.workflows.capture import insert_capture  # noqa: E402
+
+insert_capture(FEATURE_GRAPH, 'checks', 'ux-review')
+next(n for n in FEATURE_GRAPH['nodes'] if n['id'] == 'capture')['instructions'] = (
+    'The screens and states the UX criteria and the changed UI files concern.\n\n'
+    'UX criteria:\n{{ux.outputs.experience_criteria}}')

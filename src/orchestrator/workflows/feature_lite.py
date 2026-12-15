@@ -129,3 +129,8 @@ FEATURE_LITE_GRAPH = {
          'condition': 'changes_requested', 'note': 'Fixes the developer requests return to the implementer'},
     ],
 }
+
+# Screenshots of the MVP are shown at manual acceptance (workflows/capture.py).
+from orchestrator.workflows.capture import insert_capture  # noqa: E402
+
+insert_capture(FEATURE_LITE_GRAPH, 'advisory-review', 'acceptance')
