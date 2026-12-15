@@ -207,8 +207,11 @@ export interface MergeOperation extends Omit<MergeRequest, 'changes' | 'commit_c
   conflict_paths: string[];
   phase?: 'committing' | 'merge'; commits?: { path: string; sha: string; message: string }[];
 }
+export interface MergeBlocker {
+  code: string; path: string | null; message: string; action: string | null; cleanup: boolean;
+}
 export interface MergeEligibility {
-  eligible: boolean; blockers: string[]; source_workspace_id: string;
+  eligible: boolean; blockers: string[]; blocker_details?: MergeBlocker[]; source_workspace_id: string;
   already_integrated?: boolean;
   dirty_checkouts?: { path: string; status: string }[];
   can_commit?: boolean; changes?: Record<string, string>;

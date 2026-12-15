@@ -167,6 +167,7 @@ class Orchestrator:
         await self.workflow_defs.adopt_how_to_run()
         await self.workflow_defs.adopt_capture_nodes()
         await self.workflow_defs.adopt_approved_brief_skip()
+        await self.workflow_defs.adopt_baseline_checks()
 
     # ── Agent Management ────────────────────────────────────────────────
 

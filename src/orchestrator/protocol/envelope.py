@@ -16,6 +16,10 @@ from typing import Any
 FENCE = "orchestrator-result"
 STATUSES = ("done", "approved", "changes_requested", "blocked", "needs_input", "escalate")
 SEVERITIES = ("blocker", "major", "minor", "note")
+# Where a finding came from: introduced by this task, or already on the task's base commit.
+ORIGINS = ("task", "pre-existing")
+# Findings that block need the analysis, not just the symptom.
+ANALYZED = ("blocker", "major")
 _BLOCK = re.compile(r"```[ \t]*" + FENCE + r"[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL)
 # Legacy free-text markers used by the built-in workflows.
 _LEGACY = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes_requested",
@@ -28,6 +32,10 @@ class Finding:
     severity: str
     text: str
     file: str | None = None
+    line: int | None = None
+    cause: str | None = None
+    origin: str | None = None
+    fix: str | None = None
 
 
 @dataclass
@@ -55,7 +63,11 @@ def schema(allowed_statuses: list[str] | tuple[str, ...] = STATUSES,
         "status": " | ".join(allowed_statuses),
         "summary": "one paragraph: what you did and the result",
         "outputs": {key: "string" for key in outputs} or {"<key>": "string (optional)"},
-        "findings": [{"id": "F1", "severity": " | ".join(SEVERITIES), "text": "...", "file": "path or null"}],
+        "findings": [{"id": "F1", "severity": " | ".join(SEVERITIES), "text": "what is wrong",
+                      "file": "path or null", "line": "number or null",
+                      "cause": "why it happens: the root cause, not the symptom",
+                      "origin": " | ".join(ORIGINS) + " (check the base commit before blaming the task)",
+                      "fix": "a concrete fix the implementer can apply, or the decision the person must make"}],
         "artifacts": {"commit": "sha or null", "files": ["changed paths"], "commands": ["commands you ran"]},
         "questions": ["only when status is needs_input: one self-contained question per entry, "
                       "shortest ask first; Markdown lists for steps and fenced code blocks for commands"],
@@ -128,8 +140,24 @@ def parse_envelope(text: str, *, allowed_statuses: list[str] | tuple[str, ...] =
         if not isinstance(item, dict) or not isinstance(item.get("text"), str):
             raise EnvelopeError("Each finding needs at least a `text` string")
         severity = item.get("severity") if item.get("severity") in SEVERITIES else "note"
-        findings.append(Finding(id=str(item.get("id") or f"F{index}"), severity=severity,
-                                text=item["text"], file=item.get("file") if isinstance(item.get("file"), str) else None))
+        fid = str(item.get("id") or f"F{index}")
+        analysis = {key: item.get(key).strip() if isinstance(item.get(key), str) and item.get(key).strip() else None
+                    for key in ("cause", "fix")}
+        origin = str(item.get("origin") or "").strip().lower().replace("_", "-").replace(" ", "-") or None
+        if origin == "preexisting":
+            origin = "pre-existing"
+        if status == "changes_requested" and severity in ANALYZED:
+            missing = [key for key in ("cause", "fix") if not analysis[key]]
+            if origin not in ORIGINS:
+                missing.append("origin (task or pre-existing)")
+            if missing:
+                raise EnvelopeError(f"Finding {fid} needs " + ", ".join(missing)
+                                    + ": say why it happens, whether this task caused it, and how to fix it")
+        line = item.get("line")
+        findings.append(Finding(id=fid, severity=severity, text=item["text"],
+                                file=item.get("file") if isinstance(item.get("file"), str) else None,
+                                line=line if isinstance(line, int) and not isinstance(line, bool) else None,
+                                cause=analysis["cause"], origin=origin if origin in ORIGINS else None, fix=analysis["fix"]))
     artifacts = data.get("artifacts") or {}
     if not isinstance(artifacts, dict):
         raise EnvelopeError("`artifacts` must be an object")

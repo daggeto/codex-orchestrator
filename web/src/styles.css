@@ -409,6 +409,9 @@ input[type=checkbox], input[type=radio] { width: 1rem; height: 1rem; }
 .result-changes_requested header > strong, .result-needs_input header > strong { background: var(--status-waiting-soft); color: var(--status-waiting); }
 .result-blocked header > strong, .result-escalate header > strong { background: var(--status-danger-soft); color: var(--status-danger); }
 .result-severity { text-transform: uppercase; font-size: .75em; opacity: .8; }
+.finding-analysis { margin: .25rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: .125rem .5rem; }
+.finding-analysis dt { font-weight: 600; }
+.finding-analysis dd { margin: 0; }
 .result-output { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; }
 
 .workflow-instructions { min-height: 140px; font-family: inherit; }

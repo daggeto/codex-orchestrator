@@ -206,3 +206,8 @@ insert_capture(FEATURE_GRAPH, 'checks', 'ux-review')
 next(n for n in FEATURE_GRAPH['nodes'] if n['id'] == 'capture')['instructions'] = (
     'The screens and states the UX criteria and the changed UI files concern.\n\n'
     'UX criteria:\n{{ux.outputs.experience_criteria}}')
+
+# Failures that also fail on the base commit do not block (workflows/baseline.py).
+from orchestrator.workflows.baseline import adopt as _adopt_baseline  # noqa: E402
+
+_adopt_baseline('feature', FEATURE_GRAPH)

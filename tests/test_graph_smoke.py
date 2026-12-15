@@ -35,6 +35,10 @@ from orchestrator.workspace import WorkspaceManager
 
 ROOT = Path(__file__).resolve().parents[1]
 ROLES = load_all_roles(ROOT / "roles")
+# Blocking review findings must say why, whether the task caused it, and how to fix it.
+ANALYZED_FINDING = {"severity": "major", "text": "Missing empty state", "file": "web/src/List.tsx", "line": 12,
+                    "cause": "The list renders nothing when items is empty.", "origin": "task",
+                    "fix": "Render the shared EmptyState component when items is empty."}
 SEEDED = (FEEDBACK_GRAPH, FEATURE_GRAPH, FEATURE_LITE_GRAPH, FEATURE_DESIGNED_GRAPH, DESIGN_SYSTEM_GRAPH)
 
 
@@ -210,7 +214,7 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
     async def test_review_and_acceptance_loops_return_to_implementation(self):
         graph, _ = compile_seed(FEATURE_GRAPH)
         review, implement, acceptance = self.labels(graph, "review", "implement", "acceptance")
-        script = {review: [FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Missing empty state"}])]}
+        script = {review: [FakeReply(status="changes_requested", findings=[ANALYZED_FINDING])]}
         people = FakePeople(answers={acceptance: ["The button label is wrong; please fix it."]})
         graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script=script, people=people)
         implemented = [turn for turn in self.registry.turns if turn.label == implement]
@@ -225,7 +229,7 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         # The capture turn carries no assignment header, so the fake sees it as "unknown".
         missing = FakeReply(text='{"status": "playwright_missing", "reason": "Run npm i -D @playwright/test."}')
         script = {implement: [ui, ui], "unknown": [missing],
-                  review: [FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Label"}])]}
+                  review: [FakeReply(status="changes_requested", findings=[{**ANALYZED_FINDING, "text": "Label"}])]}
         graph, result, _ = await self.run_to_end(FEEDBACK_GRAPH, script=script)
         # Two implementation rounds pass the capture step twice; QA is asked only the first time.
         self.assertEqual(1, [turn.label for turn in self.registry.turns].count("unknown"))
@@ -246,6 +250,17 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         script = {plan: [FakeReply(text="I forgot the result block.")]}
         await self.run_to_end(FEATURE_LITE_GRAPH, script=script)
         self.assertEqual(2, [turn.label for turn in self.registry.turns].count(plan))
+
+    async def test_findings_without_analysis_are_sent_back(self):
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        review, = self.labels(graph, "review")
+        bare = FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Missing empty state"}])
+        analyzed = FakeReply(status="changes_requested", findings=[ANALYZED_FINDING])
+        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={review: [bare, analyzed]})
+        reviews = [turn for turn in self.registry.turns if turn.label == review]
+        # The bare finding is sent back once; the analyzed one routes to the implementer, then review approves.
+        self.assertEqual(["changes_requested", "changes_requested", "approved"], [turn.status for turn in reviews])
+        self.assertEqual("approved", result.outputs["_graph"]["review"]["status"])
 
     async def test_restart_while_waiting_for_approval_asks_again(self):
         graph, workflow = compile_seed(FEATURE_LITE_GRAPH)
@@ -321,7 +336,7 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
     async def test_review_with_the_same_findings_asks_at_round_three(self):
         graph, _ = compile_seed(FEATURE_GRAPH)
         review, implement = self.labels(graph, "review", "implement")
-        same = FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Missing empty state"}])
+        same = FakeReply(status="changes_requested", findings=[ANALYZED_FINDING])
         graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={review: [same, same, same]})
         # Rounds one and two go back to the implementer; round three asks the person, who approves.
         self.assertEqual(1, self.people.asked.count(review))

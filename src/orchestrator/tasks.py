@@ -637,7 +637,7 @@ class TaskService:
             finally:
                 self.cancelling.discard(task_id)
 
-    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600, channel=None):
+    async def request_input(self, task_id, prompt, kind='text', agent_id=None, execution_id=None, options=None, timeout=3600, channel=None, phase=None):
         if task_id:
             task = await self.store.task(task_id)
             if task_id in self.cancelling or not task or task['status'] in TERMINAL:
@@ -651,7 +651,7 @@ class TaskService:
             channel.request_id = rid
             self.review_channels[rid] = channel
         try:
-            await self.store.create_input(rid, task_id, prompt, kind, agent_id, execution_id, options)
+            await self.store.create_input(rid, task_id, prompt, kind, agent_id, execution_id, options, phase=phase)
             if task_id:
                 task = await self.store.task(task_id)
                 if task_id in self.cancelling or not task or task['status'] in TERMINAL:

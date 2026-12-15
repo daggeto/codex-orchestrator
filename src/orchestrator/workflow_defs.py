@@ -25,6 +25,7 @@ _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 _HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
 _CAPTURE_MARKER = "workflow_capture_nodes"
 _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
+_BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 
 
 class Conflict(Exception):
@@ -229,6 +230,12 @@ class WorkflowDefService:
         from orchestrator.workflows.approved_brief import SKIPPABLE_APPROVALS, adopt
         await self._adopt_once(_APPROVED_BRIEF_MARKER, SKIPPABLE_APPROVALS, adopt,
                                "now skips plan approval when the approved design is unchanged")
+
+    async def adopt_baseline_checks(self) -> None:
+        """Once, let stored checks nodes compare failures with the task's base commit."""
+        from orchestrator.workflows.baseline import CHECK_NODES, adopt
+        await self._adopt_once(_BASELINE_CHECKS_MARKER, CHECK_NODES, adopt,
+                               "now reports failures that already exist on the base commit as pre-existing")
 
     async def _adopt_once(self, marker: str, names, adopt, done: str) -> None:
         """Apply ``adopt(name, definition)`` once to each named stored graph.

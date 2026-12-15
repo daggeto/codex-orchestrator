@@ -4,6 +4,7 @@ import { useResource } from '../useResource';
 import { useWorkspaceMerge } from '../useWorkspaceMerge';
 import type { MergeOperation } from '../types';
 import { Button } from './ui/Button';
+import { MergeBlockers } from './MergeBlockers';
 
 export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string; disabled: boolean }) {
   const merge = useWorkspaceMerge(workspaceId);
@@ -75,7 +76,7 @@ export function MergeAndArchive({ workspaceId, disabled }: { workspaceId: string
       <Button disabled={disabled || retrying} onClick={() => void retry()}>{retrying ? 'Retrying…' : 'Retry cleanup'}</Button>
     </div>}
     {operation && ['failed', 'recovery_required'].includes(operation.state) && <p role="alert">{operation.error_message || 'Merge did not complete. Worktree retained.'}</p>}
-    {!progress && !(succeeded && operation.archive_after_merge) && check?.blockers.map(blocker => <p key={blocker}>{blocker}</p>)}
+    {!progress && !(succeeded && operation.archive_after_merge) && check && <MergeBlockers workspaceId={workspaceId} eligibility={check} disabled={disabled} refresh={merge.eligibility.refresh} />}
     {(error || merge.error || merge.eligibility.error || status.error) && <p role="alert">{error || merge.error || merge.eligibility.error || status.error}</p>}
   </section>;
 }

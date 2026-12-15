@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import json
+import logging
 from copy import deepcopy
 from uuid import uuid4
 
+from orchestrator.workflows.baseline import (
+    BASELINE_QA, UNKNOWN, base_checkout, baseline_report, failures_json, split_failures, summary as baseline_summary)
 from orchestrator.workflows.steps import AssignStep, Step, StepResult
 from orchestrator.workflows.merge_request import _run
 from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
-from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS, source_revision_failure
+from orchestrator.workflows.decisions import EXPAND, ask, guidance, is_stop
+from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS, decide_scope, source_revision_failure
 
 DEFER_CHECKS = (
     "\n\nWorkflow validation policy: source stages must not run tests, typecheck, or lint. "
@@ -18,6 +22,15 @@ DEFER_CHECKS = (
 MAX_REPAIRS = 3
 MAX_ENVIRONMENT_REPAIRS = 1
 MAX_VALIDATION_ATTEMPTS = MAX_REPAIRS + MAX_ENVIRONMENT_REPAIRS + 1
+MAX_SCOPE_DECISIONS = 2
+logger = logging.getLogger(__name__)
+
+
+def report_json(v):
+    try:
+        return validation_report(v.get('validation_report') or '')
+    except ValueError:
+        return {}
 
 PREPARE_ENVIRONMENT = (
     'Prepare the selected checkout {cwd} for final QA. Request: {task_description}\n'
@@ -128,6 +141,46 @@ class FinalValidationStep(Step):
                     + '\n\n' + SCOPE_PROPOSAL_INSTRUCTIONS
                 )), *reviews]
 
+    @staticmethod
+    def _passed(v, head, checks, report, pre_existing):
+        v.pop('validation_stop', None)
+        lists = baseline_summary([], pre_existing)
+        return StepResult(success=True, output={
+            'validation_commit': head, 'validation_checks': checks, 'validation_pre_existing': pre_existing,
+            'validation_new_failures': [], 'validation_summary': json.dumps({**report, **lists})})
+
+    async def _compare_with_base(self, ctx, root, head, failures, attempt_id):
+        """Base commit results by fingerprint, running QA only for failures not compared before."""
+        v = ctx.variables
+        base = v.get('task_baseline')
+        saved = v.get('validation_baseline') or {}
+        known = dict(saved.get('results') or {}) if saved.get('commit') == base else {}
+        todo = [c for c in failures if c['fingerprint'] not in known]
+        if not base or base == head or not todo:
+            return known
+        fingerprints = [c['fingerprint'] for c in todo]
+        try:
+            async with base_checkout(root, base) as checkout:
+                v['validation_baseline_cwd'] = checkout
+                v['validation_baseline_failures'] = failures_json(todo)
+                result = await ctx.execute_step(AssignStep(
+                    step_id='validation-baseline', role='qa', output_key='validation_baseline_report',
+                    message_template=BASELINE_QA, thread_key=f'validation-baseline:{attempt_id}'))
+                v.update(result.output)
+                if not result.success:
+                    raise RuntimeError(result.error or 'QA could not run the checks on the base commit')
+                known.update(baseline_report(v['validation_baseline_report'], base, fingerprints))
+        except (OSError, RuntimeError, ValueError) as exc:
+            # Unclear comparisons count as new failures, so they still block.
+            logger.warning('Base commit comparison failed: %s', exc)
+            for fingerprint in fingerprints:
+                known[fingerprint] = {'status': UNKNOWN, 'evidence': f'Could not compare with the base commit: {exc}'}
+        finally:
+            v.pop('validation_baseline_cwd', None)
+        v['validation_baseline'] = {'commit': base, 'results': known}
+        await ctx.persist()
+        return known
+
     async def execute(self, ctx):
         v = ctx.variables
         if v.get('ux_gate_failure'):
@@ -136,11 +189,12 @@ class FinalValidationStep(Step):
                               error='UX gate: ' + failure['requirement'])
         root = v['cwd']
         v.pop('validation_commit', None)
+        v.pop('validation_pre_existing', None)
         async def stop(kind, reason, actions, checks=None):
             v['validation_stop'] = {
                 'kind': kind, 'reason': reason, 'actions': actions,
                 'checks': checks or [], 'repairs_used': v.get('validation_repairs_used', 0),
-                'repair_limit': MAX_REPAIRS,
+                'repair_limit': MAX_REPAIRS, 'pre_existing': v.get('validation_pre_existing') or [],
             }
             await ctx.persist()
             return StepResult(success=False, error=reason)
@@ -272,7 +326,9 @@ class FinalValidationStep(Step):
                             'unresolved environment restrictions as blocked. For remaining blockers identify '
                             'what could not be recovered automatically and the minimum user action needed. '
                             'For failed entries include fingerprint using stable test names and error types, '
-                            'without timestamps or temporary paths. Recheck the environment on every pass.'
+                            'without timestamps or temporary paths. Report a separate failed entry for each failing '
+                            'test, or for each file with lint or type errors, so each one can be compared with the '
+                            'task base commit. Recheck the environment on every pass.'
                             '\nImplementer environment handoff: {validation_qa_environment}\n'
                             'Use the prepared absolute tool paths and environment for each check command. '
                             'For dependency or wrong-checkout import blockers, include blocker_kind="dependencies" '
@@ -317,11 +373,22 @@ class FinalValidationStep(Step):
                     v[key].update({'checks': checks, 'status': 'finished'})
                     await ctx.persist()
                     if all(c['status'] in {'passed', 'skipped'} for c in checks):
-                        v.pop('validation_stop', None)
-                        return StepResult(success=True, output={'validation_commit': head, 'validation_checks': checks,
-                            'validation_summary': json.dumps(report)})
+                        return self._passed(v, head, checks, report, [])
                     failures = [c for c in checks if c['status'] == 'failed']
                     blockers = [c for c in checks if c['status'] == 'blocked']
+                    if failures:
+                        # Only failures this task introduced block it.
+                        known = await self._compare_with_base(ctx, root, head, failures, attempt_id)
+                        failures, pre_existing = split_failures(failures, known)
+                        old = {c['fingerprint'] for c in pre_existing}
+                        for check in checks:
+                            if check['status'] == 'failed' and check['fingerprint'] in old:
+                                check['pre_existing'] = True
+                        v[key]['pre_existing'] = pre_existing
+                        v['validation_pre_existing'] = pre_existing
+                        await ctx.persist()
+                        if not failures and not blockers:
+                            return self._passed(v, head, checks, report, pre_existing)
                     source_repair = any(c.get('blocker_kind') == 'source_change' for c in blockers)
                 if not failures and not source_repair:
                     recoverable = any(c.get('blocker_kind') in {'dependencies', 'import_path'} for c in blockers)
@@ -345,18 +412,34 @@ class FinalValidationStep(Step):
                 signatures.append(signature)
                 used = v.get('validation_repairs_used', int(bool(v.get('validation_repair_used'))))
                 v['validation_repairs_used'] = used
-                repeated = len(signatures) >= 3 and signatures[-3:] == [signature] * 3
+                # Nothing changed since the last repair: the same checks fail the same way. Another
+                # identical repair would not help, so ask the person what to change first.
+                repeated = len(signatures) >= 2 and signatures[-2] == signature
+                if repeated and used < MAX_REPAIRS:
+                    still = '\n'.join(f"- `{c['command']}`: {str(c.get('reason') or '')[:300]}" for c in failures[:10])
+                    answer = await ask(ctx, (
+                        '**Final Automated Checks: the same failures came back**\n\n'
+                        'The last repair did not change which checks fail or how, so another repair was not started.\n\n'
+                        f'Still failing on commit {head[:12]}:\n{still}\n\n'
+                        'Reply retry to allow one more repair, or write guidance for the implementer '
+                        '(for example the cause or the approach to take). Reply stop to end validation here.'))
+                    if not is_stop(answer):
+                        v['validation_repair_guidance'] = guidance(answer) or 'None.'
+                        repeated = False
                 if used >= MAX_REPAIRS or repeated:
-                    reason = ('The same validation failures persisted after two repair rounds.' if repeated else
+                    reason = ('The same validation failures came back after a repair, so it was not repeated.' if repeated else
                               f'Validation still fails after {MAX_REPAIRS} repair rounds.')
                     return await stop('repair_limit', reason,
                                       ['Inspect the failing checks and repair commits; fix the underlying issue or clarify the task.',
                                        'Resolve any environment blockers listed below.',
                                        'Choose Continue to authorize another cycle of up to three repairs.'], checks)
                 v['validation_repairs_used'] = used + 1
+                v.setdefault('validation_repair_guidance', 'None.')
+                v['validation_new_failures_json'] = failures_json(failures)
+                v['validation_pre_existing_json'] = failures_json(v.get('validation_pre_existing') or [])
                 await ctx.persist()
                 repair_step = self.sub_steps[1]
-                repair = await ctx.execute_step(AssignStep(
+                repair_assignment = AssignStep(
                     step_id=repair_step.step_id, role=repair_step.role, output_key=repair_step.output_key,
                     message_template=repair_step.message_template + (
                         '\nRepair the failed source/test checks, including outdated test doubles. '
@@ -367,14 +450,45 @@ class FinalValidationStep(Step):
                         'Do not bypass tests, weaken assertions, change permissions, or conceal blockers. '
                         'Honor installation restrictions and approval denials; do not bypass external blockers. '
                         'Commit the repair; QA will run checks again after source approval.'
+                        '\nFailures this task introduced (fix these): {validation_new_failures_json}'
+                        '\nPre-existing failures that also fail on the base commit (leave them alone unless the '
+                        'request covers them): {validation_pre_existing_json}'
+                        '\nGuidance from the person: {validation_repair_guidance}'
                         '\nEnvironment preparation evidence: {validation_environment_report}'
                     ),
                     thread_key=f'validation-repair:{attempt_id}',
-                ))
-                v.update(repair.output)
-                # Escalation outranks the UX gate failure it triggers; stop for a scope choice.
-                if 'SCOPE_ESCALATION' in str(repair.output.get('implementation', '')):
-                    return await stop('scope', 'Validation repair requires a scope decision.',
+                )
+                for _ in range(MAX_SCOPE_DECISIONS + 1):
+                    repair = await ctx.execute_step(repair_assignment)
+                    v.update(repair.output)
+                    # Escalation outranks the UX gate failure it triggers; ask for a scope choice.
+                    report = str(repair.output.get('implementation', ''))
+                    if 'SCOPE_ESCALATION' not in report:
+                        break
+                    decided = await decide_scope(ctx, 'The validation repair', report, [], during_validation=True)
+                    if not decided:
+                        return await stop('scope', 'Validation repair requires a scope decision.',
+                                          ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
+                    v.update(decided)
+                    v.pop('ux_gate_failure', None)
+                    decision = v['scope_decisions'][-1]
+                    if decision['choice'] == EXPAND:
+                        continue
+                    if await identity() != head:
+                        return await stop('review', 'The repair changed the checkout before asking for a scope decision.',
+                                          ['Obtain source review approval for the current commit, then choose Continue.'], checks)
+                    # Split or accept: finish with these failures recorded as the person's decision.
+                    accepted = [{**c, 'decision': decision['choice'], 'follow_up_task': decision.get('task_id')} for c in failures]
+                    lists = baseline_summary([], v.get('validation_pre_existing') or [])
+                    v.pop('validation_stop', None)
+                    return StepResult(success=True, output={
+                        'validation_commit': head, 'validation_checks': checks, 'validation_accepted_failures': accepted,
+                        'validation_pre_existing': v.get('validation_pre_existing') or [], 'validation_new_failures': [],
+                        'validation_summary': json.dumps({**report_json(v), **lists, 'accepted_failures': [
+                            {'command': c.get('command'), 'fingerprint': c.get('fingerprint'), 'decision': c['decision'],
+                             'follow_up_task': c['follow_up_task']} for c in accepted]})})
+                else:
+                    return await stop('scope', 'The repair kept asking for a larger scope.',
                                       ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
                 if not repair.success:
                     return await stop('repair', repair.error or 'The implementer could not complete the repair.',
@@ -411,16 +525,28 @@ class FinalValidationStep(Step):
                                               ['Inspect the remaining reviewer findings and clarify or split the task.'], checks)
                         v['source_revision_count'] = count + 1
                         await ctx.persist()
-                        revised = await ctx.execute_step(AssignStep(
+                        revision = AssignStep(
                             step_id='validation-source-revision', role='implementer', output_key='implementation',
                             message_template=repair_step.message_template + (
                                 '\nResolve the reviewer findings above against the UX and architecture plans. '
                                 'Commit the changes and return directly to the reviewer. Do not run checks or publish.'
                             ),
-                        ))
-                        v.update(revised.output)
-                        if 'SCOPE_ESCALATION' in str(revised.output.get('implementation', '')):
-                            return await stop('scope', 'Validation source revision requires a scope decision.',
+                        )
+                        for _ in range(MAX_SCOPE_DECISIONS + 1):
+                            revised = await ctx.execute_step(revision)
+                            v.update(revised.output)
+                            escalation = str(revised.output.get('implementation', ''))
+                            if 'SCOPE_ESCALATION' not in escalation:
+                                break
+                            # Every choice reruns the revision with the decision in its prompt.
+                            decided = await decide_scope(ctx, 'The source revision', escalation, [])
+                            if not decided:
+                                return await stop('scope', 'Validation source revision requires a scope decision.',
+                                                  ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
+                            v.update(decided)
+                            v.pop('ux_gate_failure', None)
+                        else:
+                            return await stop('scope', 'The source revision kept asking for a larger scope.',
                                               ['Review the implementer’s scope request and clarify or split the task before continuing.'], checks)
                         if not revised.success:
                             return await stop('review', revised.error or 'The source revision failed.',

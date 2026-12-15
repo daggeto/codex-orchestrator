@@ -17,7 +17,15 @@ export function MergeNotice({ workspace, merge, stale, showDetails, backToMain, 
   if (state === 'uncertain') return <Notice tone="waiting" title="Checking the saved merge attempt." action={<Button disabled={disabled} onClick={() => void merge.merge()}>Check saved merge attempt</Button>}>{merge.error || 'Reconcile it before retrying or archiving.'}</Notice>;
   if (state === 'busy') return <Notice tone="running" title={merge.operation?.phase === 'committing' ? 'Committing changes…' : 'Merging…'} />;
   if (state === 'merged') return <Notice tone="done" title={<>Merged into <code>main</code>.</>} action={<Link to={backToMain}>Back to main</Link>} />;
-  if (state === 'blocked') return <Notice tone="info" title={merge.eligibility.data?.blockers[0]} action={<Button onClick={showDetails}>Show git details</Button>} />;
+  if (state === 'blocked') {
+    const details = merge.eligibility.data?.blocker_details ?? [];
+    const first = details[0]?.message ?? merge.eligibility.data?.blockers[0];
+    const more = Math.max(details.length, merge.eligibility.data?.blockers.length ?? 0) - 1;
+    const cleanable = details.some(blocker => blocker.cleanup);
+    return <Notice tone="info" title={first} action={<Button onClick={showDetails}>{cleanable ? 'Show details and clean up' : 'Show git details'}</Button>}>
+      {more > 0 && <p>{more === 1 ? 'One more thing also blocks this merge.' : `${more} more things also block this merge.`}</p>}
+    </Notice>;
+  }
   return <Notice tone={state === 'failed' ? 'danger' : 'info'} title={state === 'failed' ? merge.operation?.error_message || merge.error || 'Merge failed.' : <>All tasks finished. Test it, then merge <code>{workspace.branch}</code> into <code>main</code>.</>}
     action={<><Button variant="primary" disabled={disabled} onClick={() => void merge.merge()}>{state === 'failed' ? 'Retry merge' : 'Merge into main'}</Button>
       {merge.eligibility.data?.can_commit && !merge.busy && !merge.uncertain && <Button disabled={commitDisabled} onClick={() => void merge.merge(true)}>Commit and merge</Button>}

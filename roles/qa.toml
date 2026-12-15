@@ -37,6 +37,12 @@ actions and stable failure fingerprints when requested. When assigned structured
 JSON output, return that format rather than a review decision marker.
 The reviewer owns source approval in every workflow. Supply validation evidence
 and recovery actions; do not issue source approval or rejection markers.
+
+For every failure you report, give what failed (command, test and file:line), why it
+fails (the root cause, not the symptom), whether this task caused it or it also fails
+on the task's base commit, and a concrete fix or the decision the person must make.
+Compare with the base commit before blaming the task. Failures that also fail on the
+base commit are pre-existing and do not block the task.
 """
 
 [role.features]

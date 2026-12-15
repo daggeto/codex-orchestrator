@@ -232,6 +232,12 @@ class AssignStep(Step):
             message += "\nThe approved plan below supersedes historical planning outputs. Preserve the original request:\n" + ctx.variables["approved_plan"]
         if self.role == "implementer":
             message += checkout_instructions(ctx)
+        if self.role in {"implementer", "reviewer"}:
+            from orchestrator.workflows.decisions import scope_note
+            message += scope_note(ctx.variables)
+        retry_note = (ctx.variables.get("_retry_guidance") or {}).get(self.step_id)
+        if retry_note:
+            message += "\nThis step failed the same way before. Guidance from the person for this attempt:\n" + retry_note
         if ctx.variables.get('workspace_kind') == 'main':
             message += MAIN_CHECKOUT_INSTRUCTIONS
         cwd = ctx.variables.get("cwd") if ctx.variables.get("workspace_resolved") else (self.cwd.format(**ctx.variables) if self.cwd else ctx.variables.get("cwd"))
@@ -363,6 +369,8 @@ class ReviewStep(Step):
         message = self.review_template.format(**{**ctx.variables, "source": source})
         if self.role == "reviewer":
             message += reviewer_criteria(ctx.variables)
+            from orchestrator.workflows.decisions import scope_note
+            message += scope_note(ctx.variables)
             from orchestrator.workflows.ux_contract import VERSION, protocol, handoff
             if ctx.variables.get('_ux_policy_version') == VERSION:
                 message += protocol('review_mapping') + handoff(ctx)

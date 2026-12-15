@@ -40,7 +40,7 @@ const summaryMarkdownComponents: Components = {
   h6: ({ children }) => <h6>{children}</h6>,
 };
 
-interface ResultEnvelope { status: string; summary: string; outputs?: Record<string, string>; findings?: { id?: string; severity?: string; text: string; file?: string | null }[]; artifacts?: { commit?: string | null; files?: string[]; commands?: string[] }; questions?: string[] }
+interface ResultEnvelope { status: string; summary: string; outputs?: Record<string, string>; findings?: { id?: string; severity?: string; text: string; file?: string | null; line?: number | string | null; cause?: string | null; origin?: string | null; fix?: string | null }[]; artifacts?: { commit?: string | null; files?: string[]; commands?: string[] }; questions?: string[] }
 const RESULT_BLOCK = /```[ \t]*orchestrator-result[ \t]*\n([\s\S]*?)\n[ \t]*```\s*$/;
 export function splitResult(text: string): { body: string; result: ResultEnvelope | null } {
   const match = RESULT_BLOCK.exec(text);
@@ -58,7 +58,8 @@ function ResultCard({ result }: { result: ResultEnvelope }) {
   return <section className={`result-card result-${result.status}`} aria-label="Agent result">
     <header><strong>{statusLabels[result.status] || result.status}</strong>{result.artifacts?.commit && <code>{result.artifacts.commit.slice(0, 12)}</code>}</header>
     <p>{result.summary}</p>
-    {!!result.findings?.length && <><h4>Findings</h4><ul>{result.findings.map((item, index) => <li key={item.id || index}><span className="result-severity">{item.severity || 'note'}</span> {item.text}{item.file && <> · <code>{item.file}</code></>}</li>)}</ul></>}
+    {!!result.findings?.length && <><h4>Findings</h4><ul>{result.findings.map((item, index) => <li key={item.id || index}><span className="result-severity">{item.severity || 'note'}</span> {item.text}{item.file && <> · <code>{item.file}{item.line ? `:${item.line}` : ''}</code></>}{item.origin && <> · {item.origin === 'pre-existing' ? 'already on the base commit' : 'caused by this task'}</>}
+      {(item.cause || item.fix) && <dl className="finding-analysis">{item.cause && <><dt>Cause</dt><dd>{item.cause}</dd></>}{item.fix && <><dt>Fix</dt><dd>{item.fix}</dd></>}</dl>}</li>)}</ul></>}
     {!!result.questions?.length && <><h4>Questions</h4><ol>{result.questions.map((item, index) => <li key={index}>{item}</li>)}</ol></>}
     {Object.entries(result.outputs || {}).map(([key, value]) => <details key={key}><summary>{key}</summary><div className="result-output">{value}</div></details>)}
     {(files.length > 0 || commands.length > 0) && <details><summary>{files.length} files · {commands.length} commands</summary><ul>{files.map(file => <li key={file}><code>{file}</code></li>)}{commands.map((command, index) => <li key={`c${index}`}><code>{command}</code></li>)}</ul></details>}

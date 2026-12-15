@@ -25,7 +25,19 @@ specialist consultation, or initiate repairs. All findings are unresolved follow
 work for the developer to select during manual acceptance.
 
 Respect repository validation restrictions: review source only. Do not run tests,
-typecheck, lint, builds, browser checks, or install dependencies."""
+typecheck, lint, builds, browser checks, or install dependencies.
+
+For every issue you report, give:
+- What is wrong, with file and line.
+- Why it happens: the root cause, not the symptom.
+- Origin: whether this task caused it or it already existed on the task's base commit.
+  Check the base commit before blaming the task (git show <base>:<path>, or git log
+  and git blame on the lines). A pre-existing issue does not block approval unless the
+  task makes it worse or the request covers it; list it as a note.
+- The fix: a concrete change the implementer can apply, or the decision the person
+  must make when no safe fix exists.
+In a structured result, put these in each finding's file, line, cause, origin
+(task or pre-existing) and fix fields."""
 
 [role.features]
 
