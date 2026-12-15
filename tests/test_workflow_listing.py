@@ -55,4 +55,5 @@ class WorkflowListingTests(unittest.IsolatedAsyncioTestCase):
                 'required_roles': workflow.required_roles,
                 'publication_policy': workflow.publication_policy,
                 'design_input': workflow.design_input,
+                'design_stage': workflow.design_stage,
             })

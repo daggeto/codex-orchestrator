@@ -455,3 +455,15 @@ Python passes plus these two errors, CSS lint pass, and frontend missing-depende
 blockage) are not relabeled as passing. This source stage ran only setup/help and
 read-only inspection: no tests, typecheck, lint, builds or browser checks ran.
 The manual-run instructions above and all browser acceptance gates remain pending.
+
+## Review repair revision 9
+
+F6 / AC7, AC20: the workflow-listing regression now includes design_stage in
+its expected metadata, matching the API field inherited from rebased base
+0cb3a32. The exact dictionary comparison and all existing visibility, group,
+publication and role assertions remain in place. This fixture-only correction
+changes no runtime behavior or approved migration deviation.
+
+Source inspection only: no tests, typecheck, lint, builds or browser checks ran.
+Fresh QA and the separate browser/real-run acceptance gates remain required.
+The local-run instructions above are unchanged.
