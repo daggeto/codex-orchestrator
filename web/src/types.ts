@@ -235,8 +235,8 @@ export interface TaskMessage {
   attachment_ids: string[]; delivery_state: string;
 }
 
-export interface GraphNode { id: string; label: string; kind: 'agent' | 'human' | 'design' | 'capture'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean }
-export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string }
+export interface GraphNode { id: string; label: string; kind: 'agent' | 'human' | 'design' | 'capture'; profile: string | null; /** Absent: use the agent's fallback. null: off. */ fallback?: FallbackConfig | null; instructions: string; allowed_statuses: string[]; outputs: string[]; position?: { x?: number; y?: number }; /** Absent: use the profile's effort. */ effort?: string | null; /** Start a new conversation on every visit. */ fresh_thread?: boolean; /** Human nodes: approve on their own when this run condition holds. */ skippable_if?: string | null }
+export interface GraphEdge { id: string; from: string; to: string; relation: 'handoff' | 'review' | 'consult'; condition: string; note: string; /** Review edges: requested-changes rounds before the person is asked (default 3). */ max_rounds?: number }
 export interface GraphDefinition { name: string; description: string; entry: string; max_iterations: number; prepare_worktree: boolean; nodes: GraphNode[]; edges: GraphEdge[] }
 export interface GraphProblem { path: string; message: string }
 export interface StoredWorkflow { name: string; definition: GraphDefinition; version: number; updated_at: string; created_at: string; runnable: boolean; errors: GraphProblem[] }

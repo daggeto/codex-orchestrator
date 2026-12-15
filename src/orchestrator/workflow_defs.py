@@ -24,6 +24,7 @@ _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 _HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
 _CAPTURE_MARKER = "workflow_capture_nodes"
+_APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 
 
 class Conflict(Exception):
@@ -222,6 +223,12 @@ class WorkflowDefService:
         when the two neighbouring nodes are still connected as seeded."""
         from orchestrator.workflows.capture import CAPTURE_POINTS, adopt
         await self._adopt_once(_CAPTURE_MARKER, CAPTURE_POINTS, adopt, "now takes screenshots for review")
+
+    async def adopt_approved_brief_skip(self) -> None:
+        """Once, let stored feature-designed plan approval pass on an approved, unchanged design."""
+        from orchestrator.workflows.approved_brief import SKIPPABLE_APPROVALS, adopt
+        await self._adopt_once(_APPROVED_BRIEF_MARKER, SKIPPABLE_APPROVALS, adopt,
+                               "now skips plan approval when the approved design is unchanged")
 
     async def _adopt_once(self, marker: str, names, adopt, done: str) -> None:
         """Apply ``adopt(name, definition)`` once to each named stored graph.

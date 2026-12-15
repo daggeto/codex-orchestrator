@@ -36,6 +36,7 @@ from orchestrator.protocol.envelope import (
     STATUSES, EnvelopeError, parse_envelope, render_inbound, repair_prompt)
 from orchestrator.workflows.plan_approval import PLAN_SUMMARY_KEY, PLAN_SUMMARY_FORMAT, append_revision, discussion_turn
 from orchestrator.workflows.engine import Workflow
+from orchestrator.workflows.small_change import REVISION_CHURN_MARKER
 from orchestrator.workflows.steps import Step, StepResult, checkout_instructions, task_snapshot
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,13 @@ ENVIRONMENT_PREP = (
     'command environment QA should use, and any blocker you could not resolve, such as missing credentials.'
 )
 STOP_ANSWERS = {"stop", "cancel", "end", "abort"}
+# Agent nodes that only judge interface work; they are skipped when the task diff touches no UI files.
+UI_ONLY_NODES = {"ux-review"}
+CONTINUE_ANSWERS = {"retry", "continue"}
+# Requested-changes rounds a reviewer gets before the person is asked, and how
+# many times in a row the same blocking findings may come back.
+DEFAULT_REVIEW_ROUNDS = 3
+SAME_FINDINGS_LIMIT = 3
 
 
 def blocked_fingerprint(node_id: str, summary: str, head: str | None) -> str:
@@ -102,6 +110,22 @@ def blocked_fingerprint(node_id: str, summary: str, head: str | None) -> str:
     text = re.sub(r"\b[0-9a-f]{7,}\b|\d+", "#", text)
     text = " ".join(text.split())[:500]
     return hashlib.sha256(json.dumps([node_id, text, head or ""]).encode()).hexdigest()[:16]
+
+
+def findings_fingerprint(findings: list, summary: str) -> str:
+    """Identity of a set of blocking findings, ignoring order, numbers, hashes and paths."""
+    texts = [str(f.get("text") or f.get("summary") or f) if isinstance(f, dict) else str(f) for f in findings or []]
+    norm = sorted(" ".join(re.sub(r"\b[0-9a-f]{7,}\b|\d+", "#", re.sub(r"(/[^\s]+)+", "<path>", t.lower())).split())
+                  for t in (texts or [summary or ""]))
+    return hashlib.sha256(json.dumps(norm).encode()).hexdigest()[:16]
+
+
+def review_rounds(graph: "GraphDef", node: "Node") -> int | None:
+    """Round limit for a reviewer node, the lowest of its review edges. None when it reviews nothing."""
+    limits = [e.max_rounds or DEFAULT_REVIEW_ROUNDS for e in graph.edges if e.relation == "review" and e.target == node.id]
+    return min(limits) if limits else None
+
+
 # Run-state key naming the human node currently waiting, and the phase a run
 # keeps when the service stops during that wait.
 WAITING_FOR_HUMAN = "waiting_for_human"
@@ -139,6 +163,8 @@ class Node:
     effort: str | None = None
     # Start a new conversation on every visit instead of resuming the node's thread.
     fresh_thread: bool = False
+    # Human nodes: a run condition that approves this node on its own ("approved_brief").
+    skippable_if: str | None = None
 
 
 @dataclass
@@ -149,6 +175,8 @@ class Edge:
     condition: str = "*"  # a status, or * for any successful status
     note: str = ""
     id: str = ""
+    # Review edges only: requested-changes rounds before the person is asked. None uses the default.
+    max_rounds: int | None = None
 
 
 @dataclass
@@ -170,10 +198,12 @@ class GraphDef:
             "max_iterations": self.max_iterations, "prepare_worktree": self.prepare_worktree,
             "nodes": [{k: v for k, v in vars(n).items()
                        if not (k == "fallback" and v == INHERIT)
-                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)}
+                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)
+                       and not (k == "skippable_if" and v is None)}
                       for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
-                       "condition": e.condition, "note": e.note} for e in self.edges],
+                       "condition": e.condition, "note": e.note,
+                       **({"max_rounds": e.max_rounds} if e.max_rounds is not None else {})} for e in self.edges],
         }
 
 
@@ -202,6 +232,8 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
         position = raw.get("position") if isinstance(raw.get("position"), dict) else {}
         if raw.get("effort") is not None and not isinstance(raw["effort"], str):
             errors.append({"path": f"{path}.effort", "message": "must be a string or null"})
+        if raw.get("skippable_if") is not None and not isinstance(raw["skippable_if"], str):
+            errors.append({"path": f"{path}.skippable_if", "message": "must be a string or null"})
         if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
             errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
         nodes.append(Node(
@@ -214,18 +246,23 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             position={k: float(v) for k, v in position.items() if k in ("x", "y") and isinstance(v, (int, float))},
             effort=raw["effort"] if isinstance(raw.get("effort"), str) and raw["effort"] else None,
             fresh_thread=raw.get("fresh_thread") is True,
+            skippable_if=raw["skippable_if"] if isinstance(raw.get("skippable_if"), str) and raw["skippable_if"] else None,
         ))
     edges = []
     for i, raw in enumerate(data.get("edges") or []):
         if not isinstance(raw, dict):
             errors.append({"path": f"edges[{i}]", "message": "must be an object"})
             continue
+        rounds = raw.get("max_rounds")
+        if rounds is not None and (type(rounds) is not int or not 1 <= rounds <= 20):
+            errors.append({"path": f"edges[{i}].max_rounds", "message": "must be an integer from 1 to 20"})
+            rounds = None
         edges.append(Edge(
             source=str(raw.get("from") or raw.get("source") or ""),
             target=str(raw.get("to") or raw.get("target") or ""),
             relation=str(raw.get("relation") or "handoff"),
             condition=str(raw.get("condition") or "*"), note=str(raw.get("note") or ""),
-            id=str(raw.get("id") or f"e{i}"),
+            id=str(raw.get("id") or f"e{i}"), max_rounds=rounds,
         ))
     iterations = data.get("max_iterations", 40)
     if type(iterations) is not int or not 1 <= iterations <= 500:
@@ -354,6 +391,12 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
             add(f"{path}.id", f"duplicate node id '{node.id}'")
         if node.kind not in KINDS:
             add(f"{path}.kind", f"must be one of {', '.join(KINDS)}")
+        if node.skippable_if is not None:
+            from orchestrator.workflows.approved_brief import SKIP_CONDITIONS
+            if node.skippable_if not in SKIP_CONDITIONS:
+                add(f"{path}.skippable_if", f"must be one of {', '.join(sorted(SKIP_CONDITIONS))}")
+            elif node.kind != "human":
+                add(f"{path}.skippable_if", "only a person's approval can be skipped")
         if node.kind == "agent":
             if not node.profile:
                 add(f"{path}.profile", "choose an agent profile")
@@ -406,6 +449,8 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
         source, target = graph.node(edge.source), graph.node(edge.target)
         if edge.relation == "consult" and target.kind != "agent":
             add(path, "a consult target must be an agent")
+        if edge.max_rounds is not None and edge.relation != "review":
+            add(f"{path}.max_rounds", "only review relations have a round limit")
         if edge.relation == "handoff" and edge.condition != "*" and edge.condition not in statuses(graph, source):
             add(f"{path}.condition", f"'{source.id}' never returns '{edge.condition}'")
     if errors:
@@ -566,7 +611,7 @@ class GraphNodeStep(Step):
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
                  reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None,
-                 repairer: str | None = None, **kwargs):
+                 repairer: str | None = None, max_rounds: int | None = None, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -586,6 +631,8 @@ class GraphNodeStep(Step):
         self.summarize = summarize
         # Profile of the node this node's changes_requested goes to; it prepares the environment.
         self.repairer = repairer
+        # Requested-changes rounds before the person is asked; None for nodes that review nothing.
+        self.max_rounds = max_rounds
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -635,6 +682,10 @@ class GraphNodeStep(Step):
         if self.node.get("kind") == "capture":
             from orchestrator.workflows.capture import run_capture_node
             return await run_capture_node(self, ctx, results)
+        if self.step_id in UI_ONLY_NODES and not self.caller:
+            skipped = await self._skip_without_ui(ctx, results)
+            if skipped:
+                return skipped
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
@@ -769,6 +820,14 @@ class GraphNodeStep(Step):
             handled = await self._blocked(ctx, envelope, output, (data.get("artifacts") or {}).get("commit"))
             if handled:
                 return handled
+        if envelope.status == "changes_requested" and self.max_rounds:
+            handled = await self._review_loop(ctx, envelope, text, output)
+            if handled:
+                return handled
+        elif envelope.status == "approved" and self.max_rounds and (ctx.variables.get("_review_rounds") or {}).get(self.step_id):
+            # A later review of new work starts its own rounds.
+            output["_review_rounds"] = {**ctx.variables["_review_rounds"], self.step_id: 0}
+            output["_review_findings"] = {**(ctx.variables.get("_review_findings") or {}), self.step_id: []}
         target = self.table.get(envelope.status)
         if target:
             return StepResult(True, output=output, next_step=target)
@@ -822,6 +881,99 @@ class GraphNodeStep(Step):
             guidance[self.step_id] = text
         output["_graph_guidance"] = guidance
         return StepResult(True, output=output, next_step=self.step_id)
+
+    def _auto_approve(self, ctx, results) -> StepResult | None:
+        """Approve without asking when the saved approval this node relies on still holds."""
+        from orchestrator.workflows.approved_brief import skip_reason
+        if self.node.get("skippable_if") != "approved_brief":
+            return None
+        reason = skip_reason(ctx.variables, self.upstream, results)
+        if not reason:
+            return None
+        results[self.step_id] = {"status": "approved", "summary": reason, "outputs": {}, "findings": [],
+                                 "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits = dict(ctx.variables.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        approvals = list(ctx.variables.get("_auto_approvals") or []) + [
+            {"step": self.step_id, "reason": reason, "brief": ctx.variables.get("approved_brief")}]
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, "_auto_approvals": approvals,
+                                        f"{self.step_id}_summary": reason},
+                          next_step=self.table.get("approved") or "__end__")
+
+    async def _skip_without_ui(self, ctx, results) -> StepResult | None:
+        """Record a skipped result when the change has no UI files. None when it has, or when unknown."""
+        from orchestrator.workflows.capture import changed_ui_files
+        v = ctx.variables
+        files = await changed_ui_files(v.get("task_worktree") or v.get("cwd"), v.get("task_baseline"))
+        if files != []:
+            return None
+        status = next((s for s in ("done", "approved") if s in self.allowed), None)
+        if not status:
+            return None
+        note = "Skipped: the change touches no UI files."
+        results[self.step_id] = {"status": status, "summary": note,
+                                 "outputs": {key: note for key in self.node.get("outputs") or []},
+                                 "findings": [], "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits = dict(v.get("_graph_visits") or {})
+        visits[self.step_id] = visits.get(self.step_id, 0) + 1
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": note},
+                          next_step=self.table.get(status) or "__end__")
+
+    async def _review_loop(self, ctx, envelope, text: str, output: dict) -> StepResult | None:
+        """Ask the person when a review loop is not converging. None means route as usual.
+
+        That is when this reviewer reaches its round limit, returns the same blocking
+        findings several times in a row, or reports revision churn. The person can
+        allow more rounds (optionally with guidance for the author), accept the work
+        as it is, or stop."""
+        v = ctx.variables
+        label = self.node.get("label") or self.step_id
+        rounds = dict(v.get("_review_rounds") or {})
+        count = rounds.get(self.step_id, 0) + 1
+        rounds[self.step_id] = count
+        output["_review_rounds"] = rounds
+        history = dict(v.get("_review_findings") or {})
+        prints = (list(history.get(self.step_id) or []) + [findings_fingerprint(envelope.findings, envelope.summary)])[-SAME_FINDINGS_LIMIT:]
+        history[self.step_id] = prints
+        output["_review_findings"] = history
+        repeated = len(prints) == SAME_FINDINGS_LIMIT and len(set(prints)) == 1
+        churn = count >= 2 and REVISION_CHURN_MARKER.search(text or "")
+        if count < self.max_rounds and not repeated and not churn:
+            return None
+        if repeated:
+            reason = f"{label} returned the same blocking findings {SAME_FINDINGS_LIMIT} times in a row."
+        elif churn:
+            reason = f"{label} reports that each fix introduces a new blocking finding in the same area."
+        else:
+            reason = f"{label} requested changes {count} times, the limit for this review."
+        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" if isinstance(f, dict) else f"- {f}"
+                            for f in envelope.findings if f)
+        question = (f"{reason}\n\n{envelope.summary}\n{details}\n\nReply continue to allow {self.max_rounds} more "
+                    "rounds, or write guidance for the next revision. Reply approve to accept the work as it is, "
+                    "or stop to end the run here.")
+        ctx.variables.update(output)
+        await ctx.persist()
+        answer = await self._ask(ctx, [question], timeout=None)
+        reply = (answer or "").strip()
+        word = reply.lower().rstrip(".")
+        if answer is None or word in STOP_ANSWERS:
+            return StepResult(False, output={**output, "_developer_stopped": True},
+                              error=f"{label} review did not converge: {envelope.summary}")
+        # Any other answer starts a new set of rounds.
+        rounds[self.step_id] = 0
+        history[self.step_id] = []
+        if is_approval(reply):
+            results = dict(output["_graph"])
+            results[self.step_id] = {**results[self.step_id], "status": "approved",
+                                     "summary": f"Accepted by the developer after {count} review rounds. {envelope.summary}"}
+            output["_graph"] = results
+            return StepResult(True, output=output, next_step=self.table.get("approved") or "__end__")
+        target = self.table.get("changes_requested")
+        if reply and word not in CONTINUE_ANSWERS and target:
+            guidance = dict(v.get("_graph_guidance") or {})
+            guidance[target] = reply
+            output["_graph_guidance"] = guidance
+        return None
 
     async def _prepare_environment(self, ctx, summary: str, details: str, output: dict) -> StepResult:
         agent = ctx.get_agent_for_role(self.repairer)
@@ -879,6 +1031,10 @@ class GraphNodeStep(Step):
         if summaries:
             prompt += "\n\nLatest results:\n" + "\n".join(summaries)
         reviewing = "changes_requested" in self.allowed
+        if reviewing and self.node.get("skippable_if"):
+            skipped = self._auto_approve(ctx, results)
+            if skipped:
+                return skipped
         saved = ctx.variables.get('_graph_summaries') or {}
         options = [{'type': 'plan_summary', 'node': nid, 'label': saved[nid]['label'],
                     'summary': saved[nid]['summary']} for nid in self.upstream
@@ -916,6 +1072,9 @@ class GraphNodeStep(Step):
                 output[DESIGN_FILE_VARIABLE] = normalize_design_file(design[-1]["folder"])
             except ValueError as exc:
                 return StepResult(False, error=f"The approved design folder is not valid: {exc}")
+            from orchestrator.workflows.approved_brief import APPROVED_BRIEF, record
+            # A later approval marked skippable_if: approved_brief can rely on this one.
+            output[APPROVED_BRIEF] = record(output[DESIGN_FILE_VARIABLE], self.step_id)
             results[self.step_id]["outputs"] = {"design_file": output[DESIGN_FILE_VARIABLE]}
         return StepResult(True, output=output, next_step=target or "__end__")
 
@@ -1074,6 +1233,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             reviews=[] if caller else [e.source for e in graph.edges if e.relation == "review" and e.target == node.id],
             summarize=not caller and node.id in sources,
             repairer=None if caller else repairer(graph, node),
+            max_rounds=None if caller or node.kind != "agent" else review_rounds(graph, node),
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]

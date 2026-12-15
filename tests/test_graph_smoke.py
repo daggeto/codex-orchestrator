@@ -28,7 +28,8 @@ from orchestrator.workflows.feature_designed import FEATURE_DESIGNED_GRAPH
 from orchestrator.workflows.feature_graph import FEATURE_GRAPH
 from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
 from orchestrator.workflows.feedback import FEEDBACK_GRAPH
-from orchestrator.workflows.graph import WAITING_FOR_HUMAN_PHASE, compile_graph, parse_graph
+from orchestrator.workflows import approved_brief
+from orchestrator.workflows.graph import UI_ONLY_NODES, WAITING_FOR_HUMAN_PHASE, compile_graph, parse_graph
 from orchestrator.workflows.steps import Step, StepResult
 from orchestrator.workspace import WorkspaceManager
 
@@ -186,8 +187,9 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
                 graph, result, repo = await self.run_to_end(seed)
                 reached = {turn.label for turn in self.registry.turns}
                 agents = [n for n in graph.nodes if n.kind == "agent"]
-                # Every agent on the forward path ran; escalation-only nodes may not.
-                expected = {n.label or n.id for n in agents if n.id != "architect-consult"}
+                # Every agent on the forward path ran; escalation-only nodes may not, and
+                # UI-only reviews are skipped because the fake changes touch no UI files.
+                expected = {n.label or n.id for n in agents if n.id != "architect-consult" and n.id not in UI_ONLY_NODES}
                 self.assertLessEqual(expected - {"UX Advisor"}, reached)
                 humans = [n.label or n.id for n in graph.nodes if n.kind == "human"]
                 self.assertEqual(humans, [label for label in self.people.asked if label in humans])
@@ -315,6 +317,31 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, self.people.asked.count(checks))
         self.assertEqual(3, labels.count(checks))
         self.assertIn("checks", result.outputs["_environment_reports"])
+
+    async def test_review_with_the_same_findings_asks_at_round_three(self):
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        review, implement = self.labels(graph, "review", "implement")
+        same = FakeReply(status="changes_requested", findings=[{"severity": "major", "text": "Missing empty state"}])
+        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={review: [same, same, same]})
+        # Rounds one and two go back to the implementer; round three asks the person, who approves.
+        self.assertEqual(1, self.people.asked.count(review))
+        labels = [turn.label for turn in self.registry.turns]
+        self.assertEqual((3, 3), (labels.count(review), labels.count(implement)))
+        self.assertEqual("approved", result.outputs["_graph"]["review"]["status"])
+
+    async def test_approved_design_skips_plan_approval(self):
+        graph, workflow = compile_seed(FEATURE_DESIGNED_GRAPH)
+        plan, approval = self.labels(graph, "plan", "plan-approval")
+        folder = self.tmp / "approved-design"
+        folder.mkdir()
+        (folder / "BRIEF.md").write_text("Approved brief\n")
+        brief = approved_brief.record(str(folder), "design-approval")
+        repo, variables = await self.start(FEATURE_DESIGNED_GRAPH,
+                                           script={plan: [FakeReply(outputs={"design_changes": "none"})]})
+        result = await asyncio.wait_for(self.engine.run(workflow, {**variables, "approved_brief": brief}), timeout=60)
+        self.assertTrue(result.success, result.error)
+        self.assertNotIn(approval, self.people.asked)
+        self.assertEqual(["plan-approval"], [a["step"] for a in result.outputs["_auto_approvals"]])
 
 
 class OrphanedRunTests(unittest.IsolatedAsyncioTestCase):

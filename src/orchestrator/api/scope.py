@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import subprocess
 from pathlib import Path
 
 from aiohttp import web
@@ -34,7 +35,8 @@ async def presentation(orch, task, run):
         return None
     items, error = saved_proposals(run)
     variables = saved_variables(run)
-    is_scope = bool(items or error or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', ''))
+    is_scope = bool(items or error or variables.get('ux_gate_failure')
+                    or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', ''))
                     or 'exceeds the selected workflow' in str(variables.get('checkpoint_reason', '')))
     if not is_scope:
         return None
@@ -88,6 +90,27 @@ async def presentation(orch, task, run):
     }
 
 
+def _analysis(variables):
+    """The saved reason this task needed a larger workflow."""
+    gate = variables.get('ux_gate_failure') or {}
+    parts = [variables.get('feedback_plan') or variables.get('summary') or '',
+             gate.get('requirement', '') if isinstance(gate, dict) else '',
+             variables.get('checkpoint_reason') or '']
+    return '\n\n'.join(str(p).strip() for p in parts if str(p).strip())[:12000]
+
+
+def _commits(path, base, head):
+    """One line per commit the source worktree made, so the new task can reuse them."""
+    if not path or not base or not Path(path).is_dir():
+        return ''
+    try:
+        out = subprocess.run(['git', 'log', '--oneline', '--no-decorate', '-n', '50', f'{base}..{head or "HEAD"}'],
+                             cwd=path, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return out.stdout.strip() if out.returncode == 0 else ''
+
+
 async def start(request):
     # Acceptance belongs to the service even if the client disconnects.
     return await asyncio.shield(own_task(request.app, accept(request)))
@@ -135,6 +158,14 @@ async def accept(request):
                 'Follow the repository validation policy. Do not push, publish, or merge.')
     for question, answer in zip(item['required_inputs'], answers):
         prompt += '\n\n' + question + '\n' + answer.strip()
+    if item.get('full_request'):
+        variables = saved_variables(run)
+        analysis = _analysis(variables)
+        if analysis:
+            prompt += '\n\nAnalysis from the source task:\n' + analysis
+        commits = await asyncio.to_thread(_commits, view['source_path'], variables.get('task_baseline'), view['source_commit'])
+        if commits:
+            prompt += '\n\nCommits already made in the source checkout (cherry-pick or reuse them):\n' + commits
     destination = await orch.store.one(
         "SELECT w.* FROM workspaces w JOIN workspaces source ON source.repository_id=w.repository_id "
         "WHERE source.workspace_id=? AND w.kind='main'", (source['workspace_id'],))

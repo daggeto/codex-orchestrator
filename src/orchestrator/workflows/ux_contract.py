@@ -470,7 +470,13 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
             else:
                 if record['impact'] == 'material':
                     from orchestrator.workflows.scope import extract_proposals
-                    result.output['scope_suggestions'] = extract_proposals(result.output[step.output_key], ctx.variables['_ux_workflow'])
+                    # A missing task split must not hide the material impact message.
+                    result.output['scope_suggestions'] = []
+                    result.output['scope_suggestions_error'] = ''
+                    try:
+                        result.output['scope_suggestions'] = extract_proposals(result.output[step.output_key], ctx.variables['_ux_workflow'])
+                    except (ValueError, TypeError) as exc:
+                        result.output['scope_suggestions_error'] = str(exc)
                 raise ValueError('Material or unresolved UX impact requires UX planning; select ui-small or feature through scope recovery')
         else:
             require_ux_ready(ctx, kind)

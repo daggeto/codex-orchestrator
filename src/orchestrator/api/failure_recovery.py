@@ -19,6 +19,7 @@ def presentation(task, run, steps):
     current = [s for s in steps if not run or s['run_id'] == run['run_id']]
     raw = state.get('error') or task.get('phase') or 'No failure cause was recorded.'
     scope = bool(variables.get('scope_suggestions') or variables.get('scope_suggestions_error')
+                 or variables.get('ux_gate_failure')
                  or 'scope' in str(variables.get('checkpoint_reason', '')).lower()
                  or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', '')))
     category, problem, next_step = 'unknown', 'The task stopped before finishing.', 'Review the saved details and choose an available recovery action.'
