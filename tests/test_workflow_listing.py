@@ -7,6 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from builtin_graph_fixtures import migrated_workflows
 from orchestrator.api.server import create_app
+from orchestrator.events.bus import EventBus
 from orchestrator.state.store import StateStore
 from orchestrator.workflows.builtins import WORKFLOW_GROUPS
 from orchestrator.workflows.engine import Workflow
@@ -25,7 +26,7 @@ class WorkflowListingTests(unittest.IsolatedAsyncioTestCase):
             'custom-flow': Workflow(name='custom-flow'),
             'custom-group': Workflow(name='custom-group', group='My group'),
         }
-        orch = SimpleNamespace(store=self.store, workflows=self.workflows)
+        orch = SimpleNamespace(store=self.store, workflows=self.workflows, bus=EventBus())
         self.client = TestClient(TestServer(create_app(orch)))
         self.addAsyncCleanup(self.client.close)
         await self.client.start_server()

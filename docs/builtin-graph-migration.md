@@ -425,3 +425,33 @@ No tests, typecheck, lint, builds or browser checks ran. Fresh source review and
 must cover this rebased committed snapshot; earlier QA does not establish its
 acceptance. Browser acceptance and the local-run instructions above remain
 separate. No push, publication or merge was performed.
+
+
+## QA repair revision 8
+
+F1 / AC3, AC5, AC12, AC20: validation-recovery prompt coverage now obtains
+scope-options from scope_options_workflow(), its supported seed factory, rather
+than importing the removed BUILTIN_WORKFLOWS registry. The exact split-instruction
+assertions and all validation/review/revision assertions remain unchanged.
+
+F2 / AC7, AC20: the workflow-listing API fixture supplies a real EventBus for
+change-feed startup and cleanup. Production startup requirements are unchanged;
+the test still uses a real StateStore and HTTP server and checks the same metadata.
+No runtime code, workflow definitions, role configuration or UX policy changed.
+
+Environment preparation: make web-install completed successfully through npm ci
+using the existing manifest and lockfile, adding 408 packages to this checkout's
+ignored web/node_modules. @tanstack/react-query is installed. No dependency
+manifest, lockfile, global configuration or other checkout was edited. npm warned
+that esbuild/fsevents install scripts lack allowScripts approval; no approval
+settings were changed, and no build/tool execution was used to claim they work.
+
+Fresh QA must use this selected worktree and its existing .venv/bin/python, with
+the catalog's source-binding runner, and the newly prepared web/node_modules.
+The exact repository commands remain make test-python, make test, make typecheck
+and make lint-css where applicable. QA owns those executions after source review;
+loopback access is required for aiohttp tests. Previous reported results (420
+Python passes plus these two errors, CSS lint pass, and frontend missing-dependency
+blockage) are not relabeled as passing. This source stage ran only setup/help and
+read-only inspection: no tests, typecheck, lint, builds or browser checks ran.
+The manual-run instructions above and all browser acceptance gates remain pending.
