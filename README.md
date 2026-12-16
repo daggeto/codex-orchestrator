@@ -707,11 +707,12 @@ data. Orchestrator worktrees keep the native Python/Vite runner; install their
 frontend dependencies with `make web-install` first. Other repositories use
 Docker Desktop, OrbStack or Colima with the Docker Compose plugin.
 
-**Set up Docker** opens the read-only `dev-environment` agent. It reads the code
+Open the header **Assistant (⌘J)** and choose **Set up Docker** to use the read-only
+`dev-environment` agent. It reads the code
 and proposes files; nothing is written until you choose **Apply to checkout**.
 **Edit Docker setup** opens the files directly and reports Compose validation
-errors when you save. After a failed start, **Ask the agent to fix** can include
-the last instance log lines. The setup panel is also available on Orchestrator
+errors when you save. After a failed start, the Assistant offers **Ask the agent to fix** with
+the last instance log lines attached as removable context. The setup panel is also available on Orchestrator
 worktrees, whose Start action continues to use the native runner.
 
 Keep setup files in `.orch/dev/compose.yaml` and referenced Dockerfiles in the

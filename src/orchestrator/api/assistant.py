@@ -1,6 +1,8 @@
-"""Assistant panel endpoints: read-only Investigate and the workspace chat."""
+"""Assistant panel endpoints: Investigate, workspace chat and Orch Main discovery."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from aiohttp import web
 
@@ -51,7 +53,21 @@ async def workspace_turn(request):
     return await _respond(workspace_assistant.wait_turn(request.match_info["turn_id"], 25))
 
 
+async def orch_workspace(request):
+    service = request.app["orch"].feedback
+    try:
+        if service.target_cache is None:
+            await service.target_workspace()
+        record = await request.app["orch"].store.workspace_record(service.target_cache["workspace_id"])
+        if not record or record["status"] != "active" or not Path(record["path"]).is_dir():
+            return web.json_response({"workspace": None, "error": "Orch Main workspace is unavailable"})
+    except (ValueError, RuntimeError, OSError) as exc:
+        return web.json_response({"workspace": None, "error": str(exc)})
+    return web.json_response({"workspace": {**record, "available": True}})
+
+
 def register(app):
+    app.router.add_get("/api/assistant/orch-workspace", orch_workspace)
     app.router.add_post("/api/assistant/investigate", assistant)
     app.router.add_post("/api/assistant/workspace", workspace_chat)
     app.router.add_get("/api/assistant/workspace/turns/{turn_id}", workspace_turn)

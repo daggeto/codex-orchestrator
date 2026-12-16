@@ -1,3 +1,4 @@
+import { OrchGeneralChat } from '../assistant/OrchGeneralChat';
 import { AssistantPanel, AssistantToggle } from '../assistant/AssistantPanel';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -42,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
       <TerminalPanel />
     </Sheet>
+    <OrchGeneralChat />
     <AssistantPanel terminalOpen={terminals.open && terminals.tabs.length > 0} />
     <UsageWidget />
     <FeedbackWidget />

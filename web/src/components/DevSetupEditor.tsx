@@ -5,8 +5,8 @@ import type { DevSetupListing, DevSetupSaveResult } from '../types';
 import { FileCode2, Plus } from 'lucide-react';
 import { Button } from './ui/Button';
 
-export function DevSetupEditor({ base, onDirty, onChat, onSaved, running }: {
-  base: string; onDirty: (file: string | null) => void; onChat: () => void; onSaved: () => void; running: boolean;
+export function DevSetupEditor({ base, onDirty, onSaved, running }: {
+  base: string; onDirty: (file: string | null) => void; onSaved: () => void; running: boolean;
 }) {
   const listing = useResource<DevSetupListing>(base, 0);
   const [path, setPath] = useState('');
@@ -68,7 +68,7 @@ export function DevSetupEditor({ base, onDirty, onChat, onSaved, running }: {
       <span className="dev-setup-empty-icon" aria-hidden><FileCode2 size={20} /></span>
       <h3>No file selected</h3>
       <p>Pick a file above, start a compose file by hand, or let the agent draft the setup for you.</p>
-      <div className="dev-setup-empty-actions"><Button variant="primary" disabled={busy} onClick={() => void select('compose.yaml', true)}>Create compose.yaml</Button><Button onClick={onChat}>Ask the agent instead</Button></div>
+      <div className="dev-setup-empty-actions"><Button variant="primary" disabled={busy} onClick={() => void select('compose.yaml', true)}>Create compose.yaml</Button><span>Or ask the Assistant (⌘J) to prepare one.</span></div>
     </div>}
     {path && <div className="dev-setup-file">
       <div className="dev-setup-file-head"><label htmlFor="dev-setup-content"><code>{path}</code></label>{dirty && <span className="dev-setup-file-status is-changed">Unsaved</span>}

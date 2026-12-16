@@ -106,7 +106,7 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
       sandbox: next?.capabilities.sandbox_modes.includes(proposal.profile!.sandbox) ? proposal.profile!.sandbox : current.sandbox }));
   }
 
-  const assistant = useBuilderMode({ kind: 'profile', name: profile?.name, draft, onApply: applyProposal, renderPreview: proposal => proposal.profile && <ProfileSummary config={proposal.profile} />, suggestions: ['A careful code reviewer that never edits files', 'A fast implementer for small, well-scoped fixes', 'A planner that breaks a task into steps and risks'] });
+  useBuilderMode({ kind: 'profile', name: profile?.name, draft, onApply: applyProposal, renderPreview: proposal => proposal.profile && <ProfileSummary config={proposal.profile} />, suggestions: ['A careful code reviewer that never edits files', 'A fast implementer for small, well-scoped fixes', 'A planner that breaks a task into steps and risks'] });
   return <div className="profile-workspace">
   <form className="profile-editor" onSubmit={event => { event.preventDefault(); void save(); }}>
     <header className="profile-identity">
@@ -188,7 +188,6 @@ function ProfileEditor({ profile, providers, onSaved }: { profile?: AgentProfile
     </div>
     {profile && <Revisions name={profile.name} version={profile.version} />}
   </form>
-  <Button onClick={assistant.open}>Plan with assistant</Button>
   </div>;
 }
 

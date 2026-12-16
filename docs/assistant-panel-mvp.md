@@ -137,7 +137,11 @@ Manual browser acceptance:
 
 ## Revision 3: workspace chat
 
-A **Chat** button on every workspace page and every task page opens a chat that works directly in that checkout. Investigate and the builders are unchanged and stay read-only.
+The header **Assistant (⌘J)** is the only assistant trigger. It opens workspace General chat, task chat or the current builder. Failed, paused and interrupted tasks offer **Investigate this failure** inside the panel. Worktrees offer **Set up Docker** or **Ask the agent to fix**, with a removable instance-log chip. These actions remain reachable above the composer after messages exist. An action targeting a saved conversation prefills the composer instead of sending again.
+
+Role sessions offer **General chat** in the origin row. It uses the page checkout, or the Orch Main checkout on folderless pages, with the selected provider's default model and effort. **Back to** restores the role history. General sessions remember the pages where they were opened; legacy saved sessions still load. Unavailable checkouts leave the switch focusable with a visible reason. Pages without a role offer **Start general chat**.
+
+`GET /api/assistant/orch-workspace` returns `{workspace}` or `{workspace: null, error}`. It reuses feedback's cached target or `FeedbackService.target_workspace()` without changing repository resolution. Docker chat uses the existing dev-setup endpoint and explicit apply cards; **Edit Docker setup** opens the Files-only editor. Old Docker histories import once.
 
 - Endpoint `POST /api/assistant/workspace` (`src/orchestrator/workspace_assistant.py`). Body: `workspace_id`, optional `task_id` (must belong to the workspace), `messages`, `include` (`workspace`, `task`), `provider`, `model`, `effort`, optional `turn_id`.
 - The CLI runs with the checkout as its working directory. Claude gets `--permission-mode acceptEdits` and file, shell and web tools, and loads the user's normal settings and `CLAUDE.md`, so the user's own deny rules still apply. Codex runs with `--sandbox workspace-write`.

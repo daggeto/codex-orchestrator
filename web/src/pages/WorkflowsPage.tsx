@@ -318,7 +318,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
   const linkFrom = link && draft.nodes.find(node => node.id === link.from);
   const nodeCount = draft.nodes.length;
 
-  const assistant = useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: fixed ? ['Improve the workflow description', 'Adjust the step limit', 'Arrange the existing cards'] : ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
+  useBuilderMode({ kind: 'workflow', name: stored?.name, draft, onApply: applyProposal, renderPreview: proposal => <WorkflowProposal proposal={proposal} />, suggestions: fixed ? ['Improve the workflow description', 'Adjust the step limit', 'Arrange the existing cards'] : ['Plan, implement, then review until approved', 'Implement with a security advisor and a test-focused reviewer', 'Ask me clarifying questions, then build and review'], beforeClear: () => !dirty || window.confirm('Clear the chat and discard the unsaved draft in the form?'), onClear: clearDraft });
   return <div className="wf-builder">
     <header className="wf-topbar">
       <div className="wf-title">
@@ -389,7 +389,7 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
                   onPointerDown={event => startLink(event, node.id)} onPointerMove={event => { if (link) setLink({ ...link, to: local(event) }); }} onPointerUp={endLink} />}
               </div>;
             })}
-            {nodeCount === 0 && <div className="wf-canvas-empty"><Sparkles size={22} aria-hidden /><p>Empty canvas. Add an agent from the toolbar, double-click here, or ask the assistant below to draft the whole flow.</p></div>}
+            {nodeCount === 0 && <div className="wf-canvas-empty"><Sparkles size={22} aria-hidden /><p>Empty canvas. Add an agent from the toolbar, double-click here, or ask the Assistant (⌘J) to draft the whole flow.</p></div>}
           </div>
         </div>
       </div>
@@ -415,7 +415,6 @@ function WorkflowEditor({ stored, profiles, providers, meta, onSaved, onProfiles
       </aside>
     </div>
 
-    <Button onClick={assistant.open}>Plan with assistant</Button>
 
     {previews && <section aria-label="Prompt preview" className="wf-previews"><h2>Prompt preview</h2><p className="workflow-hint">The first message each agent receives, with sample values. No agents are started.</p>
       {previews.map(item => <Disclosure key={item.node} title={`${labelOf(item.node)} · ${item.profile || 'you'}${item.fallback ? ` (fallback ${describeFallback(item.fallback, providers)})` : ''} · ${Object.entries(item.routes).map(([status, target]) => `${statusLabels[status] || status} → ${labelOf(target)}`).join(', ') || 'ends the workflow'}`}>

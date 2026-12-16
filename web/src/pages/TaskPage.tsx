@@ -1,5 +1,5 @@
-import { InvestigateButton } from '../assistant/InvestigateButton';
-import { WorkspaceChatButton } from '../assistant/WorkspaceChatButton';
+import { useInvestigateMode } from '../assistant/useInvestigateMode';
+import { useGeneralChat, useTaskChat } from '../assistant/useWorkspaceChat';
 import { ClaudeDesignStatus, designReviewOption } from '../components/ClaudeDesign';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -63,13 +63,16 @@ function TaskContent({ taskId }: { taskId: string }) {
   }, [data]);
   useEffect(() => { try { sessionStorage.setItem(envelopeKey, JSON.stringify(retained)); } catch { setEnvelopeDurable(false); } }, [envelopeKey, retained]);
 
+  const workspace = navigation.data?.workspaces.find(item => item.workspace_id === data?.task.workspace_id);
+  useTaskChat(workspace, data?.task);
+  useInvestigateMode(data, workspace);
+  useGeneralChat(workspace);
   if (!data) return <ResourceState error={!!error}>{missing ? 'Task not found.' : error || 'Loading task…'}{error && <Button onClick={refresh}>Retry task</Button>}</ResourceState>;
   const { task, agents, workflow, steps, pending_input } = data;
   const variables = workflow?.state?.final_variables ?? workflow?.state?.variables;
   const report = variables && typeof variables === 'object' && 'summary' in variables
     && typeof variables.summary === 'string' ? variables.summary : '';
   const closed = ['completed','cancelled','failed'].includes(task.status);
-  const workspace = navigation.data?.workspaces.find(item => item.workspace_id === task.workspace_id);
   const busy = ['queued','waiting_input'].includes(task.status) || task.phase === 'Agent running' || task.phase === 'Starting agents';
   const progress = data.workflow_progress;
   const currentAgents = progress ? agents.filter(agent => progress.agent_ids.includes(agent.agent_id)) : agents;
@@ -103,8 +106,6 @@ function TaskContent({ taskId }: { taskId: string }) {
       {obligation.primary && !(obligation.primary.targetId === 'continue-run' && !showScope && canContinue) && <Button variant="primary" disabled={!!error || !!pending} onClick={() => obligation.primary!.action === 'restore' ? void action('archive', { archived: false }) : focusTarget(obligation.primary!.targetId)}>{obligation.primary.label}</Button>}
       {task.kind === 'agent' && (!closed || task.status === 'cancelled') && <Button disabled={!!error || busy || !!pending} onClick={() => void action('complete')}>{pending === 'complete' ? 'Completing…' : 'Mark complete'}</Button>}
       {closed && obligation.primary?.action !== 'restore' && <Button disabled={!!error || !!pending} onClick={() => void action('archive', { archived: !task.archived_at })}>{pending === 'archive' ? 'Saving…' : task.archived_at ? 'Restore task' : 'Archive task'}</Button>}
-      <InvestigateButton data={data} workspace={workspace} />
-      <WorkspaceChatButton workspace={workspace} task={task} />
       <OpenTerminalButton workspaceId={task.workspace_id} title={task.title.length > 40 ? `${task.title.slice(0, 39)}…` : task.title}
         disabled={workspace?.available === false || ['archiving', 'archived'].includes(workspace?.status || '')} />
       {!closed && <Button className="task-cancel" variant="danger" disabled={!!error || !!pending} title="Stops execution. You can archive the task afterwards." onClick={() => void action('cancel')}>{pending === 'cancel' ? 'Cancelling…' : 'Cancel execution'}</Button>}
@@ -152,7 +153,7 @@ function TaskContent({ taskId }: { taskId: string }) {
     </section>
     {closed && workspace?.kind === 'worktree' && <section className="task-worktree"><h2>Test or merge worktree</h2>
     {closed && workspace?.kind === 'worktree' && workspace.status !== 'archived' && <WorktreeInstance
-      key={`instance:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}
+      key={`instance:${workspace.workspace_id}`} workspace={workspace}
       disabled={!!error || !!navigation.error || workspace.status !== 'active'} />}
     {closed && workspace?.kind === 'worktree' && <MergeAndArchive key={`merge:${workspace.workspace_id}`} workspaceId={workspace.workspace_id}
       disabled={!!error || !!navigation.error || !!pending} />}

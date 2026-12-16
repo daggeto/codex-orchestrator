@@ -1,9 +1,10 @@
+import { useDevSetupMode } from '../assistant/useDevSetupMode';
 import { useState } from 'react';
 import { get, post, send } from '../api';
 import { useResource } from '../useResource';
 import { Button } from './ui/Button';
 
-import type { InstanceStatus as Instance } from '../types';
+import type { InstanceStatus as Instance, WorkspaceRecord } from '../types';
 import { Notice } from './ui/Notice';
 import { DevSetupSheet } from './DevSetupSheet';
 import { Disclosure } from './ui/Disclosure';
@@ -23,21 +24,16 @@ function errorText(reason: unknown, stop: boolean): string {
   return stop ? "Couldn't stop the test instance." : "Couldn't start the test instance.";
 }
 
-export function WorktreeInstance({ workspaceId, disabled, resource: supplied, onOpenSetup }: { workspaceId: string; disabled: boolean; resource?: ReturnType<typeof useWorktreeInstance>; onOpenSetup?: (view: 'chat' | 'files', options?: {includeLog?: boolean}) => void }) {
+export function WorktreeInstance({ workspace, disabled, resource: supplied, onOpenEditor }: { workspace: WorkspaceRecord; disabled: boolean; resource?: ReturnType<typeof useWorktreeInstance>; onOpenEditor?: () => void }) {
+  const workspaceId = workspace.workspace_id;
   const path = `/api/workspaces/${encodeURIComponent(workspaceId)}/instance`;
   const fallback = useWorktreeInstance(workspaceId, !supplied);
   const resource = supplied || fallback;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [localSetup, setLocalSetup] = useState<{view: 'chat' | 'files'; includeLog?: boolean; checkout: string} | null>(null);
-  function openSetup(view: 'chat' | 'files', options?: {includeLog?: boolean}) {
-    if (onOpenSetup) { onOpenSetup(view, options); return; }
-    // The completed-task page also embeds these controls.
-    void get<{workspace: {path: string}}>(`/api/workspaces/${encodeURIComponent(workspaceId)}`)
-      .then(result => setLocalSetup({view, ...options, checkout: result.workspace.path}))
-      .catch(reason => setError(String(reason)));
-  }
-  const setupPanel = localSetup && <DevSetupSheet workspaceId={workspaceId} checkout={localSetup.checkout} initialView={localSetup.view} includeLog={localSetup.includeLog} running={resource.data?.state === 'running'} onClose={() => setLocalSetup(null)} onSaved={resource.refresh} />;
+  const [localSetup, setLocalSetup] = useState(false);
+  const openEditor = onOpenEditor || (() => setLocalSetup(true));
+  const setupPanel = localSetup && <DevSetupSheet workspaceId={workspaceId} checkout={workspace.path} running={resource.data?.state === 'running'} onClose={() => setLocalSetup(false)} onSaved={resource.refresh} />;
   async function act(stop: boolean) {
     setBusy(true);
     setError('');
@@ -51,6 +47,7 @@ export function WorktreeInstance({ workspaceId, disabled, resource: supplied, on
   }
   const view = instanceView(resource.data, resource);
   const status = resource.data;
+  useDevSetupMode({ workspace, state: view.state, logPath: status?.log_path, disabled, onApplied: resource.refresh, openEditor });
   async function checkAgain() {
     setBusy(true); setError('');
     try { await get(path + '?refresh=1'); } catch (reason) { setError(String(reason)); }
@@ -64,10 +61,9 @@ export function WorktreeInstance({ workspaceId, disabled, resource: supplied, on
     <p className="muted">Each start builds fresh containers and volumes. Stopping removes them.</p>
     {(error || resource.error || view.notice) ? <Notice key={`${view.state}:${status?.failure?.kind || ''}`} tone="danger" title={error || resource.error || view.notice}>
       {view.state === 'unavailable' && <p>Start Docker Desktop, OrbStack or Colima, then check again. {status?.docker?.reason}</p>}
-    </Notice> : <p>{view.copy}</p>}
+    </Notice> : <p>{view.state === 'missing' ? 'No Docker setup. Ask the Assistant (⌘J) to prepare one, or create .orch/dev/compose.yaml in the editor.' : view.copy}</p>}
     {view.state === 'invalid' && <pre>{status?.setup?.reason}</pre>}
     {view.state === 'unavailable' && <Button disabled={busy} onClick={() => void checkAgain()}>{busy ? 'Checking…' : 'Check again'}</Button>}
-    {['missing', 'invalid'].includes(view.state) && <Button disabled={disabled} onClick={() => openSetup('chat')}>Set up Docker</Button>}
     {view.state === 'running' && status?.url && <p><a href={status.url} target="_blank" rel="noreferrer">Open test app ↗</a></p>}
     {(view.state === 'ready' || failed && status?.failure?.kind !== 'cleanup') && <Button disabled={busy || disabled || !!resource.error} onClick={() => void act(false)}>Start test instance</Button>}
     {(active || failed && status?.failure?.kind === 'cleanup') && <Button disabled={busy} onClick={() => void act(true)}>{busy ? 'Please wait…' : status?.failure?.kind === 'cleanup' ? 'Remove containers' : 'Stop test instance'}</Button>}
@@ -75,9 +71,8 @@ export function WorktreeInstance({ workspaceId, disabled, resource: supplied, on
     {failed && <>
       <p>Log: <code>{status?.log_path}</code></p>
       <Disclosure title="Show last log lines"><pre>{status?.failure?.log_tail}</pre></Disclosure>
-      <Button disabled={disabled} onClick={() => openSetup('chat', {includeLog: true})}>Ask the agent to fix</Button>
     </>}
-    {view.state !== 'loading' && <Button variant="ghost" disabled={disabled} onClick={() => openSetup('files')}>Edit Docker setup</Button>}
+    {view.state !== 'loading' && <Button variant="ghost" disabled={disabled} onClick={openEditor}>Edit Docker setup</Button>}
   </div>;
 }
 

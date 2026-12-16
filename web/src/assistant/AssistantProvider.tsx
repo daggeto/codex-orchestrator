@@ -1,15 +1,15 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode, MutableRefObject } from 'react';
-import type { BuilderMessage, BuilderProposal } from '../types';
-import type { ActionCard, AgentTurn, AssistantMode, AssistantSession, ModelChoice } from './types';
+import type { BuilderMessage, BuilderProposal, DevSetupMessage } from '../types';
+import type { ActionCard, AgentTurn, AssistantMode, AssistantSession, DevSetupCardPayload, ModelChoice } from './types';
 import { prune, readJson, reconcile, removeStored, STORAGE_KEY, writeJson } from './storage';
 import { request } from './agents';
 import { useLocation } from 'react-router';
-import { pageSessionKey, panelOnPage } from './navigation';
-interface State { open: boolean; activeKey: string | null; sessions: Record<string, AssistantSession> }
+import { pageSessionKey, panelOnPage, samePath } from './navigation';
+interface State { back?: { key: string; path: string } | null; open: boolean; activeKey: string | null; sessions: Record<string, AssistantSession> }
 interface API {
   state: State; activeKey: string | null; registry: MutableRefObject<Map<string, AssistantMode>>; retained: MutableRefObject<Map<string, AssistantMode>>; opener: MutableRefObject<HTMLElement | null>;
-  register(mode: AssistantMode): () => void; open(key?: string): void; close(): void; toggle(): void;
+  register(mode: AssistantMode): () => void; open(key?: string, options?: { include?: string[]; prompt?: string }): AssistantSession | undefined; openGeneral(key: string): void; close(): void; toggle(): void;
   renameSession(from: string, to: string): void; removeSession(key: string): void;
   update(key: string, fn: (s: AssistantSession) => AssistantSession): void;
   send(key: string, text?: string): Promise<void>; compact(key: string): Promise<void>; execute(key: string, card: ActionCard): Promise<void>; clear(key: string): void;
@@ -55,7 +55,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     if (messages.at(-1)?.role !== 'user') return;
     const turnId = crypto.randomUUID();
     update(key, s => ({ ...s, messages: messages.slice(-100), error: undefined, pendingTurn: mode.agent.resume ? turnId : undefined }));
-    await runTurn(key, signal => mode.agent.send({ messages, include: session.include, findings: session.findings, choice, turnId }, signal));
+    await runTurn(key, signal => mode.agent.send({ messages, include: session.include, findings: session.findings, choice: mode.defaultModel ? { ...choice, model: '', effort: '' } : choice, turnId }, signal));
   }
   /** Reattach to a turn the server kept running while the page reloaded. */
   function resume(key: string) {
@@ -86,7 +86,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const controller = new AbortController(); turnTargets.current.set(controller, key); flights.current.set(key, controller); setBusy([...flights.current.keys()]);
     const target = () => turnTargets.current.get(controller) || key;
     try {
-      const turn = await mode.agent.send({ messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', content: COMPACT_PROMPT }], include: session.include, findings: session.findings, choice, turnId: crypto.randomUUID() }, controller.signal);
+      const turn = await mode.agent.send({ messages: [...session.messages, { id: crypto.randomUUID(), role: 'user', content: COMPACT_PROMPT }], include: session.include, findings: session.findings, choice: mode.defaultModel ? { ...choice, model: '', effort: '' } : choice, turnId: crypto.randomUUID() }, controller.signal);
       if (flights.current.get(target()) !== controller) return;
       const id = crypto.randomUUID();
       update(target(), s => ({ ...s, error: undefined, messages: [{ id, role: 'assistant', content: `**Earlier conversation (compacted)**\n\n${turn.reply}` }],
@@ -95,10 +95,10 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     } catch (reason) { if (flights.current.get(target()) === controller) update(target(), s => ({ ...s, error: `compacting failed: ${reason instanceof Error ? reason.message : String(reason)}` })); }
     finally { if (flights.current.get(target()) === controller) { flights.current.delete(target()); setBusy([...flights.current.keys()]); } turnTargets.current.delete(controller); }
   }
-  function open(key?: string) {
+  function open(key?: string, options?: { include?: string[]; prompt?: string }) {
     if (!current.current.open || (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.assistant-panel-body'))) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     key ||= pageSessionKey(pathname, current.current.activeKey, current.current.sessions, registry.current.values());
-    const mode = key ? registry.current.get(key) : undefined;
+    const mode = key ? registry.current.get(key) || retained.current.get(key) : undefined;
     if (key && mode && !current.current.sessions[key]) {
       const legacyKey = `builder-chat:${key}`;
       const legacyRaw = /^(workflow|profile):/.test(key) ? readJson<BuilderMessage[]>(() => localStorage, legacyKey) || readJson<BuilderMessage[]>(() => sessionStorage, legacyKey) || [] : [];
@@ -109,10 +109,39 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       let messageIndex = 0;
       legacy.forEach((m, i) => { if (m.error) return; const message = imported[messageIndex++]; if (m.proposal) importedCards.push({ id: crypto.randomUUID(), kind: 'apply-proposal', title: 'Imported proposal', effect: 'Updates the form. Review it before saving.', primary: 'Apply to form', afterMessageId: message.id, status: m.applied ? 'finished' : i === lastProposal ? 'waiting' : 'superseded', payload: { proposal: m.proposal, problems: m.problems }, ...(m.applied ? { result: { text: 'Applied to the form. Review it, then save.' } } : {}) }); });
       const session: AssistantSession = { key, title: mode.title, origin: mode.origin, context: mode.context, include: mode.context.map(c => c.id), messages: imported.slice(-100), cards: importedCards, findings: '', findingsEnabled: mode.findings, updatedAt: Date.now() };
-      change(s => ({ ...s, sessions: { ...s.sessions, [key!]: session } })); removeStored(legacyKey);
+      if (key.startsWith('dev-setup:')) {
+        const raw = readJson<DevSetupMessage[]>(() => localStorage, key);
+        const legacyDocker = Array.isArray(raw) ? raw.filter(m => !m.error) : [];
+        session.messages = legacyDocker.map(m => ({ id: crypto.randomUUID(), role: m.role, content: m.content }));
+        const last = legacyDocker.reduce((found, m, i) => m.files?.length ? i : found, -1);
+        session.cards = legacyDocker.flatMap((m, i): ActionCard[] => m.files?.length ? [{
+          id: crypto.randomUUID(), kind: 'apply-dev-setup', title: 'Proposed Docker setup', effect: `${m.files.length} file(s) in .orch/dev. Nothing is written until you apply.`, primary: 'Apply to checkout', afterMessageId: session.messages[i].id,
+          status: m.applied ? 'finished' : i === last && !m.problems?.length ? 'waiting' : 'superseded',
+          payload: { files: m.files, problems: m.problems || [], warnings: m.warnings || [] },
+          ...(m.applied ? { result: { text: 'Applied. Start the test instance to try it.' } } : {}),
+        }] : []);
+        session.messages = session.messages.slice(-100);
+      }
+      change(s => ({ ...s, sessions: { ...s.sessions, [key!]: session } }));
+      removeStored(legacyKey);
+      if (key.startsWith('dev-setup:')) removeStored(key);
     }
+    if (key && mode) update(key, session => ({ ...session,
+      ...(options?.include ? { context: mode.context, include: options.include.filter(id => mode.context.some(c => c.id === id)) } : {}),
+      ...(!samePath(session.origin.path, pathname) ? { pages: [...(session.pages || []).filter(p => !samePath(p, pathname)), pathname].slice(-10) } : {}),
+    }));
+    if (current.current.open && current.current.activeKey !== key && mode) announce({ key: key!, text: `Switched to ${mode.title}.` });
     change(s => ({ ...s, open: true, activeKey: key || null }));
-    if (key && mode?.autoStart && !current.current.sessions[key]?.messages.length) void send(key, mode.autoStart);
+    const opened = key ? current.current.sessions[key] : undefined;
+    const start = options?.prompt ?? mode?.autoStart;
+    if (key && start && !opened?.messages.length) void send(key, start);
+    return opened;
+  }
+  function openGeneral(key: string) {
+    const activeKey = current.current.activeKey;
+    const mode = activeKey ? registry.current.get(activeKey) || retained.current.get(activeKey) : undefined;
+    if (activeKey && mode && !mode.general) change(s => ({ ...s, back: { key: activeKey, path: pathname } }));
+    open(key);
   }
   function close() { change(s => ({ ...s, open: false })); const target = opener.current; (target?.isConnected ? target : document.getElementById('page-content'))?.focus(); }
   function toggle() { if (current.current.open) close(); else open(); }
@@ -121,8 +150,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   async function execute(key: string, proposed: ActionCard) {
     const card = current.current.sessions[key]?.cards.find(c => c.id === proposed.id);
     if (!card || !['waiting', 'failed'].includes(card.status) || locks.current.has(card.id)) return;
-    const action = registry.current.get(key)?.pageActions?.['apply-proposal'];
-    if (card.kind === 'apply-proposal' && !action) return;
+    const actions = registry.current.get(key)?.pageActions;
+    if (card.kind !== 'start-task' && !actions?.[card.kind]) return;
     locks.current.add(card.id);
     const patch = (value: Partial<ActionCard>) => update(Object.values(current.current.sessions).find(s => s.cards.some(c => c.id === card.id))?.key || key, s => ({ ...s, cards: s.cards.map(c => c.id === card.id ? { ...c, ...value } : c) }));
     patch({ status: 'running', error: undefined });
@@ -130,16 +159,19 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       if (card.kind === 'start-task') {
         const result = await request<{ task_id: string }>('/api/tasks', { ...(card.payload as object), idempotency_key: card.idempotencyKey }, new AbortController().signal);
         patch({ status: 'finished', result: { text: 'Task started.', href: `/tasks/${encodeURIComponent(result.task_id)}`, linkLabel: `View Task #${result.task_id.slice(-6)}` } });
+      } else if (card.kind === 'apply-dev-setup') {
+        const result = await actions!['apply-dev-setup']!(card.payload as DevSetupCardPayload);
+        patch(result === false ? { status: 'waiting' } : { status: 'finished', result });
       } else {
-        await action!((card.payload as { proposal: BuilderProposal }).proposal);
+        await actions!['apply-proposal']!((card.payload as { proposal: BuilderProposal }).proposal);
         patch({ status: 'finished', result: { text: 'Applied to the form. Review it, then save.' } });
       }
     } catch (reason) { patch({ status: 'failed', error: reason instanceof Error ? reason.message : String(reason) }); }
     finally { locks.current.delete(card.id); }
   }
   const visibleState = panelOnPage(pathname, state.activeKey, state.sessions) ? state : { ...state, open: false };
-  const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, close, toggle, send, compact, execute,
-    register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); resume(mode.key); return () => { registry.current.delete(mode.key); }; },
+  const value: API = { state: visibleState, activeKey: state.activeKey, registry, retained, opener, busy, choice, setChoice, announcement: visibleState.open && announcement.key === state.activeKey ? announcement.text : '', update, open, openGeneral, close, toggle, send, compact, execute,
+    register(mode) { registry.current.set(mode.key, mode); retained.current.set(mode.key, mode); resume(mode.key); setState(s => ({ ...s })); return () => { registry.current.delete(mode.key); setState(s => ({ ...s })); }; },
     renameSession(from, to) { const flight = flights.current.get(from); if (flight) { flights.current.delete(from); flights.current.set(to, flight); turnTargets.current.set(flight, to); setBusy([...flights.current.keys()]); } change(s => { const old = s.sessions[from]; if (!old) return s; const sessions = { ...s.sessions, [to]: { ...old, key: to, origin: { ...old.origin, path: old.origin.path.replace(/\/new$/, `/${to.split(':').slice(1).join(':')}`) } } }; delete sessions[from]; return { ...s, sessions, activeKey: s.activeKey === from ? to : s.activeKey }; }); },
     removeSession(key) { flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); change(s => { const sessions = { ...s.sessions }; delete sessions[key]; return { ...s, sessions, activeKey: s.activeKey === key ? null : s.activeKey }; }); },
     clear(key) { const mode = registry.current.get(key) || retained.current.get(key); if (mode?.beforeClear && !mode.beforeClear()) return; flights.current.get(key)?.abort(); flights.current.delete(key); setBusy([...flights.current.keys()]); removeStored(`assistant-draft:${key}`); update(key, s => ({ ...s, clearVersion: (s.clearVersion || 0) + 1, messages: [], cards: [], findings: '', error: undefined, pendingTurn: undefined, unseen: false })); mode?.onClear?.(); }

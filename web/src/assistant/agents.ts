@@ -1,5 +1,5 @@
 import type { AgentAdapter, ActionCard, AgentTurn } from './types';
-import type { BuilderReply } from '../types';
+import type { BuilderReply, DevSetupReply } from '../types';
 export async function request<T>(path: string, body: unknown, signal: AbortSignal, timeoutMs = 300000): Promise<T> {
   const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
   const result = await response.json();
@@ -37,4 +37,12 @@ export function workspaceAgent(workspaceId: string, taskId?: string): AgentAdapt
       }
     },
   };
+}
+
+export function devSetupAgent(workspaceId: string): AgentAdapter {
+  return { async send({ messages, include }, signal) {
+    const result = await request<DevSetupReply>(`/api/workspaces/${encodeURIComponent(workspaceId)}/dev-setup/chat`, { messages: messages.map(({ role, content }) => ({ role, content })), include_log: include.includes('log') }, signal);
+    const cards: ActionCard[] = result.files?.length ? [{ id: crypto.randomUUID(), kind: 'apply-dev-setup', title: 'Proposed Docker setup', effect: `${result.files.length} file(s) in .orch/dev. Nothing is written until you apply.`, primary: 'Apply to checkout', afterMessageId: '', status: 'waiting', payload: { files: result.files, problems: result.problems, warnings: result.warnings } }] : [];
+    return { reply: !cards.length && result.problems?.length ? `${result.reply}\n\n${result.problems.map(p => `- ${p.path} ${p.message}`).join('\n')}` : result.reply, cards };
+  } };
 }

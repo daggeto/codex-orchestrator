@@ -292,5 +292,5 @@ export interface InstanceStatus {
 export interface DevSetupListing { root: string; files: { path: string; size: number }[]; setup: DevSetupState }
 export interface DevSetupFile { path: string; content: string; exists?: boolean; changed?: boolean }
 export interface DevSetupSaveResult { saved: boolean; validation: { ok: boolean; errors: string; unavailable: boolean } | null }
-export interface DevSetupChatReply { reply: string; files?: DevSetupFile[]; problems: { path: string; message: string }[]; warnings: string[]; log_included: boolean }
+export interface DevSetupReply { reply: string; files?: DevSetupFile[]; problems: { path: string; message: string }[]; warnings: string[]; log_included: boolean }
 export interface DevSetupMessage { role: 'user' | 'assistant'; content: string; files?: DevSetupFile[]; problems?: { path: string; message: string }[]; warnings?: string[]; applied?: boolean; error?: boolean; logIncluded?: boolean }

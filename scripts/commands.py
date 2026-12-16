@@ -67,7 +67,7 @@ COMMANDS = (
             "The top-right menu holds backend Stop/Start and Restart, the theme toggle, and, on a worktree or its task page, Open worktree in iTerm2 (macOS only; macOS may ask to allow automation the first time). "
             "Start test instance builds the active worktree's .orch/dev/compose.yaml with Docker Desktop, OrbStack or Colima and the Compose plugin, "
             "including Orchestrator worktrees, so no host-side dependency install is needed. "
-            "Set up Docker opens the read-only dev-environment agent; it proposes files for explicit Apply. Edit Docker setup opens the checkout-local file editor. "
+            "The header Assistant (⌘J) offers Set up Docker through the read-only dev-environment agent; it proposes files for explicit Apply. After a failed instance, Ask the agent to fix attaches the log. Edit Docker setup opens the checkout-local file editor. "
             "Use build context ../.. and Dockerfiles under .orch/dev; published TCP container ports each get a reserved host port on 127.0.0.1. Fixed host ports are ignored. "
             "Use orch.open=true to choose the primary service and orch.health for its readiness path (default /); omit container_name and external volumes/networks. "
             "Every Docker start removes old containers and volumes, then builds fresh ones; Stop and server shutdown run down -v --remove-orphans and free reserved ports after successful cleanup. "
