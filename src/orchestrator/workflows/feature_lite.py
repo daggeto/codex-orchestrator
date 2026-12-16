@@ -134,3 +134,8 @@ FEATURE_LITE_GRAPH = {
 from orchestrator.workflows.capture import insert_capture  # noqa: E402
 
 insert_capture(FEATURE_LITE_GRAPH, 'advisory-review', 'acceptance')
+
+# UX, screenshot and escalation steps a task can skip through its lanes (workflows/lanes.py).
+from orchestrator.workflows.lanes import apply_conditions  # noqa: E402
+
+apply_conditions('feature-lite', FEATURE_LITE_GRAPH)

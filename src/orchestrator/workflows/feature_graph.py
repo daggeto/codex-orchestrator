@@ -216,3 +216,8 @@ next(n for n in FEATURE_GRAPH['nodes'] if n['id'] == 'capture')['instructions'] 
 from orchestrator.workflows.baseline import adopt as _adopt_baseline  # noqa: E402
 
 _adopt_baseline('feature', FEATURE_GRAPH)
+
+# UX, screenshot and escalation steps a task can skip through its lanes (workflows/lanes.py).
+from orchestrator.workflows.lanes import apply_conditions  # noqa: E402
+
+apply_conditions('feature', FEATURE_GRAPH)

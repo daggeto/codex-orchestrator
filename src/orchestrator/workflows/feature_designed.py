@@ -59,3 +59,8 @@ FEATURE_DESIGNED_GRAPH = _graph()
 from orchestrator.workflows.approved_brief import adopt  # noqa: E402
 
 adopt(FEATURE_DESIGNED_WORKFLOW, FEATURE_DESIGNED_GRAPH)
+
+# UX, screenshot and escalation steps a task can skip through its lanes (workflows/lanes.py).
+from orchestrator.workflows.lanes import apply_conditions  # noqa: E402
+
+apply_conditions(FEATURE_DESIGNED_WORKFLOW, FEATURE_DESIGNED_GRAPH)

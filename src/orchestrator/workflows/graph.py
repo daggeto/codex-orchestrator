@@ -92,8 +92,6 @@ ENVIRONMENT_PREP = (
     'command environment QA should use, and any blocker you could not resolve, such as missing credentials.'
 )
 STOP_ANSWERS = {"stop", "cancel", "end", "abort"}
-# Agent nodes that only judge interface work; they are skipped when the task diff touches no UI files.
-UI_ONLY_NODES = {"ux-review"}
 CONTINUE_ANSWERS = {"retry", "continue"}
 # Requested-changes rounds a reviewer gets before the person is asked, and how
 # many times in a row the same blocking findings may come back.
@@ -165,6 +163,8 @@ class Node:
     fresh_thread: bool = False
     # Human nodes: a run condition that approves this node on its own ("approved_brief").
     skippable_if: str | None = None
+    # Agent and capture nodes: a lane condition this node needs ("ui" or "standard", workflows/lanes.py).
+    run_if: str | None = None
     step: str | None = None
     config: dict = field(default_factory=dict)
 
@@ -204,7 +204,7 @@ class GraphDef:
                        if not (k in {"step", "config"} and n.kind != "step")
                        and not (k == "fallback" and v == INHERIT)
                        and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)
-                       and not (k == "skippable_if" and v is None)}
+                       and not (k in {"skippable_if", "run_if"} and v is None)}
                       for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
                        "condition": e.condition, "note": e.note,
@@ -239,6 +239,8 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             errors.append({"path": f"{path}.effort", "message": "must be a string or null"})
         if raw.get("skippable_if") is not None and not isinstance(raw["skippable_if"], str):
             errors.append({"path": f"{path}.skippable_if", "message": "must be a string or null"})
+        if raw.get("run_if") is not None and not isinstance(raw["run_if"], str):
+            errors.append({"path": f"{path}.run_if", "message": "must be a string or null"})
         if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
             errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
         if raw.get("kind") == "step" and not isinstance(raw.get("config"), dict):
@@ -254,6 +256,7 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             effort=raw["effort"] if isinstance(raw.get("effort"), str) and raw["effort"] else None,
             fresh_thread=raw.get("fresh_thread") is True,
             skippable_if=raw["skippable_if"] if isinstance(raw.get("skippable_if"), str) and raw["skippable_if"] else None,
+            run_if=raw["run_if"] if isinstance(raw.get("run_if"), str) and raw["run_if"] else None,
             step=raw.get("step"), config=raw.get("config") if isinstance(raw.get("config"), dict) else {},
         ))
     edges = []
@@ -435,6 +438,16 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
                 add(f"{path}.skippable_if", f"must be one of {', '.join(sorted(SKIP_CONDITIONS))}")
             elif node.kind != "human":
                 add(f"{path}.skippable_if", "only a person's approval can be skipped")
+        if node.run_if is not None:
+            from orchestrator.workflows.lanes import RUN_CONDITIONS
+            if node.run_if not in RUN_CONDITIONS:
+                add(f"{path}.run_if", f"must be one of {', '.join(RUN_CONDITIONS)}")
+            elif node.kind not in {"agent", "capture"}:
+                add(f"{path}.run_if", "only agent and screenshot steps can be skipped by lanes")
+            elif any(e.relation == "review" and e.target == node.id for e in graph.edges):
+                add(f"{path}.run_if", "reviews and approvals always run")
+            elif node.kind == "agent" and node.profile == "qa":
+                add(f"{path}.run_if", "automated checks always run")
         if node.kind == "agent":
             if not node.profile:
                 add(f"{path}.profile", "choose an agent profile")
@@ -648,6 +661,7 @@ class GraphNodeStep(Step):
     def __init__(self, step_id: str, *, graph: str, node: dict[str, Any], allowed: list[str],
                  table: dict[str, str], upstream: list[str], relations: list[str],
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
+                 lane_nodes: list[dict[str, Any]] | None = None,
                  reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None,
                  repairer: str | None = None, max_rounds: int | None = None, **kwargs):
         super().__init__(step_id, **kwargs)
@@ -663,6 +677,8 @@ class GraphNodeStep(Step):
         self.relations = relations
         self.sub_steps = advisors or []
         self.caller = caller
+        # Human nodes: every node with a lane condition, to list the ones this task skips.
+        self.lane_nodes = lane_nodes or []
         # Node ids whose results this node reviews; recovery uses it as the fresh-review route.
         self.reviews = reviews or []
         self.author, self.context_nodes = author, context_nodes or []
@@ -722,13 +738,13 @@ class GraphNodeStep(Step):
         if self.node.get("kind") == "design":
             from orchestrator.workflows.claude_design import run_design_node
             return await run_design_node(self, ctx, results)
+        if self.node.get("run_if"):
+            skipped = await self._skip_by_lane(ctx, results)
+            if skipped:
+                return skipped
         if self.node.get("kind") == "capture":
             from orchestrator.workflows.capture import run_capture_node
             return await run_capture_node(self, ctx, results)
-        if self.step_id in UI_ONLY_NODES and not self.caller:
-            skipped = await self._skip_without_ui(ctx, results)
-            if skipped:
-                return skipped
         agent = ctx.get_agent_for_role(self.role)
         if not agent:
             return StepResult(False, error=f"No running agent for profile '{self.role}'")
@@ -976,24 +992,31 @@ class GraphNodeStep(Step):
                                         f"{self.step_id}_summary": reason},
                           next_step=self.table.get("approved") or "__end__")
 
-    async def _skip_without_ui(self, ctx, results) -> StepResult | None:
-        """Record a skipped result when the change has no UI files. None when it has, or when unknown."""
-        from orchestrator.workflows.capture import changed_ui_files
+    async def _skip_by_lane(self, ctx, results) -> StepResult | None:
+        """Record a skipped result when the task's lanes rule this node out. None when it runs."""
+        from orchestrator.workflows.lanes import SKIPS, skip_reason
         v = ctx.variables
-        files = await changed_ui_files(v.get("task_worktree") or v.get("cwd"), v.get("task_baseline"))
-        if files != []:
+        reason = await skip_reason(self.node.get("run_if"), v)
+        if not reason:
             return None
         status = next((s for s in ("done", "approved") if s in self.allowed), None)
         if not status:
             return None
-        note = "Skipped: the change touches no UI files."
-        results[self.step_id] = {"status": status, "summary": note,
-                                 "outputs": {key: note for key in self.node.get("outputs") or []},
-                                 "findings": [], "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        note = f"Skipped: {reason}."
+        result = {"status": status, "summary": note,
+                  "outputs": {key: note for key in self.node.get("outputs") or []},
+                  "findings": [], "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        if self.node.get("kind") == "capture":
+            result["outputs"] = {"screenshots": "Screenshots skipped: " + reason + "."}
+            result["artifacts"] = {"capture": {"status": "skipped", "reason": reason + ".",
+                                               "screenshots": [], "accessibility": []}}
+        results[self.step_id] = result
         visits = dict(v.get("_graph_visits") or {})
         visits[self.step_id] = visits.get(self.step_id, 0) + 1
-        return StepResult(True, output={"_graph": results, "_graph_visits": visits, f"{self.step_id}_summary": note},
-                          next_step=self.table.get(status) or "__end__")
+        skips = [s for s in v.get(SKIPS) or [] if s.get("step") != self.step_id]
+        skips.append({"step": self.step_id, "label": self.node.get("label") or self.step_id, "reason": reason})
+        output = {"_graph": results, "_graph_visits": visits, SKIPS: skips, f"{self.step_id}_summary": note}
+        return StepResult(True, output=output, next_step=None if self.caller else (self.table.get(status) or "__end__"))
 
     async def _review_loop(self, ctx, envelope, text: str, output: dict) -> StepResult | None:
         """Ask the person when a review loop is not converging. None means route as usual.
@@ -1106,6 +1129,10 @@ class GraphNodeStep(Step):
         summaries = [f"- {nid}: {results[nid].get('summary', '')}" for nid in self.upstream if nid in results]
         if summaries:
             prompt += "\n\nLatest results:\n" + "\n".join(summaries)
+        from orchestrator.workflows.lanes import skipped_lines
+        skipped = skipped_lines(self.lane_nodes, ctx.variables)
+        if skipped:
+            prompt += "\n\nSkipped for this task:\n" + "\n".join(skipped)
         reviewing = "changes_requested" in self.allowed
         if reviewing and self.node.get("skippable_if"):
             skipped = self._auto_approve(ctx, results)
@@ -1297,6 +1324,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
         return workflow
     sources = review_sources(graph)
     advisor_ids = {e.target for e in graph.edges if e.relation == "consult"}
+    lane_nodes = [{"id": n.id, "label": n.label or n.id, "run_if": n.run_if} for n in graph.nodes if n.run_if]
 
     def build(node: Node, caller: str | None = None) -> GraphNodeStep:
         author = None
@@ -1321,6 +1349,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             summarize=not caller and node.id in sources,
             repairer=None if caller else repairer(graph, node),
             max_rounds=None if caller or node.kind != "agent" else review_rounds(graph, node),
+            lane_nodes=lane_nodes if node.kind == "human" else None,
         )
 
     order = [graph.entry] + [n.id for n in graph.nodes if n.id != graph.entry and n.id not in advisor_ids]

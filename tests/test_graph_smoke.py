@@ -29,7 +29,7 @@ from orchestrator.workflows.feature_graph import FEATURE_GRAPH
 from orchestrator.workflows.feature_lite import FEATURE_LITE_GRAPH
 from orchestrator.workflows.feedback import FEEDBACK_GRAPH
 from orchestrator.workflows import approved_brief
-from orchestrator.workflows.graph import UI_ONLY_NODES, WAITING_FOR_HUMAN_PHASE, compile_graph, parse_graph
+from orchestrator.workflows.graph import WAITING_FOR_HUMAN_PHASE, compile_graph, parse_graph
 from orchestrator.workflows.steps import Step, StepResult
 from orchestrator.workspace import WorkspaceManager
 
@@ -192,8 +192,9 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
                 reached = {turn.label for turn in self.registry.turns}
                 agents = [n for n in graph.nodes if n.kind == "agent"]
                 # Every agent on the forward path ran; escalation-only nodes may not, and
-                # UI-only reviews are skipped because the fake changes touch no UI files.
-                expected = {n.label or n.id for n in agents if n.id != "architect-consult" and n.id not in UI_ONLY_NODES}
+                # UI-only nodes after implementation are skipped because the fake changes touch no UI files.
+                expected = {n.label or n.id for n in agents if n.id != "architect-consult"
+                            and not (n.run_if == "ui" and n.id != "ux")}
                 self.assertLessEqual(expected - {"UX Advisor"}, reached)
                 humans = [n.label or n.id for n in graph.nodes if n.kind == "human"]
                 self.assertEqual(humans, [label for label in self.people.asked if label in humans])

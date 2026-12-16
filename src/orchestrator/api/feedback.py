@@ -253,6 +253,7 @@ class FeedbackService:
         analysis = row['analysis']
         from orchestrator.workflows.feedback import validate_routing
         routing = validate_routing(analysis.get('routing'))
+        from orchestrator.workflows.lanes import from_routing
         from orchestrator.workflows.feedback import FEEDBACK_WORKFLOW
         workflow = FEEDBACK_WORKFLOW
         if workflow not in self.orch.workflows:
@@ -267,7 +268,8 @@ class FeedbackService:
             '\nEvidence: ' + analysis['evidence'] + '\nUncertainties: ' + analysis['uncertainties'] +
             '\n\n' + RUNTIME_SAFETY).strip()
         request = {'workspace_id': workspace['workspace_id'], 'prompt': prompt,
-            'settings': {'workflow': workflow, 'variables': {'routing': routing, 'feedback_id': row['feedback_id'],
+            'settings': {'workflow': workflow, 'variables': {'routing': routing, 'lanes': from_routing(routing),
+                'feedback_id': row['feedback_id'],
                 'approved_feedback_revision': revision, 'create_mr': False}},
             'isolation': 'always', 'idempotency_key': f"feedback-implementation-{row['feedback_id']}-{revision}"}
         async with self.store.transaction() as db:

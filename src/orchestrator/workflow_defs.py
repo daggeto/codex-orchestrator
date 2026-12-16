@@ -28,6 +28,7 @@ _CAPTURE_MARKER = "workflow_capture_nodes"
 _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 _BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 _CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
+_LANES_MARKER = "workflow_lane_conditions"
 _RETIRE_MARKER = "workflow_retire_unused_2026_12"
 _OLD_CHECKS_TEXT = "Do not edit source, install dependencies or perform browser acceptance."
 
@@ -332,6 +333,11 @@ class WorkflowDefService:
         from orchestrator.workflows.baseline import CHECK_NODES, adopt
         await self._adopt_once(_BASELINE_CHECKS_MARKER, CHECK_NODES, adopt,
                                "now reports failures that already exist on the base commit as pre-existing")
+
+    async def adopt_lanes(self) -> None:
+        """Once, let stored UX, screenshot and escalation steps be skipped by a task's lanes."""
+        from orchestrator.workflows.lanes import LANE_NODES, adopt
+        await self._adopt_once(_LANES_MARKER, LANE_NODES, adopt, "now skips steps the task's lanes rule out")
 
     async def _adopt_once(self, marker: str, names, adopt, done: str) -> None:
         """Apply ``adopt(name, definition)`` once to each named stored graph.

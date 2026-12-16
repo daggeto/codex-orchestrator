@@ -128,6 +128,9 @@ class TaskService:
             raise ValueError('Legacy sessions use saved-agent commands')
         if not isinstance(settings.get('variables', {}), dict):
             raise ValueError('variables must be an object')
+        if (settings.get('variables') or {}).get('lanes') is not None:
+            from orchestrator.workflows.lanes import normalize
+            settings['variables'] = {**settings['variables'], 'lanes': normalize(settings['variables']['lanes'])}
         if kind not in {'workflow','agent'} or isolation not in {'auto','always','never'}:
             raise ValueError('Invalid task kind or isolation policy')
         if not isinstance(prompt, str) or not (prompt.strip() or attachment_ids or copy_from_task_id):

@@ -76,8 +76,8 @@ SCREENSHOT_REVIEW = (
 DEFAULT_FOCUS = ('The screens and states the request and the changed UI files concern.')
 
 
-async def changed_ui_files(root: str | None, baseline: str | None) -> list[str] | None:
-    """UI files changed since the task baseline, or None when that cannot be told."""
+async def changed_files(root: str | None, baseline: str | None) -> list[str] | None:
+    """Files changed since the task baseline, or None when that cannot be told."""
     from orchestrator.workflows.merge_request import _run
     if not root or not baseline:
         return None
@@ -85,7 +85,13 @@ async def changed_ui_files(root: str | None, baseline: str | None) -> list[str] 
         names = await _run(root, "git", "diff", "--name-only", f"{baseline}..HEAD")
     except (OSError, RuntimeError):
         return None
-    return [name for name in names.splitlines() if UI_FILE.search(name.strip())]
+    return [name.strip() for name in names.splitlines() if name.strip()]
+
+
+async def changed_ui_files(root: str | None, baseline: str | None) -> list[str] | None:
+    """UI files changed since the task baseline, or None when that cannot be told."""
+    files = await changed_files(root, baseline)
+    return None if files is None else [name for name in files if UI_FILE.search(name)]
 
 
 async def instance_url(ctx, root: str | None) -> str | None:
