@@ -64,7 +64,8 @@ function PanelBody() {
     const hasHistory = !!a.state.sessions[suggestion.open]?.messages.length;
     const opened = a.open(suggestion.open, { include: suggestion.include, ...(hasHistory ? {} : { prompt: suggestion.prompt }) });
     const nextMode = a.registry.current.get(suggestion.open) || a.retained.current.get(suggestion.open);
-    if (opened?.messages.length) setPrefill({ text: suggestion.prompt || nextMode?.autoStart || '', nonce: Date.now(), key: suggestion.open });
+    const prompt = suggestion.prompt || nextMode?.autoStart;
+    setPrefill(opened?.messages.length && prompt ? { text: prompt, nonce: Date.now(), key: suggestion.open } : { text: '', nonce: 0, key: '' });
   }
   function offerButton(suggestion: ModeSuggestion) {
     const Icon = suggestion.icon === 'docker' ? Container : suggestion.icon === 'fix' ? Wrench : Search;
@@ -90,7 +91,7 @@ function PanelBody() {
   function selectTab(value: string) { setTab(value); if (key && value === 'findings') a.update(key, s => ({ ...s, unseen: false })); }
   return <div ref={root} tabIndex={-1} className="assistant-panel-body" onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); a.close(); } }}>
     <header className="assistant-header"><div className="assistant-header-row"><h2 className="assistant-title">{mode?.title || session?.title || 'Assistant'}</h2><div className="assistant-header-actions">
-      {key && session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Compact chat" disabled={busy || !mode || session.messages.length < 2} onClick={() => void a.compact(key)} />}><ListCollapse size={16} aria-hidden /></TooltipTrigger><TooltipContent>Compact: replace the history with a summary</TooltipContent></Tooltip>}
+      {key && session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Compact chat" disabled={busy || !mode || !!mode.unavailableReason || session.messages.length < 2} onClick={() => void a.compact(key)} />}><ListCollapse size={16} aria-hidden /></TooltipTrigger><TooltipContent>Compact: replace the history with a summary</TooltipContent></Tooltip>}
       {key && session && <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Clear chat" disabled={!session.messages.length && !session.cards.length && !session.findings} onClick={() => { if (window.confirm('Clear this chat, its action cards and findings?')) a.clear(key); }} />}><Eraser size={16} aria-hidden /></TooltipTrigger><TooltipContent>Clear chat</TooltipContent></Tooltip>}
       <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Settings" aria-expanded={settings} onClick={() => setSettings(!settings)} />}><Settings size={16} aria-hidden /></TooltipTrigger><TooltipContent>Settings</TooltipContent></Tooltip>
       <Tooltip><TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close assistant" onClick={a.close} />}><X size={16} aria-hidden /></TooltipTrigger><TooltipContent>Close assistant (⌘J)</TooltipContent></Tooltip></div></div>
@@ -121,7 +122,7 @@ function PanelBody() {
       <div id="assistant-tabpanel" role={session.findingsEnabled ? 'tabpanel' : undefined} aria-labelledby={session.findingsEnabled ? `assistant-tab-${tab}` : undefined} className="assistant-view">
       {tab === 'findings' ? <><Textarea aria-label="Findings" maxLength={12000} readOnly={busy} value={session.findings} placeholder="Findings appear here as we confirm them." onChange={e => a.update(key, s => ({ ...s, findings: e.target.value, findingsUpdatedAt: new Date().toISOString() }))} />{session.findingsUpdatedAt && <small>Updated {relativeTime(session.findingsUpdatedAt)}</small>}</> : <>
         <div className="assistant-log">
-          {!session.messages.length && (!!offers.length || !!textSuggestions.length) && <ul className="assistant-suggestion-list">{offers.map(s => <li key={s.open}>{offerButton(s)}</li>)}{textSuggestions.map(text => <li key={text}><Button size="sm" className="assistant-suggestion" onClick={() => void a.send(key, text)}>{text}</Button></li>)}</ul>}
+          {!session.messages.length && (!!offers.length || !!textSuggestions.length) && <ul className="assistant-suggestion-list">{offers.map(s => <li key={s.open}>{offerButton(s)}</li>)}{textSuggestions.map(text => <li key={text}><Button size="sm" className="assistant-suggestion" disabled={!!mode?.unavailableReason} onClick={() => void a.send(key, text)}>{text}</Button></li>)}</ul>}
           {session.messages.map(message => <div key={message.id}><div className={`assistant-message is-${message.role}`}>{message.role === 'assistant' ? <MessageContent text={message.content} /> : <p>{message.content}</p>}</div>
             {session.cards.filter(c => c.afterMessageId === message.id).map(card => {
               const collapsed = ['superseded', 'skipped'].includes(card.status);
@@ -144,11 +145,12 @@ function PanelBody() {
       <div className="assistant-bottom">
         {!!session.messages.length && !!offers.length && <div className="assistant-offers" role="group" aria-label="Suggested actions">{offers.map(s => <span key={s.open}>{offerButton(s)}</span>)}</div>}
         {tab !== 'findings' && <>
-        {session.error && <Notice tone="danger" action={<><Button disabled={busy || !mode} onClick={() => void a.send(key)}>Resend</Button><Button onClick={() => setSettings(true)}>Change model</Button></>}>The assistant stopped: {session.error}.</Notice>}
+        {session.error && <Notice tone="danger" action={<><Button disabled={busy || !mode || !!mode.unavailableReason} onClick={() => void a.send(key)}>Resend</Button><Button onClick={() => setSettings(true)}>Change model</Button></>}>The assistant stopped: {session.error}.</Notice>}
+        {mode?.unavailableReason && <Notice>{mode.unavailableReason}</Notice>}
         {!mode && <Notice>Open the origin page to continue this chat.</Notice>}
         </>}
       {!!session.findings.trim() && mode?.final && <div className="assistant-final"><Button onClick={() => { const card = mode.final!.card(session); a.update(key, s => ({ ...s, cards: [...s.cards.map(c => c.kind === card.kind && c.status === 'waiting' ? { ...c, status: 'superseded' as const } : c), card] })); setTab('chat'); }}>{mode.final.label}</Button></div>}
-        {tab !== 'findings' && <Chat key={`${key}:${session.clearVersion || 0}`} draftKey={`assistant-draft:${key}`} hideTranscript enterToSend footerStart={<small className="assistant-kbd-hint"><kbd className="kbd">⌘J</kbd> to close</small>} prefill={prefill.nonce && prefill.key === key ? prefill : undefined} messages={[]} label="Message the assistant" rows={2} placeholder={mode?.placeholder || 'Ask about this task or describe what you want'} emptyError="Type a message first." loading={busy} disabled={!mode} onSubmit={async text => { await a.send(key, text); }} />}
+        {tab !== 'findings' && <Chat key={`${key}:${session.clearVersion || 0}`} draftKey={`assistant-draft:${key}`} hideTranscript enterToSend footerStart={<small className="assistant-kbd-hint"><kbd className="kbd">⌘J</kbd> to close</small>} prefill={prefill.nonce && prefill.key === key ? prefill : undefined} messages={[]} label="Message the assistant" rows={2} placeholder={mode?.placeholder || 'Ask about this task or describe what you want'} emptyError="Type a message first." loading={busy} disabled={!mode || !!mode.unavailableReason} onSubmit={async text => { await a.send(key, text); }} />}
         <small className="assistant-footnote">{mode?.footnote || 'Chats and Findings are saved in this browser. Context uses saved API data. Files change only through approved tasks.'}</small>
       </div>
     </>}

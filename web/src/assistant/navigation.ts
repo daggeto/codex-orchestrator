@@ -1,3 +1,4 @@
+import type { WorkspaceRecord } from '../types';
 import type { AssistantMode, AssistantSession, ModeSuggestion } from './types';
 
 function decoded(path: string): string {
@@ -35,6 +36,7 @@ export function pageOffers(path: string, modes: Iterable<AssistantMode>, activeK
   return [...offers.values()];
 }
 export function generalTarget(mode: AssistantMode | undefined, orch: { workspace?: import('../types').WorkspaceRecord | null; error?: string; loading: boolean }): { key?: string; reason?: string } {
+  if (mode?.folderError) return { reason: mode.folderError };
   if (mode?.folder === null) return { reason: 'Loading this checkout…' };
   const workspace = mode?.folder ?? orch.workspace;
   if (workspace) {
@@ -42,4 +44,11 @@ export function generalTarget(mode: AssistantMode | undefined, orch: { workspace
     return { key: `chat:workspace:${workspace.workspace_id}` };
   }
   return { reason: orch.loading ? 'Finding the Orch checkout…' : orch.error || 'The Orch Main checkout is unavailable.' };
+}
+
+/** Keep task history readable while preventing turns in a missing or inactive checkout. */
+export function workspaceChatUnavailableReason(workspace: WorkspaceRecord | undefined, loading: boolean): string | undefined {
+  if (!workspace) return loading ? 'Loading this checkout…' : "This task's checkout is unavailable.";
+  if (workspace.status !== 'active' || workspace.available === false) return "This task's checkout is unavailable.";
+  return undefined;
 }

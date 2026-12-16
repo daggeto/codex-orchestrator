@@ -2,6 +2,7 @@ import type { AssistantMode } from './types';
 import type { TaskRecord, WorkspaceRecord } from '../types';
 import { useAssistantMode } from './useAssistantMode';
 import { workspaceAgent } from './agents';
+import { workspaceChatUnavailableReason } from './navigation';
 import { workspaceLabel } from '../workspaceLabel';
 
 export function workspaceChatMode(workspace: WorkspaceRecord): AssistantMode {
@@ -18,9 +19,10 @@ export function workspaceChatMode(workspace: WorkspaceRecord): AssistantMode {
 export function useGeneralChat(workspace?: WorkspaceRecord | null) {
   useAssistantMode(workspace?.status === 'active' && workspace.available !== false ? workspaceChatMode(workspace) : null);
 }
-export function useTaskChat(workspace?: WorkspaceRecord, task?: TaskRecord) {
+export function useTaskChat(workspace?: WorkspaceRecord, task?: TaskRecord, workspaceLoading = false) {
+  const unavailableReason = workspaceChatUnavailableReason(workspace, workspaceLoading);
   useAssistantMode(task ? {
-    ...(workspace ? workspaceChatMode(workspace) : {}), primary: true, folder: workspace ?? null, key: `chat:task:${task.task_id}`, title: 'Task chat', general: false, defaultModel: false,
+    ...(workspace ? workspaceChatMode(workspace) : {}), primary: true, folder: workspace ?? null, folderError: !workspace && !workspaceLoading ? unavailableReason : undefined, unavailableReason, key: `chat:task:${task.task_id}`, title: 'Task chat', general: false, defaultModel: false,
     origin: { label: `Task #${task.task_id.slice(-6)}`, path: `/tasks/${encodeURIComponent(task.task_id)}` },
     context: [...(workspace ? workspaceChatMode(workspace).context : []), { id: 'task', label: `Task #${task.task_id.slice(-6)} · ${task.title}`, title: task.task_id }],
     agent: workspaceAgent(task.workspace_id, task.task_id), suggestions: ['Summarize what this task changed so far', 'Review the current diff for bugs'],

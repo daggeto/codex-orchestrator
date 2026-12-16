@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generalTarget, pageOffers, pageSessionKey, panelOnPage, primaryMode } from './navigation';
+import { generalTarget, pageOffers, pageSessionKey, panelOnPage, primaryMode, workspaceChatUnavailableReason } from './navigation';
 import type { AssistantMode, AssistantSession } from './types';
 
 const workflow = { key: 'workflow:build', origin: { path: '/workflows/build' } } as AssistantMode;
@@ -97,6 +97,10 @@ describe('General chat folder resolution', () => {
   it.each([{ ...folder, status: 'archived' }, { ...folder, available: false }])('disables unavailable page checkouts', unavailable => {
     expect(generalTarget({ ...taskChat, folder: unavailable }, orch)).toEqual({ reason: "This checkout isn't active, so General chat can't work here." });
   });
+  it('reports a settled missing task checkout instead of loading or Orch fallback', () => {
+    expect(generalTarget({ ...taskChat, folder: null, folderError: workspaceChatUnavailableReason(undefined, false) }, orch)).toEqual({ reason: "This task's checkout is unavailable." });
+    expect(generalTarget({ ...investigate, folder: null, folderError: workspaceChatUnavailableReason(undefined, false) }, orch)).toEqual({ reason: "This task's checkout is unavailable." });
+  });
   it('accepts a legacy active folder without an available flag', () => {
     expect(generalTarget({ ...taskChat, folder: { ...folder, available: undefined } }, orch)).toEqual({ key: 'chat:workspace:w' });
   });
@@ -108,5 +112,21 @@ describe('General chat folder resolution', () => {
     expect(generalTarget(undefined, { loading: true })).toEqual({ reason: 'Finding the Orch checkout…' });
     expect(generalTarget(workflow, { loading: false, error: 'Target missing' })).toEqual({ reason: 'Target missing' });
     expect(generalTarget(undefined, { loading: false, workspace: null })).toEqual({ reason: 'The Orch Main checkout is unavailable.' });
+  });
+});
+
+describe('task chat checkout availability', () => {
+  const workspace = { workspace_id: 'w', status: 'active' } as import('../types').WorkspaceRecord;
+  it('waits only while the checkout lookup is loading', () => {
+    expect(workspaceChatUnavailableReason(undefined, true)).toBe('Loading this checkout…');
+    expect(workspaceChatUnavailableReason(undefined, false)).toBe("This task's checkout is unavailable.");
+  });
+  it.each(['archived', 'archiving', 'inactive'])('blocks turns for a %s checkout', status => {
+    expect(workspaceChatUnavailableReason({ ...workspace, status }, false)).toBe("This task's checkout is unavailable.");
+  });
+  it('blocks unavailable paths and allows an active checkout again after refresh', () => {
+    expect(workspaceChatUnavailableReason({ ...workspace, available: false }, false)).toBe("This task's checkout is unavailable.");
+    expect(workspaceChatUnavailableReason(workspace, false)).toBeUndefined();
+    expect(workspaceChatUnavailableReason({ ...workspace, available: true }, false)).toBeUndefined();
   });
 });

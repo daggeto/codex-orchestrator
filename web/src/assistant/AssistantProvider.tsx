@@ -50,7 +50,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   async function send(key: string, text?: string) {
     const mode = registry.current.get(key) || retained.current.get(key);
     const session = current.current.sessions[key];
-    if (!mode || !session || flights.current.has(key)) return;
+    if (!mode || mode.unavailableReason || !session || flights.current.has(key)) return;
     const messages = text ? [...session.messages, { id: crypto.randomUUID(), role: 'user' as const, content: text }] : session.messages;
     if (messages.at(-1)?.role !== 'user') return;
     const turnId = crypto.randomUUID();
@@ -82,7 +82,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   async function compact(key: string) {
     const mode = registry.current.get(key) || retained.current.get(key);
     const session = current.current.sessions[key];
-    if (!mode || !session || flights.current.has(key) || session.messages.length < 2) return;
+    if (!mode || mode.unavailableReason || !session || flights.current.has(key) || session.messages.length < 2) return;
     const controller = new AbortController(); turnTargets.current.set(controller, key); flights.current.set(key, controller); setBusy([...flights.current.keys()]);
     const target = () => turnTargets.current.get(controller) || key;
     try {

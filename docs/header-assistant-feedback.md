@@ -7,12 +7,12 @@ acceptance have not run, as required by the assignment's testing boundary.
 | --- | --- | --- |
 | AC-1 | Page triggers removed in WorkspacePage, TaskPage, WorkflowsPage, AgentProfilesPage, WorktreeInstance and DevSetupEditor. The former chat-button components and DevSetupChat are deleted. | Check open and closed tasks, both builders and the Files editor. |
 | AC-2 | useWorkspaceChat.ts registers General chat with the Branch chip, original workspace suggestions and provider defaults. | Header and ⌘J on a workspace. |
-| AC-3 | useTaskChat registers a primary task mode even while checkout details load; navigation.ts selects primary before fallback. | Failed, paused and interrupted tasks. |
+| AC-3 | useTaskChat registers a primary task mode; navigation.ts selects primary before fallback. Turns, resend and compact are disabled with a visible reason while the checkout loads or is unavailable. | Failed, paused and interrupted tasks. |
 | AC-4 | useInvestigateMode registers one mode suggestion, autoStart, Findings and the existing fix-task card. pageOffers deduplicates and hides the active target. | One initial request, Findings editing and fix-task creation. |
-| AC-5 | useDevSetupMode and agents.ts use the existing chat and PUT endpoints. DevSetupProposal previews files. WorktreeInstance registers the mode on workspace and closed-task pages; DevSetupSheet is Files-only. | Missing/invalid setup, failed log attachment/removal, overwrite decline/accept and validation results. |
+| AC-5 | useDevSetupMode and agents.ts use the existing chat and PUT endpoints. DevSetupProposal previews files. WorktreeInstance registers the mode on workspace and closed-task pages; DevSetupSheet is Files-only. | Missing/invalid setup, healthy-state Docker setup entry, failed log attachment/removal, overwrite decline/accept and validation results. |
 | AC-6 | AssistantPanel and AssistantProvider switch to workspace General with empty model/effort, remember the origin page and retain the role session through Back to. OrchGeneralChat registers the fallback. | Task, Investigate, both builders and Docker round trips, including reload. |
 | AC-7 | AssistantPanel offers Start general chat on pages without a registered mode. | Overview, Tasks and builder list pages. |
-| AC-8 | navigation.generalTarget and AssistantPanel keep unavailable controls focusable, aria-disabled and described by a visible reason. | Keyboard focus and unavailable/loading/error cases. |
+| AC-8 | navigation.generalTarget and AssistantPanel keep unavailable controls focusable, aria-disabled and described by a visible reason. | Keyboard focus and unavailable/loading/error cases, including a settled missing task checkout. |
 | AC-9 | AssistantPanel renders Suggested actions above the composer after messages; existing or newly imported histories receive a prefill. | Resume an old Investigate or Docker conversation without an unsolicited send. |
 | AC-10 | AssistantProvider preserves the storage schema, adds optional pages/back, imports legacy Docker messages/cards once and announces switches. Panel focus follows switches; shortcut/Escape handlers remain. | Existing storage, legacy Docker import, reload, focus return and screen reader announcement. |
 | AC-11 | AssistantPanel empty copy points to General chat. | Check empty state wording. |
@@ -105,3 +105,37 @@ and overwrite confirmation. On a failed instance, check the removable log chip
 and `include_log: true` in the chat request. Seed legacy localStorage only on the
 5179 origin if checking migration. Use Ctrl+C in these two terminals to stop only
 the disposable services. No deployment is needed.
+
+## Revision 1 source mapping
+
+- F1, AC-3/AC-8/AC-10: useTaskChat keeps the primary session and history, using
+  the reviewer-approved disabled-composer alternative. workspaceChatUnavailableReason
+  distinguishes loading from inactive, archived and missing checkouts. AssistantPanel
+  shows the reason and disables send/resend/compact and text starters;
+  AssistantProvider guards send and compact too. Investigation stays usable.
+- F2, AC-5/AC-9/AC-10: devSetupOffers adds Docker setup in every non-loading
+  state not already covered by setup/failure actions. It opens without a prompt,
+  so healthy setups and legacy histories are reachable without an unsolicited turn
+  or replacing a saved composer draft.
+  The existing pageOffers deduplication still leaves exactly one Docker action.
+- F3, AC-6/AC-8: TaskPage passes navigation.loading to the task and Investigate
+  hooks. A settled missing record sets folderError; generalTarget returns that
+  visible unavailable reason instead of treating it as loading or using Orch Main.
+  useAssistantMode tracks reason changes so an open panel updates after resolution.
+
+navigation.test.ts adds missing/loading, inactive/archived/path availability and
+recovery cases. useDevSetupMode.test.ts adds healthy/loading/setup/failure offer
+cases. Tests, typecheck, lint, build and browser checks remain unrun by policy.
+AC-1/AC-2/AC-4/AC-7/AC-11/AC-12/AC-13 keep their existing source mappings;
+AC-12 also includes the added navigation cases. No backend or design-system
+changes are needed for this revision.
+
+Using the disposable service instructions above, open a task with an archived or
+missing checkout and confirm its history is readable, sends and compact are
+blocked with a reason, and Investigate is still offered for failed tasks. After a
+failed navigation lookup, confirm General says unavailable rather than loading.
+On a ready or running worktree, choose Docker setup in Assistant; existing and
+legacy history must open without a new request. Recheck failed log and setup
+suggestions after changing the instance state. Also check reload and General/Back
+round trips for these cases. Screenshots remain pending; the prior capture step
+reported missing Playwright.

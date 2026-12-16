@@ -64,8 +64,8 @@ function TaskContent({ taskId }: { taskId: string }) {
   useEffect(() => { try { sessionStorage.setItem(envelopeKey, JSON.stringify(retained)); } catch { setEnvelopeDurable(false); } }, [envelopeKey, retained]);
 
   const workspace = navigation.data?.workspaces.find(item => item.workspace_id === data?.task.workspace_id);
-  useTaskChat(workspace, data?.task);
-  useInvestigateMode(data, workspace);
+  useTaskChat(workspace, data?.task, navigation.loading);
+  useInvestigateMode(data, workspace, navigation.loading);
   useGeneralChat(workspace);
   if (!data) return <ResourceState error={!!error}>{missing ? 'Task not found.' : error || 'Loading task…'}{error && <Button onClick={refresh}>Retry task</Button>}</ResourceState>;
   const { task, agents, workflow, steps, pending_input } = data;

@@ -4,14 +4,19 @@ import type { DevSetupListing, DevSetupSaveResult, WorkspaceRecord } from '../ty
 import type { ModeSuggestion } from './types';
 import { devSetupAgent } from './agents';
 import { useAssistantMode } from './useAssistantMode';
+export function devSetupOffers(workspaceId: string, state: string): ModeSuggestion[] {
+  const key = `dev-setup:${workspaceId}`;
+  return ['missing', 'invalid'].includes(state)
+    ? [{ label: 'Set up Docker', open: key, prompt: state === 'missing' ? 'Prepare a Docker dev setup for this checkout.' : 'Review my Docker setup and propose improvements.', include: ['workspace'], icon: 'docker' }]
+    : state === 'failed' ? [{ label: 'Ask the agent to fix', open: key, prompt: 'Read the failed instance log and propose the smallest Docker setup fix.', include: ['workspace', 'log'], icon: 'fix' }]
+      : state !== 'loading' ? [{ label: 'Docker setup', open: key, include: ['workspace'], icon: 'docker' }] : [];
+}
 export function useDevSetupMode({ workspace, state, logPath, disabled, onApplied, openEditor }: {
   workspace: WorkspaceRecord; state: string; logPath?: string; disabled: boolean; onApplied: () => void; openEditor: () => void;
 }) {
   const location = useLocation();
   const key = `dev-setup:${workspace.workspace_id}`;
-  const offers: ModeSuggestion[] = ['missing', 'invalid'].includes(state)
-    ? [{ label: 'Set up Docker', open: key, prompt: state === 'missing' ? 'Prepare a Docker dev setup for this checkout.' : 'Review my Docker setup and propose improvements.', include: ['workspace'], icon: 'docker' }]
-    : state === 'failed' ? [{ label: 'Ask the agent to fix', open: key, prompt: 'Read the failed instance log and propose the smallest Docker setup fix.', include: ['workspace', 'log'], icon: 'fix' }] : [];
+  const offers = devSetupOffers(workspace.workspace_id, state);
   useAssistantMode(!disabled && workspace.status === 'active' && workspace.available !== false ? {
     key, title: 'Docker setup', origin: { label: 'Docker setup', path: location.pathname }, folder: workspace,
     context: [{ id: 'workspace', label: `Branch ${workspace.branch}`, prefix: 'Branch', value: workspace.branch, mono: true, title: workspace.path }, ...(state === 'failed' ? [{ id: 'log', label: 'Last instance log', title: logPath }] : [])],
