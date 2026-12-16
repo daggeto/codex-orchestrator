@@ -20,6 +20,7 @@ import { Notice } from '../components/ui/Notice';
 import { ResourceState } from '../components/ui/ResourceState';
 import { MessageContent } from '../components/MessageContent';
 import { PlanApproval } from '../components/PlanApproval';
+import { SaveTempWorkflow } from '../components/SaveTempWorkflow';
 import { ScopeSuggestions } from '../components/ScopeSuggestions';
 import { RecoveryHistory } from '../components/RecoveryHistory';
 import { MergeAndArchive } from '../components/MergeAndArchive';
@@ -164,7 +165,7 @@ function TaskContent({ taskId }: { taskId: string }) {
       <dl>
         <dt>Workspace</dt><dd>{workspace ? (workspace.kind === 'main' ? 'Main' : workspace.branch || workspace.path.split('/').pop()) : task.workspace_id}</dd>
         {workspace?.branch && <><dt>Branch</dt><dd><code>{workspace.branch}</code></dd></>}
-        <dt>Type</dt><dd>{workflow ? workflow.workflow_name : 'Single agent'}</dd>
+        <dt>Type</dt><dd>{task.settings.graph ? <>Temporary workflow <SaveTempWorkflow taskId={taskId} disabled={!!error} /></> : workflow ? workflow.workflow_name : 'Single agent'}</dd>
         {!!agents.length && <><dt>Agents</dt><dd>{agents.map(agent => agent.role).join(', ')}</dd></>}
         <dt>Started</dt><dd><time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString()}</time></dd>
         <dt>Task ID</dt><dd><code>{taskId}</code></dd>

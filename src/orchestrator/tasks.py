@@ -157,18 +157,30 @@ class TaskService:
             if workspace['status'] != 'active':
                 raise Conflict('Workspace is merging, awaiting merge recovery, being archived, or unavailable')
             if kind == 'workflow':
-                workflow = self.orch.workflows.get(settings.get('workflow', 'small-change'))
+                temp_profiles = {}
+                if settings.get('graph') is not None:
+                    # A temporary workflow from a task plan: compiled from the task's own snapshot.
+                    from orchestrator.workflows.task_plan import register_temp
+                    workflow, profiles = register_temp(self.orch, settings['graph'], settings.get('temp_profiles'))
+                    settings['temp_profiles'] = profiles
+                    temp_profiles = {p['name']: p for p in profiles if p['name'] not in self.orch.roles}
+                else:
+                    workflow = self.orch.workflows.get(settings.get('workflow', 'small-change'))
                 if not workflow:
                     name = settings.get('workflow', 'small-change')
                     if name in getattr(getattr(self.orch, 'workflow_defs', None), 'errors', {}):
                         raise ValueError(f'Workflow {name} has problems. Fix it on the Workflows page.')
                     raise ValueError(f'Unknown workflow: {name}')
                 settings['workflow'] = workflow.name
-                settings['roles'] = {name: self.role({'role': name}) for name in workflow.required_roles}
+                settings['roles'] = {name: copy.deepcopy(temp_profiles[name]) if name in temp_profiles else self.role({'role': name})
+                                     for name in workflow.required_roles}
                 for name, overrides in workflow.role_overrides.items():
                     role = settings['roles'][name]
                     role.update({key: value for key, value in overrides.items() if key != 'config_overrides'})
                     role['config_overrides'].update(overrides.get('config_overrides', {}))
+                if settings.get('role_settings') is not None:
+                    from orchestrator.workflows.task_plan import apply_role_settings
+                    apply_role_settings(settings['roles'], settings['role_settings'])
                 if workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety'):
                     from orchestrator.workflows.feedback import RUNTIME_SAFETY
                     for role in settings['roles'].values():

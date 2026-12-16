@@ -89,10 +89,14 @@ export interface DesignMessage {
   attachments?: AttachmentSubmission; files?: { attachment_id: string; filename: string }[];
 }
 export interface DesignInterviewReply { reply: string; brief: DesignBrief | null; design_system: { title: string; path: string } | null }
+/** One step of a plan item as the server resolved it: who runs it, and whether lanes skip it. */
+export interface TaskPlanStep { id: string; label: string; kind: string; profile?: string; model?: string; effort?: string; skipped?: string }
 export interface TaskPlanItem {
   id: string; title?: string; kind: 'workflow' | 'chat' | 'human'; workflow?: string | null;
+  temp_workflow?: GraphDefinition | null; temp_profiles?: Record<string, unknown>[];
   lanes?: { ui?: boolean | null; mode?: 'standard' | 'quick'; reason?: string } | null;
   roles?: Record<string, { model?: string; effort?: string }>; depends_on?: string[]; prompt: string;
+  done_when?: 'manual' | 'design_folder'; chain?: TaskPlanStep[];
 }
 export interface TaskPlan {
   brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };

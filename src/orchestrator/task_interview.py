@@ -8,8 +8,8 @@ answers from the code instead of asking.
 Each turn the prompt carries the live Orch context: the runnable workflows with
 their nodes and profiles, the agent profiles, the lanes vocabulary and the
 design facts of the checkout. When the interviewer is done it appends one fenced
-``task-plan`` JSON block. This module only extracts and shape-checks it; full
-validation, temporary workflows and starting the plan come later.
+``task-plan`` JSON block. This module extracts it; ``workflows/task_plan.py``
+validates it, and ``api/interview.py`` starts its items.
 """
 from __future__ import annotations
 
@@ -25,11 +25,11 @@ from orchestrator.design_files import DESIGN_DIR, discover_design_files
 from orchestrator.design_interview import CLAUDE_TOOLS, _design_system, _image_refs
 from orchestrator.providers import get_provider
 from orchestrator.workflows import lanes
+from orchestrator.workflows.task_plan import validate_plan
 
 ROLE = "task-interviewer"
 FENCE = "task-plan"
 _BLOCK = re.compile(r"^(`{3,}|~{3,})[ \t]*" + FENCE + r"[ \t]*\n(.*?)\n[ \t]*\1[ \t]*$", re.DOTALL | re.MULTILINE)
-ITEM_KINDS = ("workflow", "chat", "human")
 
 GUIDE = """## How Orch works
 - A task runs either a workflow (a graph of agent, human and check steps) or a single agent chat session.
@@ -48,6 +48,23 @@ GUIDE = """## How Orch works
 - feedback: for changes driven by a feedback item; rarely the right choice from this chat.
 - A chat item (one agent session, no workflow) suits questions, investigations and tiny edits.
 """
+
+
+TEMP_WORKFLOW = """## Temporary workflows
+Only when no catalog workflow fits, an item may carry "temp_workflow" (and set "workflow" to null): a one-off graph
+that runs for this task only and is never listed. The developer can save it as a workflow later.
+{"description": "one line", "entry": "<first node id>", "max_iterations": 40, "prepare_worktree": true,
+ "nodes": [{"id": "slug", "label": "Implementer", "kind": "agent | human", "profile": "<profile name, null for human>",
+            "instructions": "what this node does; may use {{task}}, {{cwd}}, {{<node>.summary}}", "outputs": [], "allowed_statuses": []}],
+ "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why"}]}
+- handoff: the target continues from the source's result. review: the target approves or sends changes back to the source.
+  consult: before the source works, the target gives read-only advice.
+- Always include a code review by a read-only reviewer profile. Keep it small (2 to 5 nodes).
+- Reuse catalog profiles. Only when none fits, add "temp_profiles": [{"name": "slug", "backend": "claude | codex",
+  "description": "...", "system_prompt": "...", "model": null, "effort": null, "sandbox": "read-only | workspace-write",
+  "approval_policy": "never"}].
+- "roles": {"<profile>": {"model": "...", "effort": "..."}} overrides a profile's model or effort for this item only,
+  for catalog and temporary workflows and for chat items."""
 
 
 def _workflow_nodes(name: str, wf, stored: dict[str, dict]) -> list[dict[str, Any]]:
@@ -107,6 +124,7 @@ async def context(orch, checkout: Path, main_path: str | None) -> tuple[str, dic
         "## Workflow catalog\n```json\n" + json.dumps(workflows, indent=1) + "\n```",
         "## Agent profiles\n```json\n" + json.dumps(profiles, indent=1) + "\n```",
         lanes_context(),
+        TEMP_WORKFLOW,
         design_context(system_path, designs),
     ])
     summary = {"workflows": [w["name"] for w in workflows], "design_system": system_path,
@@ -125,42 +143,6 @@ def split_plan(text: str) -> tuple[str, Any, str | None]:
         return visible, json.loads(last.group(2)), None
     except ValueError as exc:
         return visible, None, f"The plan JSON could not be read: {exc}"
-
-
-def check_plan(raw: Any, workflows: set[str]) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
-    """Shape check of a proposed plan. Problems are reported, not fatal."""
-    problems: list[dict[str, str]] = []
-    if not isinstance(raw, dict):
-        return None, [{"path": "", "message": "the plan is not a JSON object"}]
-    brief = raw.get("brief")
-    if not isinstance(brief, dict) or not isinstance(brief.get("title"), str) or not brief["title"].strip():
-        problems.append({"path": "brief.title", "message": "the brief needs a title"})
-    items = raw.get("items")
-    if not isinstance(items, list) or not items:
-        return raw, problems + [{"path": "items", "message": "the plan needs at least one item"}]
-    ids = [item.get("id") for item in items if isinstance(item, dict)]
-    for i, item in enumerate(items):
-        path = f"items[{i}]"
-        if not isinstance(item, dict):
-            problems.append({"path": path, "message": "must be an object"})
-            continue
-        if not isinstance(item.get("id"), str) or ids.count(item["id"]) > 1:
-            problems.append({"path": f"{path}.id", "message": "needs a unique id"})
-        if item.get("kind") not in ITEM_KINDS:
-            problems.append({"path": f"{path}.kind", "message": "must be one of " + ", ".join(ITEM_KINDS)})
-        if item.get("kind") == "workflow" and item.get("workflow") not in workflows and not item.get("temp_workflow"):
-            problems.append({"path": f"{path}.workflow", "message": f"unknown workflow '{item.get('workflow')}'"})
-        if item.get("lanes") is not None:
-            try:
-                lanes.normalize({**item["lanes"], "decided_by": "agent"} if isinstance(item["lanes"], dict) else item["lanes"])
-            except ValueError as exc:
-                problems.append({"path": f"{path}.lanes", "message": str(exc)})
-        for dep in item.get("depends_on") or []:
-            if dep not in ids or dep == item.get("id"):
-                problems.append({"path": f"{path}.depends_on", "message": f"'{dep}' is not another item"})
-        if not isinstance(item.get("prompt"), str) or not item["prompt"].strip():
-            problems.append({"path": f"{path}.prompt", "message": "needs a prompt"})
-    return raw, problems
 
 
 def _turn(message: dict[str, str], ref: dict[str, Any] | None, images: dict[str, dict[str, Any]]) -> str:
@@ -214,7 +196,7 @@ async def chat(orch, workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
     visible, raw, parse_error = split_plan(text)
     plan, problems = (None, [])
     if raw is not None:
-        plan, problems = check_plan(raw, set(summary["workflows"]))
+        plan, problems = await validate_plan(orch, raw)
     if parse_error:
         problems.append({"path": "", "message": parse_error})
     return {"reply": visible or "Here is the plan.", "plan": plan, "problems": problems, "context": summary}

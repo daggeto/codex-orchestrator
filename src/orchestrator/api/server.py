@@ -399,6 +399,8 @@ async def list_workflows(request: web.Request) -> web.Response:
     orch: Orchestrator = request.app["orch"]
     wfs = []
     for name, wf in orch.workflows.items():
+        if name in getattr(orch, 'temp_workflows', ()):
+            continue
         wfs.append({
             "name": name,
             "description": wf.description,

@@ -1,4 +1,4 @@
-"""Task interview: the "Interview me" chat that ends in a brief and a plan."""
+"""Task interview: the "Interview me" chat, starting its plan items, and saving temporary workflows."""
 
 from __future__ import annotations
 
@@ -6,16 +6,26 @@ from aiohttp import web
 
 from orchestrator.builder_assistant import AssistantError
 from orchestrator.task_interview import chat
+from orchestrator.tasks import Conflict as TaskConflict
+from orchestrator.workflow_defs import Conflict as WorkflowConflict
+from orchestrator.profiles import Conflict as ProfileConflict
+from orchestrator.workflows.graph import GraphError, parse_graph, validate_graph
+from orchestrator.workflows.task_plan import known_profiles, submission, validate_plan
+
+
+async def _body(request):
+    try:
+        body = await request.json()
+    except ValueError:
+        raise ValueError("Expected a JSON body") from None
+    if not isinstance(body, dict):
+        raise ValueError("Expected a JSON object")
+    return body
 
 
 async def interview(request):
     try:
-        body = await request.json()
-    except ValueError:
-        return web.json_response({"error": "Expected a JSON body"}, status=400)
-    if not isinstance(body, dict):
-        return web.json_response({"error": "Expected a JSON object"}, status=400)
-    try:
+        body = await _body(request)
         return web.json_response(await chat(request.app["orch"], request.match_info["workspace_id"], body))
     except LookupError as exc:
         return web.json_response({"error": str(exc)}, status=404)
@@ -25,5 +35,80 @@ async def interview(request):
         return web.json_response({"error": str(exc)}, status=502)
 
 
+async def start_item(request):
+    """Start one item of a plan as a task. The plan is validated again; the browser copy is not trusted."""
+    orch = request.app["orch"]
+    try:
+        body = await _body(request)
+        plan, problems = await validate_plan(orch, body.get("plan"))
+        if problems or plan is None:
+            return web.json_response({"error": "The plan has problems; ask the interviewer to fix them",
+                                      "problems": problems}, status=400)
+        items = {item["id"]: item for item in plan["items"]}
+        item = items.get(body.get("item_id"))
+        if item is None:
+            raise LookupError("The plan has no such item")
+        if item["kind"] == "human":
+            raise ValueError("This step is yours to do; there is nothing to start")
+        if item["depends_on"]:
+            waits = ", ".join(items[dep]["title"] or dep for dep in item["depends_on"])
+            raise TaskConflict(f"Waits for {waits}. Start it after that is done.")
+        prompt, kind, settings = submission(plan, item)
+        task = await orch.tasks.submit(request.match_info["workspace_id"], prompt, kind, settings,
+                                       idempotency_key=body.get("idempotency_key"))
+        return web.json_response({"task_id": task["task_id"]}, status=202)
+    except TaskConflict as exc:
+        return web.json_response({"error": str(exc)}, status=409)
+    except LookupError as exc:
+        return web.json_response({"error": str(exc)}, status=404)
+    except (ValueError, TypeError, RuntimeError) as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
+async def save_workflow(request):
+    """Promote a task's temporary workflow (and its new profiles) to saved ones."""
+    orch = request.app["orch"]
+    try:
+        body = await _body(request)
+        task = await orch.store.task(request.match_info["task_id"])
+        if not task:
+            raise LookupError("Task not found")
+        graph = task["settings"].get("graph")
+        if not isinstance(graph, dict):
+            raise ValueError("This task does not run a temporary workflow")
+        name = body.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("A workflow name is required")
+        definition = {**graph, "name": name.strip()}
+        if isinstance(body.get("description"), str) and body["description"].strip():
+            definition["description"] = body["description"].strip()
+        temp_profiles = task["settings"].get("temp_profiles") or []
+        # Check everything before any profile is created.
+        graph_def, errors = parse_graph(definition)
+        if graph_def is not None and not errors:
+            errors = validate_graph(graph_def, known_profiles(orch, temp_profiles), orch.workflow_defs.reserved)
+        if errors:
+            raise GraphError(errors)
+        if await orch.store.one("SELECT 1 FROM workflow_defs WHERE name=? AND deleted_at IS NULL", (graph_def.name,)):
+            raise WorkflowConflict("A workflow with this name already exists")
+        created = []
+        for profile in temp_profiles:
+            if profile["name"] not in orch.roles:
+                await orch.profiles.create(profile)
+                created.append(profile["name"])
+        saved = await orch.workflow_defs.create(definition)
+        return web.json_response({"workflow": saved["name"], "profiles": created}, status=201)
+    except GraphError as exc:
+        return web.json_response({"error": "The workflow has problems", "problems": exc.errors}, status=400)
+    except (WorkflowConflict, ProfileConflict) as exc:
+        return web.json_response({"error": str(exc)}, status=409)
+    except LookupError as exc:
+        return web.json_response({"error": str(exc)}, status=404)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
 def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/task-interview", interview)
+    app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
+    app.router.add_post("/api/tasks/{task_id}/save-workflow", save_workflow)

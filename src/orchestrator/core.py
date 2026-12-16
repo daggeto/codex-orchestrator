@@ -60,6 +60,8 @@ class Orchestrator:
         self.audit: "AuditLog | None" = None
         self.roles: dict[str, RoleConfig] = {}
         self.workflows: dict[str, Workflow] = {}
+        # Temporary workflows from task plans (workflows/task_plan.py); never listed.
+        self.temp_workflows: set[str] = set()
         from orchestrator.workspaces import WorkspaceService
         from orchestrator.tasks import TaskService
         self.workspaces = WorkspaceService(self)
@@ -178,6 +180,8 @@ class Orchestrator:
         await self.workflow_defs.adopt_approved_brief_skip()
         await self.workflow_defs.adopt_baseline_checks()
         await self.workflow_defs.adopt_lanes()
+        from orchestrator.workflows.task_plan import restore_temp_workflows
+        await restore_temp_workflows(self)
 
     # ── Agent Management ────────────────────────────────────────────────
 
@@ -201,7 +205,8 @@ class Orchestrator:
         role_names = list(dict.fromkeys(role_names))
         existing = {}
         for name in role_names:
-            if name not in self.roles:
+            # Temporary profiles from a task plan exist only in the task's configurations.
+            if name not in self.roles and not (configurations and name in configurations):
                 raise ValueError(f"Unknown role: {name}. Available: {list(self.roles.keys())}")
             agents = self.registry.get_agents_by_role(name, task_id)
             if agents:

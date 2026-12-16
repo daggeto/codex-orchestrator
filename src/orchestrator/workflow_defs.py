@@ -441,7 +441,8 @@ class WorkflowDefService:
     async def list(self) -> dict[str, Any]:
         rows = await self.store.rows("SELECT * FROM workflow_defs WHERE deleted_at IS NULL ORDER BY name")
         system = [{"name": name, "description": wf.description, "required_roles": wf.required_roles}
-                  for name, wf in sorted(self.orch.workflows.items()) if name not in self._compiled]
+                  for name, wf in sorted(self.orch.workflows.items())
+                  if name not in self._compiled and name not in getattr(self.orch, 'temp_workflows', ())]
         return {"workflows": [self._view(r) for r in rows], "system": system}
 
     async def get(self, name: str) -> dict[str, Any]:
