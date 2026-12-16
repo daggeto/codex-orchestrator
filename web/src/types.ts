@@ -89,6 +89,19 @@ export interface DesignMessage {
   attachments?: AttachmentSubmission; files?: { attachment_id: string; filename: string }[];
 }
 export interface DesignInterviewReply { reply: string; brief: DesignBrief | null; design_system: { title: string; path: string } | null }
+export interface TaskPlanItem {
+  id: string; title?: string; kind: 'workflow' | 'chat' | 'human'; workflow?: string | null;
+  lanes?: { ui?: boolean | null; mode?: 'standard' | 'quick'; reason?: string } | null;
+  roles?: Record<string, { model?: string; effort?: string }>; depends_on?: string[]; prompt: string;
+}
+export interface TaskPlan {
+  brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };
+  items: TaskPlanItem[]; rationale?: string; manual_steps?: string[];
+}
+export interface TaskInterviewReply {
+  reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];
+  context: { workflows: string[]; design_system: string | null; designs: string[] };
+}
 export interface DesignToken { name: string; value?: string | Record<string, string>; usage?: string }
 export interface DesignTypeStyle { name: string; fontSize?: string; lineHeight?: string; fontWeight?: string | number; family?: string; group?: string; usage?: string }
 export interface DesignSystemDoc { id: string; title: string; path: string; markdown: string }

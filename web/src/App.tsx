@@ -15,6 +15,7 @@ import { AgentPage } from './pages/AgentPage';
 import { AgentProfilesPage } from './pages/AgentProfilesPage';
 import { WorkflowsPage } from './pages/WorkflowsPage';
 import { DesignBriefPage } from './pages/DesignBriefPage';
+import { TaskInterviewPage } from './pages/TaskInterviewPage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
 
 export function App() {
@@ -24,6 +25,7 @@ export function App() {
     <Route path="/repositories/:repositoryId/design-system" element={<DesignSystemPage />} />
     <Route path="/workspaces/:workspaceId" element={<WorkspacePage />} />
     <Route path="/workspaces/:workspaceId/design" element={<DesignBriefPage />} />
+    <Route path="/workspaces/:workspaceId/interview" element={<TaskInterviewPage />} />
     <Route path="/tasks" element={<TasksPage />} />
     <Route path="/tasks/:taskId" element={<TaskPage />} />
     <Route path="/agents/:agentId" element={<AgentPage />} />

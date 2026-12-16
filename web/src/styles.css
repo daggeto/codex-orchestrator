@@ -1143,3 +1143,11 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .assistant-panel-body .assistant-origin small { flex-basis: 100%; color: var(--fg-muted); }
 .assistant-panel-body .assistant-offers { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .assistant-panel-body .assistant-offers > span { min-width: 0; max-width: 100%; }
+
+/* Start new task: Interview me or Advanced */
+.start-task { display: grid; gap: var(--space-2); }
+.start-task-modes { display: flex; gap: var(--space-1); }
+.start-task-modes [aria-pressed=true] { background: var(--muted); color: var(--fg); font-weight: 600; }
+.start-task-interview { display: grid; gap: var(--space-3); justify-items: start; }
+.task-plan-items { display: grid; gap: var(--space-3); padding-left: var(--space-4); }
+.task-plan-items p { margin: 0 0 var(--space-1); }

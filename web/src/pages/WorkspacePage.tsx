@@ -5,6 +5,7 @@ import { DevSetupSheet } from '../components/DevSetupSheet';
 import { WorkspaceDesignSystem } from '../components/WorkspaceDesignSystem';
 import { designSystemApi } from '../designSystem';
 import { TaskComposer } from '../components/TaskComposer';
+import { StartTask } from '../components/StartTask';
 import { TaskRow } from '../components/TaskRow';
 import { PullRequestList } from '../components/PullRequestList';
 import { WorktreeInstance, useWorktreeInstance } from '../components/WorktreeInstance';
@@ -68,7 +69,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
     {error && <ResourceState error>{error} · Workspace details may be stale.</ResourceState>}
     {hasRemovalStatus ? <RemovalStatus removal={removal} backToMain={backToMain} /> : <MergeNotice workspace={workspace} merge={merge} stale={!!error} showDetails={showDetails} backToMain={backToMain} testUrl={instance.data?.state === 'running' ? instance.data.url : undefined} />}
     <div className="workspace-hub"><div className="workspace-main">
-      {workspace.status === 'active' && <TaskComposer workspace={workspace} stale={!!error} afterSubmit="stay" onSubmitted={tasks.refresh} submitVariant={!hasRemovalStatus && ['eligible', 'failed'].includes(notice) ? 'secondary' : 'primary'} />}
+      {workspace.status === 'active' && <StartTask workspace={workspace}><TaskComposer workspace={workspace} stale={!!error} afterSubmit="stay" onSubmitted={tasks.refresh} submitVariant={!hasRemovalStatus && ['eligible', 'failed'].includes(notice) ? 'secondary' : 'primary'} /></StartTask>}
       {tasks.loading && <ResourceState>Loading tasks…</ResourceState>}
       {tasks.error && <Notice tone="danger" title="Couldn't load tasks." action={<Button onClick={tasks.refresh}>Retry</Button>}>{tasks.error}</Notice>}
       {!tasks.loading && !tasks.error && !tasks.tasks.length && <EmptyState title={workspace.kind === 'worktree' ? 'No tasks in this worktree yet. Describe one above.' : 'No tasks in this checkout yet. Describe one above.'} />}
