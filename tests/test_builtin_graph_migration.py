@@ -49,8 +49,9 @@ class SeedParityTests(unittest.TestCase):
                      builtins.backend_feature_workflow, builtins.bugfix_workflow,
                      builtins.review_workflow, builtins.research_workflow,
                      builtins.pr_completion_workflow, feedback_analysis_workflow, scope_options_workflow]
-        seeds = {s['name']: s for s in builtins.builtin_graph_seeds()}
+        seeds = {s['name']: s for s in builtins.builtin_graph_seeds(include_retired=True)}
         self.assertEqual(len(seeds), 9)
+        self.assertEqual({s['name'] for s in builtins.builtin_graph_seeds()}, set(seeds) - builtins.RETIRED_WORKFLOWS)
         for factory in factories:
             expected = factory()
             expected.group = builtins.WORKFLOW_GROUPS.get(expected.name, '')
@@ -100,8 +101,7 @@ class StoredMigrationTests(unittest.IsolatedAsyncioTestCase):
         listing = await self.service.list()
         self.assertEqual(listing['system'], [])
         expected = [
-            'feedback-analysis', 'small-change', 'ui-small', 'backend-feature',
-            'bugfix', 'review', 'research', 'pr-completion', 'scope-options',
+            'feedback-analysis', 'small-change', 'pr-completion', 'scope-options',
             'feedback', 'feature', 'feature-lite', 'design-system',
             'feature-designed',  # Inherited from the rebased base, not migrated.
         ]
@@ -140,7 +140,7 @@ class StoredMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_nested_qa_is_visible_and_not_runnable(self):
         self.orch.roles.pop('qa')
         await self.service.reload()
-        for name in ('small-change', 'ui-small', 'backend-feature', 'bugfix'):
+        for name in ('small-change',):
             item = await self.service.get(name)
             self.assertFalse(item['runnable'])
             self.assertTrue(any("unknown profile 'qa'" in p['message'] for p in item['errors']))
@@ -159,6 +159,28 @@ class StoredMigrationTests(unittest.IsolatedAsyncioTestCase):
             config={}, state={'checkpoint': {'next_step': 'validate', 'variables': {}}})
         with self.assertRaisesRegex(ValueError, 'saved step validate is unavailable in workflow small-change'):
             continuation_checkpoint(self.orch.workflows['small-change'], record)
+
+    async def test_retire_unused_tombstones_once_and_keeps_history(self):
+        import json
+        from orchestrator.state.models import now
+        await self.store.write("DELETE FROM meta WHERE key='workflow_retire_unused_2026_12'")
+        for name in ('ui-small', 'prototype'):
+            await self.store.write("INSERT INTO workflow_defs (name,definition_json,version,created_at,updated_at) VALUES (?,?,1,?,?)",
+                                   (name, json.dumps({'name': name, 'nodes': [{'id': 'a', 'kind': 'agent', 'profile': 'prototype-architect'}]}), now(), now()))
+        for name in ('prototype-architect', 'implementer'):
+            await self.store.write("INSERT OR IGNORE INTO agent_profiles (name,provider,config_json,source,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                                   (name, 'codex', '{}', 'user', now(), now()))
+        await self.service.retire_unused()
+        rows = {r['name']: r['deleted_at'] for r in await self.store.rows('SELECT name,deleted_at FROM workflow_defs')}
+        self.assertIsNotNone(rows['ui-small'])
+        self.assertIsNotNone(rows['prototype'])
+        self.assertIsNone(rows['small-change'])
+        profiles = {r['name']: r['deleted_at'] for r in await self.store.rows('SELECT name,deleted_at FROM agent_profiles')}
+        self.assertIsNotNone(profiles['prototype-architect'])
+        self.assertIsNone(profiles['implementer'])
+        await self.service.seed_defaults()
+        await self.service.reload()
+        self.assertNotIn('ui-small', self.orch.workflows)
 
     async def test_shadow_row_is_adopted_once_with_history(self):
         import json

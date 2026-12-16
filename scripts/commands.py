@@ -138,18 +138,16 @@ COMMANDS = (
             "Waiting tasks remain visible in the sidebar. Revisions return directly to code review; "
             "material decisions can request specialist consultation, and substantial UI work can receive a final advisory UX report. "
             "Source inspection leaves visual/usability validation outstanding. "
-            "feature is an editable graph that stays local; its Automated Checks step first installs missing declared dependencies into checkout-local .venv and node_modules, then runs the checks. backend-feature tasks default to create_mr=false (local edits and commits); -v create_mr=true enables "
-            "draft PR/MR publication after current code approval, plus CI verification. Final UX findings are advisory follow-up work. pr-completion includes publication. "
+            "feature is an editable graph that stays local; its Automated Checks step first installs missing declared dependencies into checkout-local .venv and node_modules, then runs the checks. Final UX findings are advisory follow-up work. pr-completion includes publication. "
             "Ctrl+C closes the client while submitted work remains running. Failed tasks return a nonzero exit status. "
             "This command does not start or stop an orchestrator service.",
             ("""make task ARGS='"Add search to the transactions page"'""",
-             """make task ARGS='"Investigate slow imports" --workflow research --api-url http://127.0.0.1:8421'""",
+             """make task ARGS='"Fix the empty state copy" --workflow small-change --api-url http://127.0.0.1:8421'""",
              """make task ARGS='"Prototype a saved filter" --workflow feature-lite'""",
              """make task ARGS='"Add OAuth login" --workflow feature'""",
              """make task ARGS='"Build the home dashboard" --workflow feature -v design_file=/Users/me/project/design/home-dashboard'""",
              """make task ARGS='"Build the home dashboard" --workflow feature-designed -v design_file=/Users/me/project/design/home-dashboard'""",
-             """make task ARGS='"Design system from scratch (Mode: scratch)" --workflow design-system'""",
-             """make task ARGS='"Add a usage export API" --workflow backend-feature -v create_mr=true -v mr_base=main'""")),
+             """make task ARGS='"Design system from scratch (Mode: scratch)" --workflow design-system'""")),
     Command("roles", "List available role definitions and models.", "orch", ("roles",),
             "Reads role definitions from the configured roles directory and project roles directory. "
             "It shows the files only; the running service uses database agent profiles seeded from them, including web edits.",
@@ -160,7 +158,7 @@ COMMANDS = (
     Command("team", "Spawn a team using the supplied role names.", "orch", ("team",),
             "Pass space-separated roles, or omit them to use configured defaults. This CLI invocation stops "
             "its orchestrator on completion; use start --spawn-team for a long-running team. "
-            "Workflows discover their teams automatically: ui-small uses UX designer, implementer, reviewer and QA; backend-feature uses architect, implementer, reviewer and QA.",
+            "Workflows discover their teams automatically: small-change uses implementer, reviewer and QA; feature uses UX designer, architect, implementer, reviewer and QA.",
             ('make team ARGS="senior-ux-designer architect implementer reviewer"',)),
     Command("send", "Send a message to an agent by role.", "orch", ("send",),
             "Requires ROLE MESSAGE. Starts a saved non-task agent for the role on demand inside a leased task in a Git checkout; unavailable workspaces reject execution. Interrupted turns can continue from their task page using the saved session. Task-owned agents use task messaging. Quote the message inside ARGS to preserve it as one argument. "
@@ -183,8 +181,17 @@ COMMANDS = (
             "Requires AGENT_ID MESSAGE. Starts the selected saved non-task agent on demand inside a leased task in a Git checkout. Records task participation and retains continuation settings after interruption. Use --thread/-t to resume a thread and --cwd to set its working directory.",
             ("""make agent-send ARGS='design-agent "Continue the design" --thread THREAD_ID --cwd /path/to/repo'""",)),
     Command("workflow-list", "List workflows and their step counts.", "orch", ("workflow", "list"),
-            "The 14 default workflows are saved graphs seeded once: small-change, ui-small, backend-feature, bugfix, review, research, pr-completion, scope-options, feedback-analysis (internal), feedback, feature, feature-lite, feature-designed (Claude Design first) and design-system. Lists runnable definitions and those with problems.",
+            "The 9 default workflows are saved graphs seeded once: small-change, pr-completion, scope-options, feedback-analysis (internal), feedback, feature, feature-lite, feature-designed (Claude Design first) and design-system. ui-small, backend-feature, bugfix, review, research, prototype and backend-prototype were retired after the usage audit (make workflow-audit): the first start after the change deletes them once, keeping their revisions, together with the prototype-architect, prototype-implementer and prototype-ux-designer profiles, and they are not seeded again. Lists runnable definitions and those with problems.",
             ("make workflow-list",)),
+    Command("workflow-audit", "Show how often each workflow and agent profile was used.", "orch", ("workflow", "audit"),
+            "Reads the local database without starting the service or agents and changes nothing. "
+            "For each saved workflow it prints the number of tasks, the last use and a signal: active (used in the last 14 days), "
+            "idle N days, never used, or keep for workflows the service starts itself (feedback-analysis, feedback, scope-options, pr-completion, design-system). "
+            "Workflows that tasks used but that no longer exist are listed as gone. "
+            "For each agent profile it prints agent runs (fallback agents count toward their profile), the last use and the saved workflows that use it. "
+            "Both tables list source files that mention the quoted name, excluding tests and the built-in seed definitions. "
+            "--json prints the same data as JSON.",
+            ("make workflow-audit", "make workflow-audit ARGS='--json'")),
     Command("workflow-run", "Run a named workflow with variables and a target directory.", "orch", ("workflow", "run"),
             "In saved graph workflows, agents whose result a person reviews also return a plain-language summary that the approval shows first; the full result passes unchanged to later nodes and implementers. "
             "Default workflows are saved graphs seeded once. Their step structure and fixed settings are kept; description and step limit are editable on the Workflows page. Deletion is permanent; the task default small-change returns Unknown workflow until that name is recreated. Requires NAME. Repeat --var/-v KEY=VALUE for workflow inputs. --cwd sets the target repository; "
@@ -198,8 +205,8 @@ COMMANDS = (
             "scope-options prepares structured task splits without editing or checks; the dashboard previews explicit follow-up launches with publication disabled. feedback-analysis runs the analyst on Claude Opus when the claude CLI is available. Feedback approval runs the editable feedback graph workflow (planner with UX advisor, implementer, reviewer, QA), seeded on first start and changed in the workflow builder. It first verifies the saved approval and isolated Orch worktree, ignoring surrounding prompt whitespace and reporting the specific mismatch, then passes the captured evidence paths to its nodes. It never publishes or restarts the live service. "
             ""
             "small-change first records a read-only reviewer UX applicability assessment; a justified exemption permits implementation and correctness/usability review with up to 10 source revisions, "
-            "and generates its summary without another model call. It never publishes. small-change and ui-small "
-            "require one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
+            "and generates its summary without another model call. It never publishes. small-change "
+            "requires one clear outcome, straightforward acceptance criteria, a localized change using existing patterns and contracts, "
             "and a comfortably reviewable diff. Above five implementation files, explain why it remains small and continue if those conditions hold. "
             "Migrations, new background services or recovery systems, substantial contract or architectural changes, "
             "or dependencies or design decisions that break those conditions require escalation. A scope escalation waits for your choice "
@@ -224,14 +231,13 @@ COMMANDS = (
             "Revisions, including source revisions after QA repairs, return directly to the reviewer until approval, subject to revision and step limits. "
             "Before final QA, the implementer prepares checkout-local dependencies and correct Python imports, supplies tool paths, and preserves source and existing edits. Dependency/import-path-only QA blockers permit one setup repair and fresh check pass per cycle without a new source commit. In-scope source, manifest or lockfile blockers from setup or QA use the existing three-round repair budget, then fresh source approval, preparation and QA; external or persistent setup blockers stop with recovery guidance. Installation and testing restrictions still apply. "
             "Unclear decisions stop without requesting implementation; unchanged rejected commits stop with the implementer report. "
-            "ui-small uses a brief UX plan and reviewer approval; backend-feature uses architecture planning and reviewer approval; bugfix uses investigation and reviewer approval. "
-            "Only material decisions trigger a scoped UX or architecture consultation. "
+                        "Only material decisions trigger a scoped UX or architecture consultation. "
             "Substantial UI work can receive one final advisory UX report: QA first tries to capture screenshots at desktop and phone widths "
             "plus an axe scan from a disposable copy of the task commit, then the UX designer reports each criterion as met, unmet or not verifiable. "
             "Violations remain unresolved follow-up work without another revision cycle, and the completion report lists them. "
             "When the app cannot start, the report proceeds from source and lists visual checks as outstanding. "
-            "Completion compiles saved reports without another architect assignment. Optional backend-feature publication "
-            "requires code approval for the current commit, not UX approval. Incomplete agent turns cannot enter review. Implementation handoff and source review use the committed revision while preserving unrelated working edits; reviewers must inspect Git objects and reject requested changes missing from the commit. Final QA discloses local edits in its evidence; publication pushes approved commits while preserving those edits. small-change, feature, bugfix, and pr-completion "
+            "Completion compiles saved reports without another architect assignment. Publication "
+            "requires code approval for the current commit, not UX approval. Incomplete agent turns cannot enter review. Implementation handoff and source review use the committed revision while preserving unrelated working edits; reviewers must inspect Git objects and reject requested changes missing from the commit. Final QA discloses local edits in its evidence; publication pushes approved commits while preserving those edits. small-change, feature, and pr-completion "
             "reuse a selected worktree or create one from Main with task words and a unique suffix in its branch and folder name, shared by implementation, review, QA, and publication. "
             "Review uses the selected publication target even when the task branch differs. "
             "Existing PR/MR source and target branches are resolved before isolation and preserved when publishing from the task checkout. "
@@ -285,7 +291,7 @@ COMMANDS = (
             "with local commits and no publication. Scope stops show suggested task splits with standalone prompts, recommended workflows, "
             "required inputs, explicit start buttons and persistent links to accepted tasks. "
             "Before QA, the implementer prepares checkout-local dependencies and Python source resolution and hands off tool paths. Dependency/import-path-only blockers permit one setup repair per validation cycle without a source commit. In-scope source, manifest or lockfile blockers from setup or QA enter the existing bounded implementation repair and source review path before fresh preparation and QA; installation restrictions remain in force. "
-            "ui-small adds a brief UX plan, reviewer-owned approval, optional advisory UX reporting, and up to 10 source revision rounds; backend-feature assesses UX applicability after architecture and before implementation; material UX impact stops with ui-small/feature scope proposals. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; failures that also fail on the base commit are listed as pre-existing and do not block; unchanged repeat failures ask you before another repair, and unresolved blockers stop with task-page recovery guidance. Publication is opt-in for feature/backend-feature and "
+            "Material UX impact in small-change stops with feature scope proposals. Implementation workflows finish with applicable QA checks and up to three validation repairs per accepted cycle. QA may request scoped execution approval and retry a sandbox-restricted command once per pass, subject to task/repository restrictions and approval decisions. Failed checks reach the implementer even alongside environment blockers; failures that also fail on the base commit are listed as pre-existing and do not block; unchanged repeat failures ask you before another repair, and unresolved blockers stop with task-page recovery guidance. Publication is "
             "required for pr-completion. The monitor remains read-only.",
             ("make dev", 'make dev ARGS="--port 5174"')),
     Command("preview", "Serve the production web build locally.", "npm", ("run", "preview"),

@@ -7,7 +7,7 @@ from orchestrator.workflows.engine import Workflow
 
 def migrated_workflows():
     workflows = {}
-    for seed in builtin_graph_seeds():
+    for seed in builtin_graph_seeds(include_retired=True):
         graph, errors = parse_graph(seed)
         if errors:
             raise AssertionError(errors)

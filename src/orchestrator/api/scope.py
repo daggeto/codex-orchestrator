@@ -53,7 +53,7 @@ async def presentation(orch, task, run):
     # This option carries the original scope, never planner-expanded implementation directions.
     routing = variables.get('routing') or {}
     recommended = routing.get('workflow', 'feature')
-    if recommended in {'small-change', 'ui-small'}:
+    if recommended == 'small-change':
         recommended = 'feature'
     full = {'title': 'Continue the full request in ' + recommended, 'disposition': 'separate',
         'workflow': recommended, 'reason': routing.get('rationale') or 'Broader planning is needed; specialist relevance will be assessed before implementation.',

@@ -115,7 +115,7 @@ def task(ctx, description, workflow, api_url, cwd, var):
 
     if not description.strip():
         raise click.BadParameter("Task description cannot be empty", param_hint="description")
-    variables = {"create_mr": "false"} if workflow == "backend-feature" else {}
+    variables = {}
     for value in var:
         key, separator, content = value.partition("=")
         key = key.strip()
@@ -237,6 +237,29 @@ def workflow_list(ctx):
         click.echo(f"{name:<16} {len(wf.steps):<6} {wf.description[:40]}")
     for name, errors in sorted(orch.workflow_defs.errors.items()):
         click.echo(f"{name:<16} (not runnable: {len(errors)} problems)")
+
+
+@workflow.command("audit")
+@click.option("--json", "as_json", is_flag=True, help="Print the audit as JSON")
+@click.pass_context
+def workflow_audit(ctx, as_json):
+    """Show how often each workflow and agent profile was used, without changing anything."""
+    asyncio.run(_workflow_audit(ctx.obj, as_json))
+
+
+async def _workflow_audit(obj, as_json):
+    from dataclasses import asdict
+    from orchestrator.workflow_audit import audit, format_audit
+    orch = _get_orch(obj.get("config_path"))
+    await orch.store.init()
+    try:
+        result = await audit(orch.store, Path(__file__).resolve().parents[2])
+    finally:
+        await orch.store.close()
+    if as_json:
+        click.echo(json.dumps({key: [asdict(row) for row in rows] for key, rows in result.items()}, indent=2))
+    else:
+        click.echo(format_audit(result))
 
 
 @workflow.command("run")

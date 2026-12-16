@@ -28,6 +28,7 @@ _CAPTURE_MARKER = "workflow_capture_nodes"
 _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 _BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 _CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
+_RETIRE_MARKER = "workflow_retire_unused_2026_12"
 _OLD_CHECKS_TEXT = "Do not edit source, install dependencies or perform browser acceptance."
 
 
@@ -107,6 +108,35 @@ class WorkflowDefService:
                 await db.execute('INSERT INTO workflow_def_revisions (name,version,definition_json,created_at) VALUES (?,?,?,?)',
                                  (seed['name'], version, json.dumps(seed), stamp))
             await db.execute('INSERT INTO meta VALUES (?,?)', (marker, now()))
+
+    async def retire_unused(self) -> None:
+        """Once, delete the workflows and agent profiles retired by the usage audit.
+
+        Rows are tombstoned like a manual delete: revisions stay, and seeding never
+        recreates a tombstoned name. A retired profile that a remaining workflow
+        still uses is kept."""
+        from orchestrator.workflow_audit import profiles_in
+        from orchestrator.workflows.builtins import RETIRED_PROFILES, RETIRED_WORKFLOWS
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_RETIRE_MARKER,)):
+            return
+        for name in sorted(RETIRED_WORKFLOWS):
+            if await self.store.write("UPDATE workflow_defs SET deleted_at=?,updated_at=? WHERE name=? AND deleted_at IS NULL",
+                                      (now(), now(), name)):
+                logger.info("Workflow %s retired", name)
+        used: set[str] = set()
+        for row in await self.store.rows("SELECT definition_json FROM workflow_defs WHERE deleted_at IS NULL"):
+            profiles_in(row["definition"], used)
+        retired_profiles = False
+        for name in sorted(RETIRED_PROFILES - used):
+            if await self.store.write("UPDATE agent_profiles SET deleted_at=?,updated_at=? WHERE name=? AND deleted_at IS NULL",
+                                      (now(), now(), name)):
+                logger.info("Agent profile %s retired", name)
+                retired_profiles = True
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_RETIRE_MARKER, now()))
+        profiles = getattr(self.orch, "profiles", None)
+        if retired_profiles and profiles is not None:
+            await profiles.reload()
+        await self.reload()
 
     async def inherit_profile_fallbacks(self) -> None:
         """Once, drop node fallbacks that startup filled with the built-in default.

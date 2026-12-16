@@ -84,14 +84,13 @@ Keep the service terminal open and submit a task from another terminal:
 
 ```bash
 make task ARGS='"Add search to the transactions page"'
-make task ARGS='"Investigate slow imports" --workflow research'
+make task ARGS='"Add OAuth login" --workflow feature'
 ```
 
 `make task` connects to the running service, uses its target project, and starts
 task-owned workflow agents. It defaults to the small-change
 workflow with local edits and commits. Select `--workflow feature` for planned work,
-or `--workflow backend-feature` with `-v create_mr=true -v mr_base=main` to publish a
-draft PR/MR and verify CI. Other inputs use `-v KEY=VALUE`;
+then run `pr-completion` to publish a PR/MR and verify CI. Other inputs use `-v KEY=VALUE`;
 `--cwd` overrides the target project for that task.
 
 The command prints a run ID and waits for the result. Ctrl+C closes the task
@@ -134,7 +133,6 @@ orch supervised-send implementer "Fix the N+1 query in user list" --cwd /path/to
 
 # Run a multi-agent workflow
 orch workflow run feature -v task_description="Add OAuth login" --cwd /path/to/repo
-orch workflow run bugfix -v task_description="Race condition in sessions" --cwd /path/to/repo
 
 # Skills (reusable prompt templates with verification)
 orch skill run code-review reviewer -v diff="$(git diff)" --cwd /repo
@@ -208,9 +206,6 @@ Built-in pipelines:
 
 - **small-change** (task and web default): prepare checkout → implement → combined review → up to 10 revision rounds with verification → recorded summary. No publication.
 - **feature** (editable graph, seeded on first start): Claude UX brief → Codex technical plan → developer plan approval → Codex implementation ⇄ Claude code review (with an optional architect escalation) → automated checks (failures return to implementation) → advisory Claude UX review → developer acceptance. Local only; run `pr-completion` afterwards to publish. Each author's work is checked by the other model family.
-- **bugfix**: architect investigates, implementer fixes, qa verifies
-- **review**: send code to reviewer
-- **research**: parallel investigation by multiple agents, then synthesis
 - **pr-completion**: review committed branch changes, push to an existing/new
   PR/MR, poll CI, repair failures, review and push again until green
 
@@ -332,45 +327,9 @@ for recovery limits, retry contracts, and manual acceptance steps.
 The existing step budget and pause behavior remain in place. Runs predating reviewer-only approval can continue with their workspace, implementation, plans, and implementation conversations preserved. Old review gates and later stages resume at a fresh reviewer approval; unfinished preparation or implementation continues from its saved step. Saved approvals are invalidated, and Continue authorizes fresh final checks and a bounded repair cycle.
 Other definition changes can continue when the saved step still exists.
 
-The backend-feature workflow creates a draft GitHub PR (`gh`) or GitLab MR (`glab`) after
-code approval for the current commit when Git confirms committed changes.
-Final UX findings remain in the report and do not block this authorized publication.
-Install and authenticate the matching
-CLI (`gh auth login` or `glab auth login`) and make sure Git can push to `origin`.
-The workflow first looks for an open PR/MR on the current branch and reuses its
-source and target branches. Otherwise it discovers the provider's default branch
-through `gh`/`glab` repository metadata, or accepts an explicit target:
-
-```bash
-orch workflow run backend-feature -v task_description="Improve transaction linking" --cwd /path/to/repo -v mr_base=main
-```
-
-Existing local edits are allowed and preserved. Existing PR/MR branches and feature branches with
-committed work are reused. Otherwise the workflow creates `orch/feature-<run_id>`
-before implementation and leaves it checked out for inspection. The reviewer and any final advisory UX report
-inspect the entire proposed PR/MR diff, including existing branch commits.
-Approved commits are pushed without force, then the workflow uses the existing
-request or creates a draft. No request is created when there is no diff against
-the target. Dirty files, branch changes, missing tools, or publication errors
-produce `mr_status=blocked` with an `mr_reason` and fail the workflow. Successful
-publication returns `mr_url` and Git-derived `mr_files`, including documentation.
-
-After creating or finding the PR/MR, the implementer checks CI and the preview
-deployment for its latest commit. The workflow finishes successfully only when
-both are confirmed green (`mr_ci_status=green`). Each monitoring turn lasts at
-most five minutes, with an additional minute allowed to report. Queued/running
-results return `CI_PENDING`, and monitoring continues in another turn until
-green or cancellation. Progress is emitted as `workflow.mr.ci` events. Failed
-checks, unavailable evidence, or an unresponsive verification agent fail the
-workflow with `mr_ci_status=blocked` or `timeout` and an explanation in
-`mr_ci_report`, including the PR/MR link and check/deployment links. Missing or
-skipped deployment checks do not count as green. This step monitors remote results;
-it does not run local tests,
-push fixes, rerun jobs, or merge.
-
-Use `-v create_mr=false` to disable publication. For custom GitHub/GitLab hosts,
-also pass `-v mr_provider=github` or `-v mr_provider=gitlab`. The existing
-`bugfix`, `review`, and `research` workflows do not publish PRs/MRs.
+Implementation workflows stay local. To publish, run `pr-completion` on the task's
+branch: it reviews the committed changes, pushes to an existing or new PR/MR, polls CI
+and repairs failures until green. See [docs/pr-completion.md](docs/pr-completion.md).
 
 ## HTTP API
 
@@ -900,38 +859,24 @@ Manual acceptance (not performed during implementation):
    merge/archive controls while busy. Switch workspaces during submission and
    polling; no previous workspace result or error may appear in the new page.
 
-### Small UI and backend tasks
+### Small tasks
 
 The reviewer owns source approval in every implementation workflow, including
-bugfix and PR completion. It compares the complete diff with the request and all
+PR completion. It compares the complete diff with the request and all
 supplied UX and architecture acceptance criteria. Required improvements go back
 to the implementer, then directly to the reviewer. QA validates the approved
 commit; UX and architecture specialists provide plans and advice.
 
-Select `ui-small` for a component refactor, quick UX fix, or small section using
-existing patterns. Its team is senior-ux-designer, implementer, reviewer, and QA.
-A brief UX plan guides implementation. The reviewer verifies the implementation
-against that plan and the request, then sends required improvements directly to
-the implementer until approval, with up to 10 source revisions. UX can provide
-scoped advice and one final advisory report; it is not an approval gate. If findings
-remain after the tenth revision, the reviewer's explanation appears in the saved
-report and failure message. Scope limits
-match small-change: one clear outcome, straightforward acceptance criteria, a localized
-change using existing patterns, and a comfortably reviewable diff. More than five
-implementation files requires an explanation, not an automatic stop. Migrations,
-new background services or recovery systems, substantial contract or architectural
-changes, and dependencies or design decisions that break those conditions require
-escalation. Publication is disabled.
+`small-change` scope limits: one clear outcome, straightforward acceptance criteria,
+a localized change using existing patterns, and a comfortably reviewable diff. More
+than five implementation files requires an explanation, not an automatic stop.
+Migrations, new background services or recovery systems, substantial contract or
+architectural changes, and dependencies or design decisions that break those
+conditions require escalation. Use `feature` or `feature-lite` for UI work that needs
+a UX brief, and `feature` for backend work that needs an architecture plan.
 
-Select `backend-feature` for architecture planning, implementation, code review,
-and final QA without dedicated UX stages. Necessary UI changes are allowed but
-must be disclosed with affected files, rationale, and pending UX review.
-Publication is optional and defaults off in task submissions.
-
-```sh
-make task ARGS='"Improve the empty state on the dashboard" --workflow ui-small'
-make task ARGS='"Add server-side export filtering" --workflow backend-feature'
-```
+The `ui-small`, `backend-feature`, `bugfix`, `review` and `research` workflows were
+retired after the usage audit (`make workflow-audit`).
 
 The matching implementer recipes are available in agent conversations. Recipes
 provide guidance; independent reviews and revision limits belong to workflows.

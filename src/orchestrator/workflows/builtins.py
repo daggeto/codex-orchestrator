@@ -515,13 +515,23 @@ WORKFLOW_GROUPS: dict[str, str] = {
     "pr-completion": "Review and ship",
     "research": "Explore and plan",
     "scope-options": "Explore and plan",
-    "prototype": "Explore and plan",
-    "backend-prototype": "Explore and plan",
     "design-system": "Design",
     "feedback": "Feedback",
 }
 
-def builtin_graph_seeds():
+# Retired after the December 2026 usage audit (make workflow-audit). Startup
+# deletes them once (WorkflowDefService.retire_unused) and seeding skips them.
+# The ui-small, backend-feature, bugfix, review and research factories stay
+# because their step classes are shared and tested; prototype and
+# backend-prototype were built in the workflow builder and have no factory.
+RETIRED_WORKFLOWS = frozenset({
+    "ui-small", "backend-feature", "bugfix", "review", "research", "prototype", "backend-prototype",
+})
+# Deleted with them, unless a remaining workflow still uses the profile.
+RETIRED_PROFILES = frozenset({"prototype-architect", "prototype-implementer", "prototype-ux-designer"})
+
+
+def builtin_graph_seeds(include_retired=False):
     """Code-owned defaults; registration belongs exclusively to stored definitions."""
     from orchestrator.workflows.scope import scope_options_workflow
     from orchestrator.workflows.step_types import serialize_workflow
@@ -529,6 +539,8 @@ def builtin_graph_seeds():
         small_change_workflow, ui_small_workflow, backend_feature_workflow,
         bugfix_workflow, review_workflow, research_workflow, pr_completion_workflow,
         scope_options_workflow)]
+    if not include_retired:
+        workflows = [w for w in workflows if w.name not in RETIRED_WORKFLOWS]
     seeds = []
     for workflow in workflows:
         workflow.group = WORKFLOW_GROUPS.get(workflow.name, "")

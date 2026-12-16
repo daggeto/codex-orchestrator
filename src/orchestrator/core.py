@@ -166,6 +166,7 @@ class Orchestrator:
         """Seed default graphs, then compile web-built graph workflows stored in the database."""
         await self.workflow_defs.seed_defaults()
         await self.workflow_defs.adopt_builtin_graphs()
+        await self.workflow_defs.retire_unused()
         await self.workflow_defs.inherit_profile_fallbacks()
         await self.workflow_defs.adopt_design_file_inputs()
         await self.workflow_defs.adopt_design_folder_inputs()

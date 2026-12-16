@@ -173,8 +173,8 @@ class TaskService:
                 variables = settings.setdefault('variables', {})
                 if (workflow.name == FEEDBACK_WORKFLOW or settings.get('feedback_safety')) and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
                     raise ValueError('Feedback successors never publish')
-                if workflow.name in {'small-change', 'ui-small'} and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
-                    raise ValueError('This local workflow never publishes; select feature or backend-feature for PR/MR publication')
+                if workflow.name == 'small-change' and str(variables.get('create_mr', False)).lower() not in {'false', '0', 'no'}:
+                    raise ValueError('This local workflow never publishes; select feature for PR/MR publication')
                 from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, grant_design_access, normalize_design_file
                 if workflow.design_stage:
                     # Claude Design writes the folder during the task, so it starts from a prepared brief.

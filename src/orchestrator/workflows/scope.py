@@ -17,7 +17,7 @@ Include a fenced scope-suggestions block containing a JSON array of 1 to 6 objec
 Each object must contain title, disposition (keep or separate), workflow, reason,
 prompt, context, and required_inputs (an array of questions, empty when ready).
 Use workflow=current for the subset that fits the requested workflow. For separate
-tasks choose small-change, ui-small, backend-feature, or feature as appropriate.
+tasks choose small-change or feature as appropriate.
 Explain which rule the separate task exceeds. Include at least one separate task;
 include a keep task whenever a useful subset can be done within the current rules.
 Prompts must stand alone: state the outcome, boundaries, acceptance criteria,
@@ -31,7 +31,7 @@ Place the block before the final standalone SCOPE_ESCALATION line."""
 
 def proposals(value, workflow):
     """Reject malformed model output as a whole; never silently launch a partial split."""
-    if workflow not in {'small-change', 'ui-small', 'feature', 'backend-feature', 'bugfix', 'pr-completion'} or not isinstance(value, list) or not 1 <= len(value) <= 6:
+    if workflow not in {'small-change', 'feature', 'pr-completion'} or not isinstance(value, list) or not 1 <= len(value) <= 6:
         raise ValueError('Expected 1 to 6 scope proposals for an implementation workflow')
     result = []
     for item in value:
@@ -47,7 +47,7 @@ def proposals(value, workflow):
             raise ValueError('Invalid scope disposition')
         if clean['workflow'] == 'current':
             clean['workflow'] = workflow
-        if clean['workflow'] not in {'small-change', 'ui-small', 'backend-feature', 'feature', workflow}:
+        if clean['workflow'] not in {'small-change', 'feature', workflow}:
             raise ValueError('Unsupported suggested workflow')
         if clean['disposition'] == 'keep' and clean['workflow'] != workflow:
             raise ValueError('The retained subset must use the requested workflow')
