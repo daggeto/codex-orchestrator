@@ -96,7 +96,7 @@ export interface TaskPlanItem {
   temp_workflow?: GraphDefinition | null; temp_profiles?: Record<string, unknown>[];
   lanes?: { ui?: boolean | null; mode?: 'standard' | 'quick'; reason?: string } | null;
   roles?: Record<string, { model?: string; effort?: string }>; depends_on?: string[]; prompt: string;
-  done_when?: 'manual' | 'design_folder'; chain?: TaskPlanStep[];
+  done_when?: 'manual' | 'design_folder'; design?: string; acceptance?: string[]; chain?: TaskPlanStep[];
 }
 export interface TaskPlan {
   brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };
@@ -107,7 +107,9 @@ export type MissionItemStatus = 'waiting' | 'ready' | 'running' | 'done' | 'bloc
 export interface MissionItem {
   item_id: string; kind: TaskPlanItem['kind']; title: string; status: MissionItemStatus; depends_on: string[];
   task_id: string | null; waits_for: string[]; design_folder?: string; base_branch?: string; also_needs?: string[];
-  error?: string; done_by?: 'person' | 'design_folder';
+  error?: string; done_by?: 'person' | 'design_folder'; design?: string;
+  /** The named design folder's check while the step is not done (design_files.design_status). */
+  design_check?: { state: 'pending' | 'incomplete'; label: string; folder?: string; problem?: string; screens?: number };
   task?: { task_id: string; status: string; phase: string; title: string; workspace_id: string; branch: string | null };
 }
 export interface Mission {

@@ -21,6 +21,7 @@ components, tokens and patterns and never copy its markup or styles.
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -105,6 +106,42 @@ def normalize_design_file(value) -> str:
         raise ValueError(f'Design folder not found: {path}')
     read_manifest(path)
     return str(path)
+
+
+DESIGN_SLUG = re.compile(r'^[a-z0-9][a-z0-9-]{0,63}$')
+# A folder that changed this recently may still be mid-export.
+SETTLE_SECONDS = 60
+
+
+def design_status(roots, slug: str) -> dict:
+    """Where the named ``design/<slug>/`` folder stands, from a cheap file check.
+
+    ``state`` is ``pending`` (no folder in any checkout), ``incomplete`` (a folder
+    exists but its manifest, a screen, BRIEF.md or tokens.json is missing or
+    invalid, or it changed in the last minute) or ``ready``. ``problem`` says what
+    is missing; a ready status also gives ``folder`` and ``screens``."""
+    found = [Path(root) / DESIGN_DIR / slug for root in roots]
+    found = [folder.resolve() for folder in found if folder.is_dir()]
+    if not found:
+        return {'state': 'pending', 'label': f'{DESIGN_DIR}/{slug}'}
+    best = None
+    for folder in found:
+        status = {'state': 'incomplete', 'label': f'{DESIGN_DIR}/{slug}', 'folder': str(folder)}
+        try:
+            manifest = read_manifest(folder)
+            missing = [name for name in ('BRIEF.md', 'tokens.json') if not (folder / name).is_file()]
+            if missing:
+                raise ValueError('Missing ' + ' and '.join(missing))
+            status['screens'] = len(manifest['screens'])
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(_updated(folder))
+            if age.total_seconds() < SETTLE_SECONDS:
+                raise ValueError('Files changed in the last minute; waiting for the export to finish')
+            status['state'] = 'ready'
+            return status
+        except (OSError, ValueError) as exc:
+            status['problem'] = str(exc)
+        best = best or status
+    return best
 
 
 def _updated(folder: Path) -> str:

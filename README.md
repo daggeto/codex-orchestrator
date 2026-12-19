@@ -500,10 +500,17 @@ together with any new profiles it uses.
 A plan with more than one item starts as a mission of linked tasks. Items that
 wait for nothing start right away, each in its own worktree from the main
 checkout. A dependent item branches from its first upstream item, and starting
-it early is refused with what it waits for. A human design step is done when a
-new design folder appears or when you mark it done, and a feature item that
-depends on it gets that folder as its design. The mission page shows live item
-statuses, Start and Mark done actions, task links and the suggested merge order.
+it early is refused with what it waits for. Each agent item carries only its
+own Done when lines, so a backend item is never judged against UI criteria.
+
+A human design step names the `design/<slug>/` folder it creates. The mission
+page shows Waiting for design until that folder exists in the interview or main
+checkout, then Design incomplete with what is missing (a valid `design.json`,
+every screen it lists, `BRIEF.md`, `tokens.json`, or a minute without changes).
+Once the folder is complete, or you mark the step done, a feature item that
+depends on it gets that folder as its design. The mission page also shows live
+item statuses, Start and Mark done actions, task links and the suggested merge
+order.
 
 ### Advanced composer
 

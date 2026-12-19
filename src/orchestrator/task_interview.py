@@ -38,7 +38,7 @@ GUIDE = """## How Orch works
 - Review edges loop: the reviewer approves or requests changes, and the author revises until approved or the revision limit is hit.
 - Code review, approvals and automated checks always run. Only nodes marked run_if can be trimmed by lanes.
 - Human steps pause the task for the developer: plan approval, acceptance, design approval.
-- A plan with several items runs as a mission of linked tasks. Items that wait for nothing start at once, each in its own worktree. An item unlocks when everything in its depends_on is done (a workflow after developer acceptance, a chat when completed, a human step when marked done or its design folder appears). It then branches from its first upstream item's branch, so list the item whose code it builds on first. A design folder from an upstream human step is passed to a feature workflow automatically.
+- A plan with several items runs as a mission of linked tasks. Items that wait for nothing start at once, each in its own worktree. An item unlocks when everything in its depends_on is done (a workflow after developer acceptance, a chat when completed, a human step when marked done or its named design/<slug>/ folder is complete). It then branches from its first upstream item's branch, so list the item whose code it builds on first. A design folder from an upstream human step is passed to a feature workflow automatically.
 - Design work: a design brief interview produces a brief; Claude Desktop (or a feature-designed task) turns it into a design/<slug>/ folder that feature tasks use as direction.
 
 ## Usage hints

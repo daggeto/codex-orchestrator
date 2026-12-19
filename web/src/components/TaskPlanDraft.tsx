@@ -98,8 +98,9 @@ export function TaskPlanDraft({ plan, statuses, actions }: {
               {status && <Badge variant={status.tone} icon={false}>{status.label}</Badge>}
             </header>
             {item.kind === 'human'
-              ? <p className="task-plan-instruction">{item.prompt.split('\n')[0]}<br /><small>{item.done_when === 'design_folder' ? 'Done when the design folder appears, or when you mark it done' : 'Done when you mark it done'}</small></p>
+              ? <p className="task-plan-instruction">{item.prompt.split('\n')[0]}<br /><small>{item.done_when === 'design_folder' ? `Done when ${item.design ? `design/${item.design}/` : 'the design folder'} is complete, or when you mark it done` : 'Done when you mark it done'}</small></p>
               : !!item.chain?.length && <ol className="task-plan-chain">{item.chain.map(step => <Step key={step.id} step={step} />)}</ol>}
+            {!!item.acceptance?.length && <ul className="muted task-plan-reason" aria-label="Done when">{item.acceptance.map(line => <li key={line}>{line}</li>)}</ul>}
             {item.lanes?.reason && <p className="muted task-plan-reason">{item.lanes.reason}</p>}
             {waits.length > 0 && <p className="muted">Waits for {waits.join(', ')}</p>}
             {actions?.(item)}

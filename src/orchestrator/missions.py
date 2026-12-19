@@ -8,8 +8,11 @@ item. Item status is one of:
   human items wait for you.
 - ``running``: its task exists and has not finished.
 - ``done``: its task completed (a workflow completes after developer acceptance,
-  a chat when you complete the session), or a human step was marked done or saw
-  its design folder appear.
+  a chat when you complete the session), or a human step was marked done. A
+  design step names its ``design/<slug>/`` folder and is done when that folder
+  is complete (``design_files.design_status``); until then the item shows that
+  check as ``design_check``, pending or incomplete with what is missing. Steps
+  saved before slugs existed fall back to any new or changed design folder.
 - ``blocked``: its task failed or was cancelled.
 
 Statuses are derived from the tasks and the checkout whenever a mission is read
@@ -78,17 +81,21 @@ class MissionService:
             raise Conflict('The main checkout is merging, being archived, or unavailable')
         return main
 
-    async def _design_folders(self, mission: dict[str, Any]) -> dict[str, str]:
-        """Valid design folders in the interview checkout and the main checkout: {path: updated}."""
-        from orchestrator.design_files import discover_design_files
+    async def _design_roots(self, mission: dict[str, Any]) -> list[str]:
+        """The interview checkout, then the main checkout: where Claude Desktop saves designs."""
         workspace = await self.store.workspace_record(mission['workspace_id'])
-        roots = {workspace['path']} if workspace else set()
+        roots = [workspace['path']] if workspace else []
         if workspace:
             main = await self.store.one("SELECT path FROM workspaces WHERE repository_id=? AND kind='main'", (workspace['repository_id'],))
-            if main:
-                roots.add(main['path'])
+            if main and main['path'] not in roots:
+                roots.append(main['path'])
+        return roots
+
+    async def _design_folders(self, mission: dict[str, Any]) -> dict[str, str]:
+        """Valid design folders in the design roots: {path: updated}. Only for steps saved without a slug."""
+        from orchestrator.design_files import discover_design_files
         folders: dict[str, str] = {}
-        for root in roots:
+        for root in await self._design_roots(mission):
             if Path(root).is_dir():
                 for entry in await asyncio.to_thread(discover_design_files, Path(root)):
                     if not entry.get('error'):
@@ -115,7 +122,7 @@ class MissionService:
             raise LookupError('Mission not found')
         items = await self._items(mission_id)
         original = {item['item_id']: json.dumps(item['detail'], sort_keys=True) for item in items}
-        folders = None
+        folders = roots = None
         status: dict[str, str] = {}
         for item in items:
             detail = item['detail']
@@ -124,7 +131,17 @@ class MissionService:
                 state = task['status'] if task else 'cancelled'
                 status[item['item_id']] = 'done' if state in TASK_DONE else 'blocked' if state in TASK_BLOCKED else 'running'
             elif item['kind'] == 'human':
-                if not detail.get('done') and detail.get('done_when') == 'design_folder':
+                if not detail.get('done') and detail.get('design'):
+                    from orchestrator.design_files import design_status
+                    roots = roots if roots is not None else await self._design_roots(mission)
+                    check = await asyncio.to_thread(design_status, roots, detail['design'])
+                    if check['state'] == 'ready':
+                        detail['done'] = {'by': 'design_folder', 'at': now()}
+                        detail['design_folder'] = check['folder']
+                        detail.pop('design_check', None)
+                    else:
+                        detail['design_check'] = check
+                elif not detail.get('done') and detail.get('done_when') == 'design_folder':
                     folders = folders if folders is not None else await self._design_folders(mission)
                     baseline = detail.get('baseline') or {}
                     fresh = sorted(((updated, path) for path, updated in folders.items() if baseline.get(path) != updated), reverse=True)
@@ -161,7 +178,8 @@ class MissionService:
                     'depends_on': item['depends_on'], 'task_id': item['task_id'],
                     'waits_for': [titles[dep] for dep in item['depends_on'] if dep in titles and
                                   next(i for i in items if i['item_id'] == dep)['status'] != 'done'],
-                    **{key: item['detail'][key] for key in ('design_folder', 'base_branch', 'also_needs', 'error') if item['detail'].get(key)}}
+                    **{key: item['detail'][key] for key in ('design', 'design_check', 'design_folder', 'base_branch', 'also_needs', 'error')
+                       if item['detail'].get(key)}}
             if item['detail'].get('done'):
                 view['done_by'] = item['detail']['done']['by']
             if item['task_id']:
@@ -209,9 +227,6 @@ class MissionService:
             mission_id = uuid.uuid4().hex
             title = plan['brief']['title'] or 'Mission'
             stamp = now()
-            # Folders that exist now do not count for a design step; a new or changed one does.
-            folders = (await self._design_folders({'workspace_id': workspace_id})
-                       if any(item.get('done_when') == 'design_folder' for item in plan['items']) else {})
             async with self.store.transaction() as db:
                 await db.execute('INSERT INTO missions (mission_id,workspace_id,title,brief_json,plan_json,status,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
                                  (mission_id, workspace_id, title, json.dumps(plan['brief']), json.dumps(plan), 'active', idempotency_key, stamp, stamp))
@@ -220,7 +235,7 @@ class MissionService:
                     if item['kind'] == 'human':
                         detail['done_when'] = item.get('done_when') or 'manual'
                         if detail['done_when'] == 'design_folder':
-                            detail['baseline'] = folders
+                            detail['design'] = item['design']
                     await db.execute('INSERT INTO mission_items (mission_id,item_id,task_id,kind,title,depends_on_json,status,detail_json,position,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
                                      (mission_id, item['id'], None, item['kind'], item['title'] or item['id'], json.dumps(item['depends_on']),
                                       'waiting' if item['depends_on'] else 'ready', json.dumps(detail), position, stamp))

@@ -51,12 +51,13 @@ When you are done, give a two or three sentence summary of the plan and end your
  "items": [{"id": "backend", "title": "Backend API", "kind": "workflow | chat | human",
             "workflow": "<catalog name or null>", "temp_workflow": null, "temp_profiles": [],
             "lanes": {"ui": false, "mode": "standard", "reason": "..."},
-            "roles": {}, "depends_on": [], "done_when": "manual | design_folder", "prompt": "the full task prompt for this item"}],
+            "roles": {}, "depends_on": [], "acceptance": ["the observable checks this item delivers"],
+            "done_when": "manual | design_folder", "design": "<slug>", "prompt": "the full task prompt for this item"}],
  "rationale": "why this plan is the cheapest that works",
  "manual_steps": ["anything the developer must do by hand"]}
 ```
 
-Rules for the block: item ids are short kebab-case and unique; depends_on names other item ids; a chat item sets workflow to null and may name one profile in roles; a human item has a prompt that tells the developer exactly what to do and sets done_when (design_folder when the step ends with a new design/<slug>/ folder, otherwise manual); lanes apply only to catalog workflows; roles only override model and effort of profiles the item uses. Each prompt must stand alone: an agent that never saw this chat must be able to do the work from it. Always send the complete plan, not a diff. Never claim anything was started or saved."""
+Rules for the block: item ids are short kebab-case and unique; depends_on names other item ids; a chat item sets workflow to null and may name one profile in roles; a human item has a prompt that tells the developer exactly what to do and sets done_when (design_folder when the step ends with a new design/<slug>/ folder, otherwise manual); a design_folder item names that folder's slug in design, and the step is done only when design/<slug>/ has a valid design.json, every screen it lists, BRIEF.md and tokens.json; workflow and chat items list in acceptance only the brief's acceptance lines they deliver (every acceptance line belongs to at least one item; a backend item never lists UI checks); human items have no acceptance; lanes apply only to catalog workflows; roles only override model and effort of profiles the item uses. Each prompt must stand alone: an agent that never saw this chat must be able to do the work from it. Always send the complete plan, not a diff. Never claim anything was started or saved."""
 
 [role.features]
 

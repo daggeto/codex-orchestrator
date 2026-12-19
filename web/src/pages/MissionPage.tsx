@@ -16,6 +16,7 @@ export function missionStatus(item: MissionItem): PlanBoxStatus {
   if (item.status === 'done') return { label: 'Done', tone: 'done' };
   if (item.status === 'blocked') return { label: item.task?.status === 'cancelled' ? 'Cancelled' : 'Failed', tone: 'danger' };
   if (item.status === 'waiting') return { label: 'Locked', tone: 'idle' };
+  if (item.status === 'ready' && item.design_check) return { label: item.design_check.state === 'pending' ? 'Waiting for design' : 'Design incomplete', tone: 'waiting' };
   if (item.status === 'ready') return item.kind === 'human' ? { label: 'Waiting for you', tone: 'waiting' } : { label: 'Ready', tone: 'idle' };
   return item.task?.status === 'waiting_input' ? { label: 'Waiting for you', tone: 'waiting' } : { label: 'Running', tone: 'running' };
 }
@@ -58,6 +59,9 @@ export function MissionPage() {
       {item.kind === 'human' && item.status === 'ready' && <>
         {planItems.get(item.item_id)?.done_when === 'design_folder' &&
           <p><Link to={`${workspacePath}/design`}>Open the design brief interview</Link></p>}
+        {item.design_check && <p className="muted">{item.design_check.state === 'pending'
+          ? <>Save the design as <code>{item.design_check.label}/</code> in this checkout.</>
+          : <><code>{item.design_check.label}/</code>: {item.design_check.problem}</>}</p>}
         <Button size="sm" disabled={!!acting} onClick={() => void act(item, 'done')}>{icon(Check)} Mark done</Button>
       </>}
       {item.design_folder && <p className="muted">Design: <code>{item.design_folder.split('/').slice(-2).join('/')}</code></p>}
