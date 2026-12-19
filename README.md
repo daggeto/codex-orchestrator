@@ -485,7 +485,30 @@ Main-folder execution can be selected explicitly. All workflow roles share the
 resolved checkout. Workspace leases serialize workflows and conversational turns
 in the same checkout. Different workspaces can execute concurrently.
 
-Choose Workflow or Agent conversation. Conversations support a role, model,
+### Interview me and missions
+
+Start new task opens Interview me by default. The task interviewer reads the
+checkout, asks one question at a time and stops when you say "move on". It ends
+with a task plan that the server validates: workflows, lanes, model and effort
+overrides, dependencies and human `done_when` signals. The page shows the plan as
+a diagram with Start, Change something and Open in Advanced.
+
+A plan can use a temporary workflow. It lives only in that task's settings and
+stays out of workflow lists. Save as workflow on the task makes it permanent,
+together with any new profiles it uses.
+
+A plan with more than one item starts as a mission of linked tasks. Items that
+wait for nothing start right away, each in its own worktree from the main
+checkout. A dependent item branches from its first upstream item, and starting
+it early is refused with what it waits for. A human design step is done when a
+new design folder appears or when you mark it done, and a feature item that
+depends on it gets that folder as its design. The mission page shows live item
+statuses, Start and Mark done actions, task links and the suggested merge order.
+
+### Advanced composer
+
+The Advanced composer is the original task form. Choose Workflow or Agent
+conversation. Conversations support a role, model,
 Codex effort, and a recipe from the existing skill registry. A skill may include
 optional `settings` with `model` and `effort`. The task snapshots the effective
 configuration, including the recipe prompt. Defaults apply first, then role,

@@ -75,7 +75,7 @@ runs pass through explicit UX compatibility reassessment and developer approval.
    technical plan changes return to planning and fresh approval. Change files during
    assessment and confirm implementation does not start. Exercise merge reservations, cancellation during chat,
    malformed author responses, and service interruption during queued actions.
-8. Confirm backend-feature and ui-small do not acquire an approval gate.
+8. Confirm small-change does not acquire an approval gate.
 
 Automated regression cases are in `tests/test_plan_approval.py`. They have not been
 run. Tests, typecheck, build, and browser acceptance require a separate explicit

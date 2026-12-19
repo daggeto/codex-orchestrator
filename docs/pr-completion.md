@@ -45,7 +45,7 @@ open request exists, an explicit target must agree with its existing target.
 
 This workflow does not implement a new feature from scratch. First commit the
 feature or repair, then run `pr-completion`. It also publishes work
-finished by the local-only `feature` graph, and helps after `backend-feature`
+finished by the local-only `feature` graph, and helps after a workflow
 reports a publication or CI blocker.
 
 ## Interruption and resume

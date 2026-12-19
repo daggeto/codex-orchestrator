@@ -8,12 +8,11 @@ service operations or changes to global configuration.
 `feature` is an editable graph outside these versioned gates: its UX brief, plan
 approval, review and advisory UX review are graph nodes. When the task names a
 design folder, the UX nodes take their direction from that design instead of
-inventing one, and map it onto existing components (see [Design files](design-files.md)). `ui-small` keeps its compact UX brief and reviewer cycle, without adding
-architecture or developer approval. `small-change` adds a read-only reviewer
+inventing one, and map it onto existing components (see [Design files](design-files.md)).
+`small-change` adds a read-only reviewer
 applicability assessment after checkout preparation. Feedback implementation places
 that assessment after its planner handoff; planner directions cannot expand the
-approved brief. Bugfix assesses after investigation, and backend-feature after
-architecture. PR completion assesses before its first source repair; monitoring
+approved brief. PR completion assesses before its first source repair; monitoring
 and publication alone do not introduce retrospective UX planning.
 
 An exemption identifies the affected source and explains why the request changes
@@ -21,7 +20,7 @@ no material user goal, action, information presentation, interaction, navigation
 or user-facing state contract. Restoring an established interaction identifies
 that interaction and why no new experience decision is needed. Material impact
 on a path without UX planning stops before edits and saves validated proposals
-for `ui-small` or `feature`. Unresolved impact cannot become an exemption.
+for `feature`. Unresolved impact cannot become an exemption.
 Proposals require an explicit workflow choice; nothing launches automatically.
 
 ## Planning and records
@@ -66,8 +65,7 @@ Replacement plans include `reconciliation` rows for every preceding criterion:
 `id`, `disposition` (`retained`, `refined`, `replaced`, `removed`) and `rationale`. Replacements
 also name `replacement_id`; the new criterion names its `predecessor`. Retained
 criteria preserve their effective statement and applicability, including approved
-refinements. Refinements preserve IDs and explain their changes. Feature changes return through developer approval. Changed requirements
-on `ui-small` require scope recovery. Exemption cannot discard a preceding plan.
+refinements. Refinements preserve IDs and explain their changes. Feature changes return through developer approval. Exemption cannot discard a preceding plan.
 
 ## Approval and consultation
 

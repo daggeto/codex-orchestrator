@@ -1,5 +1,9 @@
 # Stored workflow migration
 
+Historical record. ui-small, backend-feature, bugfix, review, research, prototype
+and backend-prototype were retired in December 2026 after the usage audit
+(`make workflow-audit`), so the tables below no longer match the seeded catalog.
+
 Original planning baseline: f4c5bf03a6868f0f3d6f91d7ca390c301f7f9c80.
 The selected history was rebased onto 0cb3a32, which already seeds the additional
 ordinary graph feature-designed (workflow_defs.py and feature_designed.py in that
