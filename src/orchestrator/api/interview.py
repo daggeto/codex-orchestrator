@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from aiohttp import web
 
+from orchestrator import interview_workflows
 from orchestrator.builder_assistant import AssistantError
 from orchestrator.missions import PlanProblems
 from orchestrator.task_interview import chat
@@ -57,6 +58,7 @@ async def start_item(request):
         prompt, kind, settings = submission(plan, item)
         task = await orch.tasks.submit(request.match_info["workspace_id"], prompt, kind, settings,
                                        idempotency_key=body.get("idempotency_key"))
+        await interview_workflows.record(orch, plan, item, task)
         return web.json_response({"task_id": task["task_id"]}, status=202)
     except TaskConflict as exc:
         return web.json_response({"error": str(exc)}, status=409)
@@ -158,6 +160,46 @@ async def complete_mission_item(request):
                                                                           request.match_info["item_id"]))
 
 
+@_mission_errors
+async def list_repository_missions(request):
+    return web.json_response(await request.app["orch"].missions.for_repository(request.match_info["repository_id"]))
+
+
+@_mission_errors
+async def mission_item_candidates(request):
+    """Tasks that could take over a mission step, split-off tasks of that step first."""
+    return web.json_response(await request.app["orch"].missions.candidates(request.match_info["mission_id"],
+                                                                           request.match_info["item_id"]))
+
+
+@_mission_errors
+async def replace_mission_item(request):
+    """Link another task to a mission step ({"task_id": id}) or start the step over ({"task_id": null})."""
+    body = await _body(request)
+    if "task_id" not in body:
+        raise ValueError("task_id is required: a task id, or null to start over")
+    return web.json_response(await request.app["orch"].missions.replace(request.match_info["mission_id"],
+                                                                        request.match_info["item_id"], body["task_id"]))
+
+
+async def list_interview_workflows(request):
+    return web.json_response(await interview_workflows.list_all(request.app["orch"]))
+
+
+async def vote_interview_workflow(request):
+    """Mark an interviewer-built workflow good or bad: {"vote": "good" | "bad" | null, "note": "..."}."""
+    try:
+        body = await _body(request)
+        if "vote" not in body:
+            raise ValueError("vote is required: good, bad or null")
+        return web.json_response(await interview_workflows.vote(
+            request.app["orch"], request.match_info["name"], body["vote"], body.get("note", "")))
+    except LookupError as exc:
+        return web.json_response({"error": str(exc)}, status=404)
+    except ValueError as exc:
+        return web.json_response({"error": str(exc)}, status=400)
+
+
 def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/task-interview", interview)
     app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
@@ -167,3 +209,8 @@ def register(app):
     app.router.add_get("/api/missions/{mission_id}", get_mission)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/start", start_mission_item)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/done", complete_mission_item)
+    app.router.add_get("/api/missions/{mission_id}/items/{item_id}/candidates", mission_item_candidates)
+    app.router.add_post("/api/missions/{mission_id}/items/{item_id}/replace", replace_mission_item)
+    app.router.add_get("/api/repositories/{repository_id}/missions", list_repository_missions)
+    app.router.add_get("/api/interview-workflows", list_interview_workflows)
+    app.router.add_post("/api/interview-workflows/{name}/vote", vote_interview_workflow)

@@ -142,7 +142,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: 
     <summary>Continue workflow</summary>
     <h4>How to continue</h4>
     <ol>
-      <li>Check the recorded cause under Needs your attention and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
+      <li>Check Failure details at the top of the page and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
       <li>Choose <strong>{checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. Completed steps are skipped.</li>
       <li>Follow progress on this page. If the workflow stops again, it returns here with the new cause.</li>
     </ol>

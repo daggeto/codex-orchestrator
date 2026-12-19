@@ -32,7 +32,9 @@ export function TaskInterviewPage() {
 /** The prompt a plan item starts with, as the server builds it (workflows/task_plan.py submission). */
 function itemPrompt(plan: TaskPlan, item: TaskPlanItem) {
   const lines = [item.prompt];
-  if (plan.brief.acceptance?.length) lines.push('', '## Done when', ...plan.brief.acceptance.map(line => `- ${line}`));
+  const criteria = item.acceptance?.length ? item.acceptance
+    : plan.items.filter(entry => entry.kind !== 'human').length === 1 ? plan.brief.acceptance : [];
+  if (criteria?.length) lines.push('', '## Done when', ...criteria.map(line => `- ${line}`));
   if (plan.brief.out_of_scope?.length) lines.push('', '## Out of scope', ...plan.brief.out_of_scope.map(line => `- ${line}`));
   return lines.join('\n');
 }

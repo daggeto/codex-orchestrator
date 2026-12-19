@@ -96,7 +96,17 @@ export interface TaskPlanItem {
   temp_workflow?: GraphDefinition | null; temp_profiles?: Record<string, unknown>[];
   lanes?: { ui?: boolean | null; mode?: 'standard' | 'quick'; reason?: string } | null;
   roles?: Record<string, { model?: string; effort?: string }>; depends_on?: string[]; prompt: string;
-  done_when?: 'manual' | 'design_folder'; design?: string; acceptance?: string[]; chain?: TaskPlanStep[];
+  acceptance?: string[]; done_when?: 'manual' | 'design_folder'; design?: string; chain?: TaskPlanStep[];
+}
+/** A workflow the task interviewer built for a plan item, with the developer's vote (interview_workflows.py). */
+export interface InterviewWorkflowRun {
+  task_id: string; title: string; status: string; phase: string; created_at: string; completed_at?: string | null;
+  usage: { cost_usd: number; estimated: boolean; agent_minutes: number; input_tokens: number; output_tokens: number };
+}
+export interface InterviewWorkflow {
+  workflow_name: string; title: string; plan_title: string; prompt: string; rationale: string;
+  graph: GraphDefinition; chain: TaskPlanStep[]; vote: 'good' | 'bad' | null; vote_note: string;
+  voted_at?: string | null; created_at: string; tasks: InterviewWorkflowRun[];
 }
 export interface TaskPlan {
   brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };
@@ -110,6 +120,8 @@ export interface MissionItem {
   error?: string; done_by?: 'person' | 'design_folder'; design?: string;
   /** The named design folder's check while the step is not done (design_files.design_status). */
   design_check?: { state: 'pending' | 'incomplete'; label: string; folder?: string; problem?: string; screens?: number };
+  /** Tasks this step ran before it was replaced, oldest first. */
+  replaced?: { task_id: string; at: string }[];
   task?: { task_id: string; status: string; phase: string; title: string; workspace_id: string; branch: string | null };
 }
 export interface Mission {
@@ -117,9 +129,19 @@ export interface Mission {
   plan: TaskPlan; items: MissionItem[];
   merge_order: { item_id: string; title: string; branch: string; workspace_id: string; merged: boolean }[];
 }
-export interface MissionSummary {
+/** One unfinished mission across all workspaces, for the overview (missions.py list_active). */
+export interface ActiveMissionSummary {
   mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string; updated_at: string;
   total: number; done: number; running: number; needs_you: number; blocked: number;
+}
+/** One row of a repository's missions (missions.py for_repository). */
+export interface MissionSummary {
+  mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string; updated_at: string;
+  steps: number; counts: Partial<Record<MissionItemStatus, number>>;
+}
+/** A task that could take over a mission step; from_item marks tasks split off from that step's tasks. */
+export interface MissionCandidate {
+  task_id: string; title: string; status: string; phase: string; created_at: string; branch: string | null; from_item: boolean;
 }
 export interface TaskInterviewReply {
   reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];
@@ -186,7 +208,7 @@ export interface InputRequest {
   request_id: string; kind: string; prompt: string; options: unknown[];
 }
 export interface TaskView {
-  failure_recovery?: { run_id: string | null; category: string; problem: string; next_step: string; details: string; progress: string } | null;
+  failure_recovery?: { run_id: string | null; category: string; problem: string; next_step: string; details: string; progress: string; reason: string; reason_source: 'recorded' | 'category'; implemented: boolean } | null;
   workflow_progress?: WorkflowProgress | null;
   recoveries?: RecoveryIncident[];
   plan_approval?: import('./components/PlanApproval').PlanApprovalState | null;
@@ -214,6 +236,7 @@ export interface RecoveryIncident {
 
 export interface ScopeSuggestion {
   full_request?: boolean;
+  recommended?: boolean;
   id: string; title: string; disposition: 'keep' | 'separate'; workflow: string;
   reason: string; prompt: string; context: string; required_inputs: string[];
   task_id: string | null; available: boolean;

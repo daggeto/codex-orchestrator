@@ -24,7 +24,7 @@ _DESIGN_FOLDER_MARKER = "workflow_design_folder_inputs"
 _DESIGN_SYSTEM_SPLIT_MARKER = "workflow_design_system_split_build"
 _QA_CHECKS_MARKER = "workflow_fresh_qa_checks"
 _HOW_TO_RUN_MARKER = "workflow_how_to_run_handoff"
-_CAPTURE_MARKER = "workflow_capture_nodes"
+_NO_VISUAL_QA_MARKER = "workflow_remove_visual_qa_2026_12"
 _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 _BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 _CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
@@ -314,13 +314,16 @@ class WorkflowDefService:
         await self._adopt_once(_HOW_TO_RUN_MARKER, ACCEPTANCE_NODES, adopt,
                                "now reports how to run the work at acceptance")
 
-    async def adopt_capture_nodes(self) -> None:
-        """Once, add the screenshot capture step to stored implementation graphs.
+    async def remove_visual_qa(self) -> None:
+        """Once, drop screenshot capture and the visual UX review from stored graphs.
 
-        It goes where the seeds put it (workflows/capture.py CAPTURE_POINTS), only
-        when the two neighbouring nodes are still connected as seeded."""
-        from orchestrator.workflows.capture import CAPTURE_POINTS, adopt
-        await self._adopt_once(_CAPTURE_MARKER, CAPTURE_POINTS, adopt, "now takes screenshots for review")
+        The developer checks screens by hand. Inputs of a removed node are joined
+        to its successors (workflows/capture.py remove_visual_qa); the previous
+        version stays in the revision history and running tasks keep theirs."""
+        from orchestrator.workflows.capture import VISUAL_QA_GRAPHS, remove_visual_qa
+        await self._adopt_once(_NO_VISUAL_QA_MARKER, VISUAL_QA_GRAPHS, remove_visual_qa,
+                               "no longer takes screenshots or runs a visual UX review")
+        await self.reload()
 
     async def adopt_approved_brief_skip(self) -> None:
         """Once, let stored feature-designed plan approval pass on an approved, unchanged design."""

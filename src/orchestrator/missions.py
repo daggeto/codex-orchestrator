@@ -178,7 +178,7 @@ class MissionService:
                     'depends_on': item['depends_on'], 'task_id': item['task_id'],
                     'waits_for': [titles[dep] for dep in item['depends_on'] if dep in titles and
                                   next(i for i in items if i['item_id'] == dep)['status'] != 'done'],
-                    **{key: item['detail'][key] for key in ('design', 'design_check', 'design_folder', 'base_branch', 'also_needs', 'error')
+                    **{key: item['detail'][key] for key in ('design', 'design_check', 'design_folder', 'base_branch', 'also_needs', 'error', 'replaced')
                        if item['detail'].get(key)}}
             if item['detail'].get('done'):
                 view['done_by'] = item['detail']['done']['by']
@@ -331,18 +331,141 @@ class MissionService:
             base = workspace['branch']
         if base:
             settings['base_branch'] = base
-        if kind == 'workflow' and settings.get('workflow'):
+        if kind == 'workflow' and (settings.get('workflow') or settings.get('graph')):
             folder = next((by_id[dep]['detail'].get('design_folder') for dep in item['depends_on']
                            if by_id[dep]['detail'].get('design_folder')), None)
-            workflow = self.orch.workflows.get(settings['workflow'])
+            if settings.get('graph') is not None:
+                from orchestrator.workflows.task_plan import register_temp
+                workflow, _ = register_temp(self.orch, settings['graph'], settings.get('temp_profiles'))
+            else:
+                workflow = self.orch.workflows.get(settings['workflow'])
             if folder and workflow is not None and workflow.design_input and not workflow.design_stage:
                 settings['variables'][DESIGN_FILE_VARIABLE] = folder
+        # A fresh start after "Start over" needs its own key, or submit returns the replaced task.
+        attempt = item['detail'].get('attempt', 0)
+        key = _key(mission_id, item_id) if not attempt else _key(mission_id, item_id, str(attempt))
         task = await self.orch.tasks.submit(main['workspace_id'], prompt, kind, settings, isolation='always',
-                                            idempotency_key=_key(mission_id, item_id))
+                                            idempotency_key=key)
         await self.store.write('UPDATE mission_items SET task_id=?,status=?,updated_at=? WHERE mission_id=? AND item_id=?',
                                (task['task_id'], 'running', now(), mission_id, item_id))
         await self._note(mission_id, item_id, base_branch=base, also_needs=also or None, error=None)
+        from orchestrator import interview_workflows
+        await interview_workflows.record(self.orch, plan, plan_item, task)
         return task
+
+    # ── Replacing an item's task ────────────────────────────────────────
+
+    async def _repository(self, workspace_id: str) -> str | None:
+        workspace = await self.store.workspace_record(workspace_id)
+        return workspace['repository_id'] if workspace else None
+
+    async def _replaceable(self, mission_id: str, item_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        mission, items = await self.refresh(mission_id)
+        item = next((entry for entry in items if entry['item_id'] == item_id), None)
+        if item is None:
+            raise LookupError('The mission has no such item')
+        if item['kind'] == 'human':
+            raise ValueError('This step is yours to do; mark it done when it is')
+        if item['status'] == 'done':
+            raise Conflict('This step is done. Its task can no longer be replaced.')
+        return mission, item
+
+    async def candidates(self, mission_id: str, item_id: str) -> list[dict[str, Any]]:
+        """Tasks in the mission's repository that could take over this item.
+
+        Tasks split off from one of the item's tasks (scope recovery, at any depth)
+        come first and carry ``from_item``. Tasks already used by a mission item and
+        archived tasks are left out.
+        """
+        mission, item = await self._replaceable(mission_id, item_id)
+        repository_id = await self._repository(mission['workspace_id'])
+        if not repository_id:
+            raise LookupError('The mission checkout no longer exists')
+        rows = await self.store.rows(
+            "SELECT t.task_id,t.title,t.status,t.phase,t.created_at,t.settings_json,w.branch FROM tasks t "
+            "JOIN workspaces w ON w.workspace_id=t.workspace_id WHERE w.repository_id=? AND t.archived_at IS NULL "
+            "AND t.task_id NOT IN (SELECT task_id FROM mission_items WHERE task_id IS NOT NULL) "
+            "ORDER BY t.created_at DESC LIMIT 200", (repository_id,))
+        origin = {row['task_id']: ((row['settings'] or {}).get('scope_origin') or {}).get('task_id') for row in rows}
+        own = {entry['task_id'] for entry in item['detail'].get('replaced', [])} | ({item['task_id']} if item['task_id'] else set())
+
+        def from_item(task_id: str) -> bool:
+            seen: set[str] = set()
+            source = origin.get(task_id)
+            while source and source not in seen:
+                if source in own:
+                    return True
+                seen.add(source)
+                source = origin.get(source)
+            return False
+
+        views = [{'task_id': row['task_id'], 'title': row['title'], 'status': row['status'], 'phase': row['phase'],
+                  'created_at': row['created_at'], 'branch': row['branch'], 'from_item': from_item(row['task_id'])}
+                 for row in rows]
+        views.sort(key=lambda view: not view['from_item'])  # stable: newest first within each group
+        return views[:50]
+
+    async def replace(self, mission_id: str, item_id: str, task_id: str | None) -> dict[str, Any]:
+        """Point an item at another task, or with no task, clear it so the item starts over.
+
+        The replaced task is left as it is and remembered in the item's history.
+        Starting over submits a new task straight away when nothing blocks it.
+        """
+        if task_id is not None and (not isinstance(task_id, str) or not task_id):
+            raise ValueError('task_id must be a task id, or null to start over')
+        async with self.lock:
+            mission, item = await self._replaceable(mission_id, item_id)
+            if task_id is not None and task_id == item['task_id']:
+                raise ValueError('This task already runs this step')
+            if task_id is None and not item['task_id']:
+                raise ValueError('This step has no task yet. Start it instead.')
+            history = list(item['detail'].get('replaced', []))
+            if item['task_id']:
+                history.append({'task_id': item['task_id'], 'at': now()})
+            if task_id is not None:
+                task = await self.store.task(task_id)
+                if not task:
+                    raise LookupError('Task not found')
+                if task.get('archived_at'):
+                    raise Conflict('That task is archived')
+                if await self._repository(task['workspace_id']) != await self._repository(mission['workspace_id']):
+                    raise ValueError('That task belongs to another repository')
+                used = await self.store.one('SELECT mission_id,item_id FROM mission_items WHERE task_id=?', (task_id,))
+                if used:
+                    raise Conflict('That task already runs a mission step')
+                await self.store.write("UPDATE tasks SET settings_json=json_set(settings_json,'$.mission',json(?)),updated_at=? WHERE task_id=?",
+                                       (json.dumps({'id': mission_id, 'title': mission['title'], 'item': item_id}), now(), task_id))
+                await self.store.write('UPDATE mission_items SET task_id=?,updated_at=? WHERE mission_id=? AND item_id=?',
+                                       (task_id, now(), mission_id, item_id))
+                await self._note(mission_id, item_id, replaced=history, error=None)
+            else:
+                await self.store.write('UPDATE mission_items SET task_id=NULL,updated_at=? WHERE mission_id=? AND item_id=?',
+                                       (now(), mission_id, item_id))
+                await self._note(mission_id, item_id, replaced=history, attempt=item['detail'].get('attempt', 0) + 1,
+                                 base_branch=None, also_needs=None, error=None)
+                _, items = await self.refresh(mission_id)
+                if next(entry for entry in items if entry['item_id'] == item_id)['status'] == 'ready':
+                    try:
+                        await self._start(mission_id, item_id)
+                    except (Conflict, ValueError, RuntimeError, LookupError) as exc:
+                        await self._note(mission_id, item_id, error=str(exc))
+        return await self.get(mission_id)
+
+    async def for_repository(self, repository_id: str) -> list[dict[str, Any]]:
+        """Missions started in any checkout of a repository, newest first, with step counts."""
+        missions = await self.store.rows(
+            "SELECT m.mission_id,m.workspace_id,m.title,m.status,m.created_at,m.updated_at FROM missions m "
+            "JOIN workspaces w ON w.workspace_id=m.workspace_id WHERE w.repository_id=? ORDER BY m.created_at DESC",
+            (repository_id,))
+        views = []
+        for mission in missions:
+            _, items = await self.refresh(mission['mission_id'])
+            counts: dict[str, int] = {}
+            for item in items:
+                counts[item['status']] = counts.get(item['status'], 0) + 1
+            views.append({**mission, 'status': 'done' if items and counts.get('done') == len(items) else mission['status'],
+                          'steps': len(items), 'counts': counts})
+        return views
 
     async def mark_done(self, mission_id: str, item_id: str) -> dict[str, Any]:
         async with self.lock:

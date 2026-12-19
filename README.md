@@ -489,13 +489,22 @@ in the same checkout. Different workspaces can execute concurrently.
 
 Start new task opens Interview me by default. The task interviewer reads the
 checkout, asks one question at a time and stops when you say "move on". It ends
-with a task plan that the server validates: workflows, lanes, model and effort
-overrides, dependencies and human `done_when` signals. The page shows the plan as
-a diagram with Start, Change something and Open in Advanced.
+with a task plan that the server validates: dependencies, model and effort
+choices and human `done_when` signals. The page shows the plan as a diagram with
+Start, Change something and Open in Advanced.
 
-A plan can use a temporary workflow. It lives only in that task's settings and
-stays out of workflow lists. Save as workflow on the task makes it permanent,
-together with any new profiles it uses.
+The interviewer never uses saved workflows. For every workflow item it builds the
+graph itself from agent and human nodes: which steps run, in what order, which
+profile fills each, and the model and effort each uses. It aims for speed, so the
+usual shape is a Codex implementer and one Claude review. One rule is enforced:
+profiles that write to the checkout run on Codex (mechanical work), read-only
+profiles run on Claude (thinking). Screenshots and visual QA are left to you.
+
+The built workflow lives only in that task's settings and stays out of workflow
+lists. Save as workflow on the task makes it permanent, together with any new
+profiles it uses. Every built workflow is also listed on Rated workflows, with
+the tasks that ran it and their cost and agent time. Mark one good or bad and say
+why; the interviewer reads the latest rated workflows as examples to copy or avoid.
 
 A plan with more than one item starts as a mission of linked tasks. Items that
 wait for nothing start right away, each in its own worktree from the main
@@ -510,7 +519,15 @@ every screen it lists, `BRIEF.md`, `tokens.json`, or a minute without changes).
 Once the folder is complete, or you mark the step done, a feature item that
 depends on it gets that folder as its design. The mission page also shows live
 item statuses, Start and Mark done actions, task links and the suggested merge
-order.
+order. The main checkout page lists the repository's missions, and the overview
+shows the active ones.
+
+A step whose task failed, or that you want to run differently, has Replace task.
+Use another task links a task you already have to the step. Tasks split off from
+the step's task by scope recovery are listed first. Start over submits a fresh
+task from the mission plan. Either way the old task is left as it is and stays in
+the step's history, and steps that wait for this one build on the new task. A
+done step cannot be replaced.
 
 ### Advanced composer
 

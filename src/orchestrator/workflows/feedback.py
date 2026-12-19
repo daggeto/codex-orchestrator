@@ -329,10 +329,6 @@ FEEDBACK_GRAPH = {
     ],
 }
 
-# Screenshots of the implementation go to the reviewer (workflows/capture.py).
-from orchestrator.workflows.capture import insert_capture  # noqa: E402
-
-insert_capture(FEEDBACK_GRAPH, 'implement', 'review')
 
 # UX, screenshot and escalation steps a task can skip through its lanes (workflows/lanes.py).
 from orchestrator.workflows.lanes import apply_conditions  # noqa: E402

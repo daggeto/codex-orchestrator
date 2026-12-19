@@ -238,3 +238,56 @@ def insert_capture(data: dict[str, Any], after: str, before: str, node_id: str =
 def adopt(name: str, data: dict[str, Any]) -> bool:
     point = CAPTURE_POINTS.get(name)
     return bool(point) and insert_capture(data, *point)
+
+
+# ── Removing visual QA (December 2026) ──────────────────────────────────
+# The developer checks screens by hand, so the seeded graphs no longer take
+# screenshots or run the advisory visual UX review. The capture node kind stays
+# runnable for tasks that started with it.
+
+VISUAL_REVIEW_NODES = {"feature": "ux-review", "feature-designed": "ux-review"}
+VISUAL_QA_GRAPHS = ("feature", "feature-designed", "feature-lite", "feedback")
+
+
+def _drop_node(data: dict[str, Any], node_id: str) -> None:
+    """Remove a pass-through node, joining its inputs to its successors.
+
+    An input edge into the node is retargeted to each successor, unless the
+    source already reaches that successor (for example through a review edge),
+    in which case the edge is dropped."""
+    edges = data.get("edges", [])
+    incoming = [e for e in edges if e.get("to") == node_id]
+    outgoing = [e for e in edges if e.get("from") == node_id]
+    successors = [e.get("to") for e in outgoing if e.get("to") != node_id]
+    kept = [e for e in edges if e.get("to") != node_id and e.get("from") != node_id]
+    for edge in incoming:
+        source = edge.get("from")
+        for target in successors:
+            if source == target or any(e.get("from") == source and e.get("to") == target for e in kept):
+                continue
+            kept.append({**edge, "id": f"{source}-{target}", "to": target})
+    data["edges"] = kept
+    data["nodes"] = [n for n in data.get("nodes", []) if n.get("id") != node_id]
+    if data.get("entry") == node_id and successors:
+        data["entry"] = successors[0]
+
+
+def remove_visual_qa(name: str, data: dict[str, Any]) -> bool:
+    """Drop screenshot capture and visual UX review nodes from a graph. Returns whether it changed."""
+    changed = False
+    for node in [n for n in data.get("nodes", []) if n.get("kind") == "capture"]:
+        _drop_node(data, node["id"])
+        changed = True
+    review = VISUAL_REVIEW_NODES.get(name)
+    if review and any(n.get("id") == review for n in data.get("nodes", [])):
+        _drop_node(data, review)
+        changed = True
+    if not changed:
+        return False
+    gone = "{{" + (review or "capture") + "."
+    for node in data.get("nodes", []):
+        text = node.get("instructions") or ""
+        text = text.replace(SCREENSHOT_REVIEW, "")
+        text = "\n".join(line for line in text.split("\n") if gone not in line)
+        node["instructions"] = text
+    return True

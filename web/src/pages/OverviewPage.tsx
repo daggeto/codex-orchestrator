@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ArrowUp, CircleAlert, CircleCheck, CircleMinus, CircleQuestionMark, FolderGit2, ListChecks, LoaderCircle, Plus, Search } from 'lucide-react';
 import { useNavigation } from '../navigation';
-import type { MissionSummary, TaskRecord } from '../types';
+import type { ActiveMissionSummary, TaskRecord } from '../types';
 import { useResource } from '../useResource';
 import { TaskRow, taskStatus, taskTone } from '../components/TaskRow';
 import { taskContextLabel } from '../components/TaskList';
@@ -50,7 +50,7 @@ function groupOf(task: TaskRecord) {
 
 export function OverviewPage() {
   const { data, error, refresh } = useNavigation();
-  const { data: missions } = useResource<MissionSummary[]>('/api/missions');
+  const { data: missions } = useResource<ActiveMissionSummary[]>('/api/missions');
   const pullIndex = usePullRequestIndex((data?.repositories || []).map(repository => repository.repository_id));
   const [params, setParams] = useSearchParams();
   const view = (views.find(item => item.id === params.get('view'))?.id ?? 'active') as View;

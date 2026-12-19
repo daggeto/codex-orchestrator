@@ -1,4 +1,4 @@
-import { Activity, Archive, LayoutDashboard, Bot, ChevronRight, FolderGit2, GitBranch, ListTodo, MessageSquareText, Workflow } from 'lucide-react';
+import { Activity, Archive, LayoutDashboard, Bot, ChevronRight, FolderGit2, GitBranch, ListTodo, MessageSquareText, ThumbsUp, Workflow } from 'lucide-react';
 import { taskListUrl } from '../taskUrls';
 import { Link, useLocation } from 'react-router';
 import { useNavigation } from '../navigation';
@@ -97,6 +97,7 @@ export function RepositorySidebar() {
       <Link to="/repositories" aria-current={current('/repositories')}><FolderGit2 aria-hidden="true" />Repositories</Link>
       <Link to="/profiles" aria-current={current('/profiles')}><Bot aria-hidden="true" />Agents</Link>
       <Link to="/workflows" aria-current={current('/workflows')}><Workflow aria-hidden="true" />Workflows</Link>
+      <Link to="/rated-workflows" aria-current={current('/rated-workflows')}><ThumbsUp aria-hidden="true" />Rated workflows</Link>
       <Link to="/feedback" aria-current={current('/feedback')}><MessageSquareText aria-hidden="true" />Feedback loop</Link>
       <Link to="/monitor" aria-current={current('/monitor')}><Activity aria-hidden="true" />Service monitor</Link>
     </nav>

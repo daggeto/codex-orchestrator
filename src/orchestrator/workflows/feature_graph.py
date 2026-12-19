@@ -1,11 +1,11 @@
 """Seed for the editable feature graph: UX brief, technical plan, developer approval,
-implementation with cross-family code review, automated checks, an advisory UX
-review and human acceptance. Local only; publish afterwards with pr-completion.
+implementation with cross-family code review, automated checks and human
+acceptance. No screenshots or visual UX review: the developer checks screens by hand. Local only; publish afterwards with pr-completion.
 
 Models alternate between families so no author approves its own work:
 Claude (feature-ux-designer) writes the UX brief, Codex (architect) turns it into a
 plan, Codex (implementer) builds it, Claude (feature-reviewer) approves the code,
-Codex (qa) runs the checks and Claude reviews the experience at the end.
+Codex (qa) runs the checks.
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ REVISION = ('\n\nIf this is a revision, address the latest upstream results firs
 FEATURE_GRAPH = {
     'name': FEATURE_WORKFLOW,
     'description': 'Feature: Claude UX brief, Codex plan, developer approval, Codex implementation '
-                   'reviewed by Claude, automated checks, advisory UX review, then human acceptance. '
+                   'reviewed by Claude, automated checks, then human acceptance (visual checks by hand). '
                    'Local only; publish with pr-completion.',
     'entry': 'ux',
     'max_iterations': 60,
@@ -140,25 +140,6 @@ FEATURE_GRAPH = {
          'allowed_statuses': ['done', 'changes_requested', 'blocked'],
          'outputs': ['commands', 'not_run'],
          'position': {'x': 1540.0, 'y': 40.0}},
-        {'id': 'ux-review', 'label': 'UX Review (Advisory)', 'kind': 'agent', 'profile': 'feature-ux-designer',
-         'instructions': 'Write one advisory UX review of the approved, checked implementation.\n\n'
-            'Request: {{task}}\nDesign folder: {{design_file}}\n'
-            'UX criteria:\n{{ux.outputs.experience_criteria}}\n\n'
-            'Design spec:\n{{ux.outputs.design_spec}}\n\n'
-            'When a design folder is named, also rate fidelity to the design\'s intent (hierarchy, '
-            'content, copy, states) and the use of project components and tokens, not pixel '
-            'parity. Flag markup or raw values copied from the design, and list visual differences '
-            'the developer should confirm in the browser.\n\n'
-            'Start from git diff --stat {{task_baseline}}..HEAD in {{cwd}}, then read only the UI files '
-            'and API types the criteria concern. Rate every criterion as met, partly met or not met '
-            'with file:line evidence. List remaining issues as prioritized follow-ups with the fix, and '
-            'name what the developer should check in the browser. If the brief found no interface '
-            'impact, say so in one sentence. Findings are advisory and do not start another cycle.'
-            + NO_EDITS,
-         'allowed_statuses': ['done'],
-         'outputs': ['criteria_ratings', 'followups', 'browser_checks'],
-         'effort': 'medium',
-         'position': {'x': 1840.0, 'y': 40.0}},
         {'id': 'acceptance', 'label': 'Developer Acceptance', 'kind': 'human',
          'instructions': 'The feature passed code review and automated checks and is ready for your acceptance.\n\n'
             + HOW_TO_RUN_SECTION +
@@ -167,9 +148,7 @@ FEATURE_GRAPH = {
             'Known issues: {{implement.outputs.known_issues}}\n\n'
             'Reviewer manual checks: {{review.outputs.manual_checks}}\n'
             'Checks: {{checks.outputs.commands}}\nNot run: {{checks.outputs.not_run}}\n\n'
-            'UX ratings (advisory): {{ux-review.outputs.criteria_ratings}}\n'
-            'UX follow-ups: {{ux-review.outputs.followups}}\n'
-            'Browser checks: {{ux-review.outputs.browser_checks}}\n\n'
+            'Check the screens in the browser yourself; no screenshots or visual review ran.\n\n'
             'Reply approved to finish, or describe the fixes you want and the implementer will make '
             'them before review and checks run again. Nothing is merged, published or restarted '
             'automatically; run pr-completion to publish.',
@@ -195,22 +174,12 @@ FEATURE_GRAPH = {
          'note': 'Checks run on the approved commit'},
         {'id': 'checks-implement', 'from': 'checks', 'to': 'implement', 'relation': 'handoff',
          'condition': 'changes_requested', 'note': 'Failures return to the implementer, then review again'},
-        {'id': 'checks-ux', 'from': 'checks', 'to': 'ux-review', 'relation': 'handoff', 'condition': 'done',
-         'note': 'One advisory UX pass on the checked commit'},
-        {'id': 'ux-acceptance', 'from': 'ux-review', 'to': 'acceptance', 'relation': 'handoff',
-         'condition': 'done', 'note': 'The developer decides which findings to fix'},
+        {'id': 'checks-acceptance', 'from': 'checks', 'to': 'acceptance', 'relation': 'handoff',
+         'condition': 'done', 'note': 'The developer checks the screens by hand'},
         {'id': 'acceptance-implement', 'from': 'acceptance', 'to': 'implement', 'relation': 'handoff',
          'condition': 'changes_requested', 'note': 'Requested fixes return to the implementer'},
     ],
 }
-
-# Screenshots of the checked commit go to the UX review (workflows/capture.py).
-from orchestrator.workflows.capture import insert_capture  # noqa: E402
-
-insert_capture(FEATURE_GRAPH, 'checks', 'ux-review')
-next(n for n in FEATURE_GRAPH['nodes'] if n['id'] == 'capture')['instructions'] = (
-    'The screens and states the UX criteria and the changed UI files concern.\n\n'
-    'UX criteria:\n{{ux.outputs.experience_criteria}}')
 
 # Failures that also fail on the base commit do not block (workflows/baseline.py).
 from orchestrator.workflows.baseline import adopt as _adopt_baseline  # noqa: E402

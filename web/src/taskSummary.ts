@@ -19,8 +19,15 @@ export function stagePhrase(progress: WorkflowProgress | null | undefined, task:
   const step = progress?.steps.find(step => step.current);
   return step && progress ? `Stage ${progress.steps.indexOf(step) + 1} of ${progress.steps.length} · ${step.label}` : task.phase;
 }
+export function workflowLabel(id: string) { return capitalize(id.replaceAll('-', ' ').toLowerCase()); }
+export function recommendedScope(view: TaskView) {
+  const split = view.scope_split;
+  const item = split?.suggestions.find(suggestion => suggestion.recommended);
+  return { item, created: !!item?.task_id,
+    startable: !!item && !item.task_id && !!split?.can_start && item.available && !view.task.archived_at };
+}
 type RequiredAction = {
-  line: string; next: string; cause?: { line: string; full?: string; fix: string };
+  line: string; next: string; reason?: string; progress?: string; cause?: { line: string; full?: string; fix: string };
   primary?: { label: string; targetId: string; action?: 'restore' };
 };
 function reviewTarget(view: TaskView) {
@@ -64,15 +71,22 @@ export function requiredAction(view: TaskView, { stale = false } = {}): Required
   if (incident) return result(incident.result.summary || incident.issue, 'Next: review the recommended recovery.', 'Review recovery', 'task-recovery', recordedCause(incident.issue, incident.result.next_action?.trim() || 'Review the recovery details and choose how to continue.'));
   const failure = view.failure_recovery;
   const details = failure?.details || '';
+  const failureResult: typeof result = (...args) => ({ ...result(...args), reason: failure?.reason, progress: failure?.progress });
   const cause = recordedCause(details, failure?.next_step?.trim() || 'Continue the saved workflow.');
-  if (task.archived_at && (failure || view.workflow?.status === 'paused')) return result(failure?.problem || 'Workflow paused', 'Next: restore this task to review recovery.', 'Restore task', 'task-status', { ...cause, fix: 'Restore this task before starting recovery.' }, 'restore');
+  if (task.archived_at && (failure || view.workflow?.status === 'paused')) return failureResult(failure?.problem || 'Workflow paused', 'Next: restore this task to review recovery.', 'Restore task', 'task-status', { ...cause, fix: 'Restore this task before starting recovery.' }, 'restore');
   if (task.kind === 'workflow' && failure) {
-    if (view.scope_split) return result(failure.problem, 'Next: review the recommended scope options.', 'Review scope options', 'continue-run', cause);
-    if (view.workflow && view.workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(view.workflow.status)) return result(failure.problem, 'Next: review how to continue the saved workflow.', 'Review continuation', 'continue-run', cause);
-    return result(failure.problem, 'Next: follow the recommended fix. No saved stopped workflow is available to continue.', undefined, undefined, cause);
+    if (view.scope_split) {
+      const r = recommendedScope(view);
+      const next = r.created && r.item ? `Next: open the new ${workflowLabel(r.item.workflow)} task to follow its progress.`
+        : r.startable && r.item ? `Next: start the full request as a new ${workflowLabel(r.item.workflow)} task.`
+        : 'Next: review the scope options below.';
+      return failureResult(failure.problem, next, 'Review scope options', 'continue-run', cause);
+    }
+    if (view.workflow && view.workflow.state?.phase !== 'waiting_for_plan_approval' && ['interrupted', 'failed', 'cancelled', 'paused'].includes(view.workflow.status)) return failureResult(failure.problem, 'Next: review how to continue the saved workflow.', 'Review continuation', 'continue-run', cause);
+    return failureResult(failure.problem, 'Next: open Failure details for the recommended fix. No saved stopped workflow is available to continue.', undefined, undefined, cause);
   }
-  if (view.workflow?.status === 'paused') return result('Workflow paused.', `Next: continue the run from ${stage}.`, 'Review continuation', 'continue-run');
-  if (task.kind === 'agent' && ['failed', 'interrupted'].includes(task.status)) return result('No recovery action is available for a failed agent task. Archive it or start a new task from its workspace.', 'Next: archive this task or start a new task from its workspace.');
+  if (view.workflow?.status === 'paused') return failureResult('Workflow paused.', `Next: continue the run from ${stage}.`, 'Review continuation', 'continue-run');
+  if (task.kind === 'agent' && ['failed', 'interrupted'].includes(task.status)) return failureResult('No recovery action is available for a failed agent task. Archive it or start a new task from its workspace.', 'Next: archive this task or start a new task from its workspace.');
   if (task.status === 'completed') return result('Completed.', 'Nothing is needed from you.');
   if (task.status === 'cancelled') return result('Cancelled. Saved work is kept.', 'Nothing else will run.');
   if (task.kind === 'agent' && taskStatus(task) === 'Ready') return result('Ready for your next message.', 'Next: the agent continues after you reply.', 'Reply', 'task-reply');

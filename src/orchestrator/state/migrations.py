@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 20
+VERSION = 21
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -329,6 +329,19 @@ MIGRATIONS[20] = [
                               ('mission_items', 'task_id', None, None, 'missions')))[1:],
 ]
 
+
+# Workflows the task interviewer built, keyed by their temp-<hash> name, with the
+# developer's good/bad vote (see interview_workflows.py). Tasks link through
+# tasks.settings_json $.workflow.
+MIGRATIONS[21] = [
+    """CREATE TABLE interview_workflows (
+ workflow_name TEXT PRIMARY KEY, title TEXT NOT NULL, plan_title TEXT NOT NULL DEFAULT '',
+ prompt TEXT NOT NULL DEFAULT '', rationale TEXT NOT NULL DEFAULT '',
+ graph_json TEXT NOT NULL, profiles_json TEXT NOT NULL DEFAULT '[]', roles_json TEXT NOT NULL DEFAULT '{}',
+ chain_json TEXT NOT NULL DEFAULT '[]', vote TEXT CHECK (vote IN ('good','bad')), vote_note TEXT NOT NULL DEFAULT '',
+ voted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    'CREATE INDEX interview_workflows_vote ON interview_workflows(vote, updated_at DESC)',
+]
 
 async def migrate(db):
     row = await (await db.execute("SELECT value FROM meta WHERE key='schema_version'")).fetchone()
