@@ -51,12 +51,13 @@ When you are done, give a two or three sentence summary of the plan and end your
  "items": [{"id": "backend", "title": "Backend API", "kind": "workflow | chat | human",
             "workflow": "<catalog name or null>", "temp_workflow": null, "temp_profiles": [],
             "lanes": {"ui": false, "mode": "standard", "reason": "..."},
-            "roles": {}, "depends_on": [], "done_when": "manual | design_folder", "prompt": "the full task prompt for this item"}],
+            "roles": {}, "depends_on": [], "done_when": "manual | design_folder", "prompt": "the full task prompt for this item",
+            "acceptance": ["observable check this item alone can meet"]}],
  "rationale": "why this plan is the cheapest that works",
  "manual_steps": ["anything the developer must do by hand"]}
 ```
 
-Rules for the block: item ids are short kebab-case and unique; depends_on names other item ids; a chat item sets workflow to null and may name one profile in roles; a human item has a prompt that tells the developer exactly what to do and sets done_when (design_folder when the step ends with a new design/<slug>/ folder, otherwise manual); lanes apply only to catalog workflows; roles only override model and effort of profiles the item uses. Each prompt must stand alone: an agent that never saw this chat must be able to do the work from it. Always send the complete plan, not a diff. Never claim anything was started or saved."""
+Rules for the block: item ids are short kebab-case and unique; depends_on names other item ids; a chat item sets workflow to null and may name one profile in roles; a human item has a prompt that tells the developer exactly what to do and sets done_when (design_folder when the step ends with a new design/<slug>/ folder, otherwise manual); lanes apply only to catalog workflows; roles only override model and effort of profiles the item uses. Each item's acceptance lists only checks that item itself can meet; checks that belong to a later item go on that item. The brief's acceptance describes the whole plan and reaches an item's task only when the plan has a single agent item. Each prompt must stand alone: an agent that never saw this chat must be able to do the work from it. Put the spec the item needs into its prompt, and do not tell it to read a plan or brief file unless that file is already committed on the branch the item starts from. Always send the complete plan, not a diff. Never claim anything was started or saved."""
 
 [role.features]
 

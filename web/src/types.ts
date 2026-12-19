@@ -96,7 +96,7 @@ export interface TaskPlanItem {
   temp_workflow?: GraphDefinition | null; temp_profiles?: Record<string, unknown>[];
   lanes?: { ui?: boolean | null; mode?: 'standard' | 'quick'; reason?: string } | null;
   roles?: Record<string, { model?: string; effort?: string }>; depends_on?: string[]; prompt: string;
-  done_when?: 'manual' | 'design_folder'; chain?: TaskPlanStep[];
+  acceptance?: string[]; done_when?: 'manual' | 'design_folder'; chain?: TaskPlanStep[];
 }
 export interface TaskPlan {
   brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };

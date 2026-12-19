@@ -9,6 +9,9 @@ A plan is ``{brief, items, rationale, manual_steps}``. Each item is one of:
 - ``human``: a step the developer does, with ``done_when`` ``manual`` or
   ``design_folder`` (a ``design/<slug>/`` folder appears, see ``design_files``).
 
+An item may carry its own ``acceptance`` list for "## Done when"; the brief's
+acceptance is used only when the plan has a single agent item.
+
 ``roles`` maps a profile to ``{model, effort}`` overrides for that item only.
 
 Temporary workflows never enter the workflow list. Their graph is stored in the
@@ -281,6 +284,7 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
                 _problem(problems, f"{path}.depends_on", f"'{dep}' is not another item")
         clean = {"id": item_id, "title": str(item.get("title") or item_id or "").strip(), "kind": kind,
                  "depends_on": [d for d in depends_on if isinstance(d, str)], "prompt": (prompt or "").strip(),
+                 "acceptance": strings(item.get("acceptance")),
                  "workflow": None, "temp_workflow": None, "temp_profiles": [], "lanes": None, "roles": {}, "chain": []}
         if kind == "workflow":
             item_lanes = None
@@ -356,8 +360,11 @@ def submission(plan: dict[str, Any], item: dict[str, Any]) -> tuple[str, str, di
     """The (prompt, kind, settings) that start one validated plan item as a task."""
     brief = plan["brief"]
     lines = [item["prompt"]]
-    if brief.get("acceptance"):
-        lines += ["", "## Done when", *[f"- {line}" for line in brief["acceptance"]]]
+    criteria = list(item.get("acceptance") or [])
+    if not criteria and sum(1 for entry in plan["items"] if entry.get("kind") != "human") == 1:
+        criteria = list(brief.get("acceptance") or [])
+    if criteria:
+        lines += ["", "## Done when", *[f"- {line}" for line in criteria]]
     if brief.get("out_of_scope"):
         lines += ["", "## Out of scope", *[f"- {line}" for line in brief["out_of_scope"]]]
     prompt = "\n".join(lines)
