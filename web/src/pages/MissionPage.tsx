@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { Check, LoaderCircle, Play } from 'lucide-react';
+import { Check, LoaderCircle, Play, RotateCcw } from 'lucide-react';
 import { post } from '../api';
 import { useResource } from '../useResource';
 import { Button } from '../components/ui/Button';
@@ -9,7 +9,8 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import { TaskPlanDraft } from '../components/TaskPlanDraft';
 import type { PlanBoxStatus } from '../components/TaskPlanDraft';
-import type { Mission, MissionItem } from '../types';
+import { Disclosure } from '../components/ui/Disclosure';
+import type { Mission, MissionCandidate, MissionItem } from '../types';
 
 /** What a mission item's box says about it right now. */
 export function missionStatus(item: MissionItem): PlanBoxStatus {
@@ -18,6 +19,60 @@ export function missionStatus(item: MissionItem): PlanBoxStatus {
   if (item.status === 'waiting') return { label: 'Locked', tone: 'idle' };
   if (item.status === 'ready') return item.kind === 'human' ? { label: 'Waiting for you', tone: 'waiting' } : { label: 'Ready', tone: 'idle' };
   return item.task?.status === 'waiting_input' ? { label: 'Waiting for you', tone: 'waiting' } : { label: 'Running', tone: 'running' };
+}
+
+/**
+ * Swap the task behind a mission step: link a task you started (for example the
+ * one a scope split created), or start the step over from the mission plan.
+ * Dependants follow the new task, so the rest of the mission stays intact.
+ */
+function ReplaceTask({ path, item, onChanged }: { path: string; item: MissionItem; onChanged: () => void }) {
+  const [open, setOpen] = useState(item.status === 'blocked');
+  const itemPath = `${path}/items/${encodeURIComponent(item.item_id)}`;
+  const { data: candidates, error } = useResource<MissionCandidate[]>(open ? `${itemPath}/candidates` : null, 0);
+  const [choice, setChoice] = useState('');
+  const [confirmRestart, setConfirmRestart] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const split = candidates?.filter(task => task.from_item) || [];
+  const others = candidates?.filter(task => !task.from_item) || [];
+  const selected = choice || split[0]?.task_id || '';
+
+  async function replace(taskId: string | null) {
+    setBusy(true); setFailure('');
+    try {
+      await post(`${itemPath}/replace`, { task_id: taskId }, 120_000);
+      setChoice(''); setConfirmRestart(false); onChanged();
+    } catch (reason) {
+      setFailure(reason instanceof Error ? reason.message : String(reason));
+    } finally { setBusy(false); }
+  }
+
+  const label = (task: MissionCandidate) => `${task.title.slice(0, 70)}${task.title.length > 70 ? '…' : ''} · ${task.status}`;
+  const current = item.task ? (item.status === 'running' ? 'The current task keeps running; stop it yourself if you no longer need it.' : 'The current task stays as it is.') : '';
+  return <Disclosure title="Replace task" open={open} onOpenChange={setOpen} className="mission-replace"><div className="mission-replace-body">
+    {error && <p role="alert" className="error">{error}</p>}
+    {!candidates && !error && <p className="muted">Loading tasks…</p>}
+    {candidates && (candidates.length ? <>
+      <label>Use another task
+        <select value={selected} disabled={busy} onChange={event => setChoice(event.target.value)}>
+          {!selected && <option value="">Choose a task</option>}
+          {!!split.length && <optgroup label="Split from this step">{split.map(task => <option key={task.task_id} value={task.task_id}>{label(task)}</option>)}</optgroup>}
+          {!!others.length && <optgroup label="Other tasks in this repository">{others.map(task => <option key={task.task_id} value={task.task_id}>{label(task)}</option>)}</optgroup>}
+        </select>
+      </label>
+      <Button size="sm" variant="primary" disabled={busy || !selected} onClick={() => void replace(selected)}>Use this task</Button>
+    </> : <p className="muted">No other tasks in this repository can take over this step.</p>)}
+    {item.task_id && (confirmRestart ? <>
+      <p>Start a new task from the mission plan? {current}</p>
+      <span className="mission-replace-row">
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => void replace(null)}>{busy ? <LoaderCircle size={14} className="spin" aria-hidden /> : <RotateCcw size={14} aria-hidden />} Start over</Button>
+        <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmRestart(false)}>Keep it</Button>
+      </span>
+    </> : <Button size="sm" disabled={busy} onClick={() => setConfirmRestart(true)}><RotateCcw size={14} aria-hidden /> Start over</Button>)}
+    <p className="muted">Steps that wait for this one will build on the new task. {current}</p>
+    {failure && <p role="alert" className="error">{failure}</p>}
+  </div></Disclosure>;
 }
 
 export function MissionPage() {
@@ -60,6 +115,9 @@ export function MissionPage() {
           <p><Link to={`${workspacePath}/design`}>Open the design brief interview</Link></p>}
         <Button size="sm" disabled={!!acting} onClick={() => void act(item, 'done')}>{icon(Check)} Mark done</Button>
       </>}
+      {item.kind !== 'human' && item.status !== 'done' && (item.task_id || item.status === 'ready') &&
+        <ReplaceTask key={item.task_id || 'none'} path={path} item={item} onChanged={refresh} />}
+      {!!item.replaced?.length && <p className="muted">Replaced {item.replaced.map((entry, index) => <span key={entry.task_id}>{index ? ', ' : ''}<Link to={`/tasks/${encodeURIComponent(entry.task_id)}`}>task {index + 1}</Link></span>)}</p>}
       {item.design_folder && <p className="muted">Design: <code>{item.design_folder.split('/').slice(-2).join('/')}</code></p>}
       {item.base_branch && <p className="muted">Branches from <code>{item.base_branch}</code></p>}
       {!!item.also_needs?.length && <p className="muted">Not included yet: {item.also_needs.map(branch => <code key={branch}>{branch}</code>)}. Merge those first if this step needs them.</p>}

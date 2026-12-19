@@ -152,6 +152,28 @@ async def complete_mission_item(request):
                                                                           request.match_info["item_id"]))
 
 
+@_mission_errors
+async def list_repository_missions(request):
+    return web.json_response(await request.app["orch"].missions.for_repository(request.match_info["repository_id"]))
+
+
+@_mission_errors
+async def mission_item_candidates(request):
+    """Tasks that could take over a mission step, split-off tasks of that step first."""
+    return web.json_response(await request.app["orch"].missions.candidates(request.match_info["mission_id"],
+                                                                           request.match_info["item_id"]))
+
+
+@_mission_errors
+async def replace_mission_item(request):
+    """Link another task to a mission step ({"task_id": id}) or start the step over ({"task_id": null})."""
+    body = await _body(request)
+    if "task_id" not in body:
+        raise ValueError("task_id is required: a task id, or null to start over")
+    return web.json_response(await request.app["orch"].missions.replace(request.match_info["mission_id"],
+                                                                        request.match_info["item_id"], body["task_id"]))
+
+
 def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/task-interview", interview)
     app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
@@ -160,3 +182,6 @@ def register(app):
     app.router.add_get("/api/missions/{mission_id}", get_mission)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/start", start_mission_item)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/done", complete_mission_item)
+    app.router.add_get("/api/missions/{mission_id}/items/{item_id}/candidates", mission_item_candidates)
+    app.router.add_post("/api/missions/{mission_id}/items/{item_id}/replace", replace_mission_item)
+    app.router.add_get("/api/repositories/{repository_id}/missions", list_repository_missions)

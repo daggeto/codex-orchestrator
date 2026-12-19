@@ -108,12 +108,23 @@ export interface MissionItem {
   item_id: string; kind: TaskPlanItem['kind']; title: string; status: MissionItemStatus; depends_on: string[];
   task_id: string | null; waits_for: string[]; design_folder?: string; base_branch?: string; also_needs?: string[];
   error?: string; done_by?: 'person' | 'design_folder';
+  /** Tasks this step ran before it was replaced, oldest first. */
+  replaced?: { task_id: string; at: string }[];
   task?: { task_id: string; status: string; phase: string; title: string; workspace_id: string; branch: string | null };
 }
 export interface Mission {
   mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string;
   plan: TaskPlan; items: MissionItem[];
   merge_order: { item_id: string; title: string; branch: string; workspace_id: string; merged: boolean }[];
+}
+/** One row of a repository's missions (missions.py for_repository). */
+export interface MissionSummary {
+  mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string; updated_at: string;
+  steps: number; counts: Partial<Record<MissionItemStatus, number>>;
+}
+/** A task that could take over a mission step; from_item marks tasks split off from that step's tasks. */
+export interface MissionCandidate {
+  task_id: string; title: string; status: string; phase: string; created_at: string; branch: string | null; from_item: boolean;
 }
 export interface TaskInterviewReply {
   reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];

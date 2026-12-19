@@ -504,6 +504,14 @@ it early is refused with what it waits for. A human design step is done when a
 new design folder appears or when you mark it done, and a feature item that
 depends on it gets that folder as its design. The mission page shows live item
 statuses, Start and Mark done actions, task links and the suggested merge order.
+The main checkout page lists the repository's missions.
+
+A step whose task failed, or that you want to run differently, has Replace task.
+Use another task links a task you already have to the step. Tasks split off from
+the step's task by scope recovery are listed first. Start over submits a fresh
+task from the mission plan. Either way the old task is left as it is and stays in
+the step's history, and steps that wait for this one build on the new task. A
+done step cannot be replaced.
 
 ### Advanced composer
 

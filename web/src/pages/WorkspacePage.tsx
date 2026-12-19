@@ -13,6 +13,7 @@ import { WorkspaceActionsMenu } from '../components/WorkspaceActionsMenu';
 import { RemovalStatus, useWorkspaceRemoval } from '../components/RemoveWorkspace';
 import { MergeNotice } from '../components/MergeNotice';
 import { GitDetails } from '../components/GitDetails';
+import { MissionList } from '../components/MissionList';
 import { workspaceLabel } from '../workspaceLabel';
 import { useNavigation } from '../navigation';
 import { relativeTime } from '../relativeTime';
@@ -80,7 +81,7 @@ function WorkspaceDetails({ workspaceId }: { workspaceId: string }) {
       })}</section>)}
       {tasks.hasMore && <Button disabled={tasks.loadingMore} onClick={() => void tasks.loadMore()}>Show 20 more</Button>}
     </div><aside className="workspace-side" aria-label="Checkout facts">
-      {workspace.kind === 'main' ? <>{worktreeLinks}<Separator /></> : <><section><h2>Main checkout</h2><Link to={backToMain}>{main ? workspaceLabel(main) : 'Main checkout'}</Link></section><Separator /></>}
+      {workspace.kind === 'main' ? <><MissionList repositoryId={workspace.repository_id} /><Separator />{worktreeLinks}<Separator /></> : <><section><h2>Main checkout</h2><Link to={backToMain}>{main ? workspaceLabel(main) : 'Main checkout'}</Link></section><Separator /></>}
       <section><h2>Branch</h2><code>{workspace.branch || 'Detached HEAD'}</code>{workspace.kind === 'worktree' && <p className="muted">Merges into main</p>}</section>
       {workspace.kind === 'worktree' && <><Separator /><section><h2>Changes</h2><p className="muted">{dirty.known ? `${dirty.count} uncommitted files` : 'No change summary available.'}</p>{dirty.paths.slice(0, 3).map((path, index) => <p key={`${index}:${path}`}><code>{path}</code></p>)}{dirty.count > 0 && <Button variant="ghost" onClick={showDetails}>Show all {dirty.count} files</Button>}</section></>}
       {workspace.status !== 'archived' && <><Separator /><PullRequestList repositoryId={workspace.repository_id} branch={workspace.branch || undefined} title="Pull requests" /></>}
