@@ -203,6 +203,33 @@ class MissionService:
                 'status': mission['status'], 'created_at': mission['created_at'], 'plan': mission['plan'],
                 'items': views, 'merge_order': merge_order}
 
+    async def list_active(self) -> list[dict[str, Any]]:
+        """Unfinished missions, newest first, with item counts for the overview."""
+        rows = await self.store.rows("SELECT mission_id FROM missions WHERE status='active' ORDER BY created_at DESC")
+        summaries = []
+        for row in rows:
+            mission, items = await self.refresh(row['mission_id'])
+            if mission['status'] != 'active':
+                continue
+            counts = {'done': 0, 'running': 0, 'needs_you': 0, 'blocked': 0}
+            for item in items:
+                waiting_input = False
+                if item['status'] == 'running' and item['task_id']:
+                    task = await self.store.task(item['task_id'])
+                    waiting_input = bool(task and task['status'] == 'waiting_input')
+                if item['status'] == 'done':
+                    counts['done'] += 1
+                elif item['status'] == 'blocked':
+                    counts['blocked'] += 1
+                elif waiting_input or (item['status'] == 'ready' and item['kind'] == 'human'):
+                    counts['needs_you'] += 1
+                elif item['status'] == 'running':
+                    counts['running'] += 1
+            summaries.append({'mission_id': mission['mission_id'], 'workspace_id': mission['workspace_id'],
+                              'title': mission['title'], 'status': mission['status'], 'created_at': mission['created_at'],
+                              'updated_at': mission['updated_at'], 'total': len(items), **counts})
+        return summaries
+
     # ── Changing ────────────────────────────────────────────────────────
 
     async def create(self, workspace_id: str, raw_plan: Any, idempotency_key: str | None = None) -> dict[str, Any]:

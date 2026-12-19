@@ -134,6 +134,12 @@ async def create_mission(request):
 
 
 @_mission_errors
+async def list_missions(request):
+    """Unfinished missions across all workspaces, for the overview."""
+    return web.json_response(await request.app["orch"].missions.list_active())
+
+
+@_mission_errors
 async def get_mission(request):
     return web.json_response(await request.app["orch"].missions.get(request.match_info["mission_id"]))
 
@@ -157,6 +163,7 @@ def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
     app.router.add_post("/api/tasks/{task_id}/save-workflow", save_workflow)
     app.router.add_post("/api/workspaces/{workspace_id}/missions", create_mission)
+    app.router.add_get("/api/missions", list_missions)
     app.router.add_get("/api/missions/{mission_id}", get_mission)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/start", start_mission_item)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/done", complete_mission_item)

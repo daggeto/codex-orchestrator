@@ -117,6 +117,10 @@ export interface Mission {
   plan: TaskPlan; items: MissionItem[];
   merge_order: { item_id: string; title: string; branch: string; workspace_id: string; merged: boolean }[];
 }
+export interface MissionSummary {
+  mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string; updated_at: string;
+  total: number; done: number; running: number; needs_you: number; blocked: number;
+}
 export interface TaskInterviewReply {
   reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];
   context: { workflows: string[]; design_system: string | null; designs: string[] };

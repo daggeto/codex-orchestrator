@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { ArrowUp, CircleAlert, CircleCheck, CircleMinus, CircleQuestionMark, FolderGit2, LoaderCircle, Plus, Search } from 'lucide-react';
+import { ArrowUp, CircleAlert, CircleCheck, CircleMinus, CircleQuestionMark, FolderGit2, ListChecks, LoaderCircle, Plus, Search } from 'lucide-react';
 import { useNavigation } from '../navigation';
-import type { TaskRecord } from '../types';
+import type { MissionSummary, TaskRecord } from '../types';
+import { useResource } from '../useResource';
 import { TaskRow, taskStatus, taskTone } from '../components/TaskRow';
 import { taskContextLabel } from '../components/TaskList';
 import { taskListUrl } from '../taskUrls';
@@ -49,6 +50,7 @@ function groupOf(task: TaskRecord) {
 
 export function OverviewPage() {
   const { data, error, refresh } = useNavigation();
+  const { data: missions } = useResource<MissionSummary[]>('/api/missions');
   const pullIndex = usePullRequestIndex((data?.repositories || []).map(repository => repository.repository_id));
   const [params, setParams] = useSearchParams();
   const view = (views.find(item => item.id === params.get('view'))?.id ?? 'active') as View;
@@ -155,6 +157,17 @@ export function OverviewPage() {
       </section>
 
       <aside className="overview-side">
+        {!!missions?.length && <section className="card overview-card" aria-labelledby="missions-title">
+          <div className="section-head"><h2 id="missions-title">Active missions</h2></div>
+          <ul className="overview-repositories">{missions.map(mission => {
+            const workspace = data.workspaces.find(item => item.workspace_id === mission.workspace_id);
+            const repository = data.repositories.find(item => item.repository_id === workspace?.repository_id);
+            const facts = [`${mission.done} of ${mission.total} done`, mission.needs_you ? `${mission.needs_you} ${mission.needs_you === 1 ? 'needs' : 'need'} you` : '',
+              mission.running ? `${mission.running} running` : '', mission.blocked ? `${mission.blocked} failed` : '', repository?.name || ''].filter(Boolean).join(', ');
+            return <li key={mission.mission_id}><ListChecks aria-hidden="true" /><Link to={`/missions/${encodeURIComponent(mission.mission_id)}`}>{mission.title}</Link>
+              <span className="muted">{facts}</span></li>;
+          })}</ul>
+        </section>}
         <section className="card overview-card" aria-labelledby="changes-title">
           <div className="section-head"><h2 id="changes-title">Recent changes</h2><Link to={taskListUrl(null)}>All tasks</Link></div>
           {recentChanges.length ? <ol className="timeline">{recentChanges.map(task => {
