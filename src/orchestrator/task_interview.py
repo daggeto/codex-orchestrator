@@ -5,9 +5,11 @@ whole conversation each turn, and each turn runs the ``task-interviewer``
 profile's CLI once in the workspace checkout with read-only file tools, so it
 answers from the code instead of asking.
 
-Each turn the prompt carries the live Orch context: the runnable workflows with
-their nodes and profiles, the agent profiles, the lanes vocabulary and the
-design facts of the checkout. When the interviewer is done it appends one fenced
+Each turn the prompt carries the live Orch context: how to build a workflow
+graph, the agent profiles with the team rule (Codex for mechanical work, Claude
+for thinking), the developer's good and bad rated workflows
+(``interview_workflows.py``) and the design facts of the checkout. The
+interviewer never picks a saved workflow; it builds one per item. When the interviewer is done it appends one fenced
 ``task-plan`` JSON block. This module extracts it; ``workflows/task_plan.py``
 validates it, and ``api/interview.py`` starts its items.
 """
@@ -24,7 +26,6 @@ from orchestrator.builder_assistant import AssistantError, TIMEOUT_SECONDS, _cat
 from orchestrator.design_files import DESIGN_DIR, discover_design_files
 from orchestrator.design_interview import CLAUDE_TOOLS, _design_system, _image_refs
 from orchestrator.providers import get_provider
-from orchestrator.workflows import lanes
 from orchestrator.workflows.task_plan import validate_plan
 
 ROLE = "task-interviewer"
@@ -32,74 +33,63 @@ FENCE = "task-plan"
 _BLOCK = re.compile(r"^(`{3,}|~{3,})[ \t]*" + FENCE + r"[ \t]*\n(.*?)\n[ \t]*\1[ \t]*$", re.DOTALL | re.MULTILINE)
 
 GUIDE = """## How Orch works
-- A task runs either a workflow (a graph of agent, human and check steps) or a single agent chat session.
+- A task runs either a workflow (a graph of agent and human nodes) or a single agent chat session.
 - Tasks usually run in their own git worktree and branch, so several tasks can run side by side.
-- Agent steps run a profile: a provider CLI with a model, effort and sandbox. Implementers write code; reviewers, planners and advisors are read-only.
+- Agent nodes run a profile: a provider CLI with a model, effort and sandbox. Writing profiles change the checkout; read-only profiles plan, review and advise.
 - Review edges loop: the reviewer approves or requests changes, and the author revises until approved or the revision limit is hit.
-- Code review, approvals and automated checks always run. Only nodes marked run_if can be trimmed by lanes.
-- Human steps pause the task for the developer: plan approval, acceptance, design approval.
-- A plan with several items runs as a mission of linked tasks. Items that wait for nothing start at once, each in its own worktree. An item unlocks when everything in its depends_on is done (a workflow after developer acceptance, a chat when completed, a human step when marked done or its design folder appears). It then branches from its first upstream item's branch, so list the item whose code it builds on first. A design folder from an upstream human step is passed to a feature workflow automatically.
-- Design work: a design brief interview produces a brief; Claude Desktop (or a feature-designed task) turns it into a design/<slug>/ folder that feature tasks use as direction.
+- Human nodes pause the task for the developer (plan approval, acceptance).
+- A plan with several items runs as a mission of linked tasks. Items that wait for nothing start at once, each in its own worktree. An item unlocks when everything in its depends_on is done (a workflow after it finishes, a chat when completed, a human step when marked done or its design folder appears). It then branches from its first upstream item's branch, so list the item whose code it builds on first. A design folder from an upstream human step is passed to nodes whose instructions use {{design_file}}.
+- There are no screenshots or visual QA. The developer checks screens by hand.
 
-## Usage hints
-- small-change: one implementer plus a combined review. Default for contained code changes and fixes.
-- feature: UX brief, technical plan with approval, implementation, code review, UX evidence and acceptance. Default for UI features. With lanes ui false it becomes a backend feature workflow.
-- feature-lite: feature without the separate planning loop; for medium UI changes with low risk.
-- feature-designed: starts by having Claude Design design the screens from a prepared brief.
-- feedback: for changes driven by a feedback item; rarely the right choice from this chat.
-- A chat item (one agent session, no workflow) suits questions, investigations and tiny edits.
+## What steps cost (measured on a real mission, Dec 2026)
+- Claude steps at high effort: about 0.5 to 1M input tokens, $0.5 to $2 and 3 to 8 minutes each, every time they run.
+- A UX brief on a backend task, or on top of a ready hand-made design, added cost and found nothing new.
+- A separate technical plan found one real gap in a fully specified backend task; a plan approval then paused for the developer.
+- Each review round on a working change mostly reported minor edge cases; the second and third rounds were nits.
+- A checks agent ran 5 times on one task (about 5M tokens); each run re-prepared dependencies.
+- The implementer itself took about 4 minutes. Everything around it is what makes a task slow.
 """
 
 
-TEMP_WORKFLOW = """## Temporary workflows
-Only when no catalog workflow fits, an item may carry "temp_workflow" (and set "workflow" to null): a one-off graph
-that runs for this task only and is never listed. The developer can save it as a workflow later.
-{"description": "one line", "entry": "<first node id>", "max_iterations": 40, "prepare_worktree": true,
- "nodes": [{"id": "slug", "label": "Implementer", "kind": "agent | human", "profile": "<profile name, null for human>",
-            "instructions": "what this node does; may use {{task}}, {{cwd}}, {{<node>.summary}}", "outputs": [], "allowed_statuses": []}],
- "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why"}]}
-- handoff: the target continues from the source's result. review: the target approves or sends changes back to the source.
+BUILD_WORKFLOW = """## Build the workflow for every workflow item
+You never use saved workflows. For each item that runs a workflow, set "workflow" to null and put the graph you
+designed for that item in "temp_workflow". You decide which nodes run, in what order, which profile fills each one,
+and the model and effort each uses.
+{"description": "one line", "entry": "<first node id>", "max_iterations": 30, "prepare_worktree": true,
+ "nodes": [{"id": "slug", "label": "Implement", "kind": "agent | human", "profile": "<profile name, null for human>",
+            "effort": "<optional per-node effort>",
+            "instructions": "what this node does; may use {{task}}, {{cwd}}, {{task_baseline}}, {{design_file}}, {{<node>.summary}}, {{<node>.outputs.<key>}}",
+            "outputs": [], "allowed_statuses": []}],
+ "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why", "max_rounds": 2}]}
+- handoff: the target continues from the source's result (condition: a status such as done, or * for any success).
+  review: the target approves or sends changes back to the source; max_rounds caps the rounds (default 3).
   consult: before the source works, the target gives read-only advice.
-- Always include a code review by a read-only reviewer profile. Keep it small (2 to 5 nodes).
-- Reuse catalog profiles. Only when none fits, add "temp_profiles": [{"name": "slug", "backend": "claude | codex",
+- Node kinds are agent and human only.
+- Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
+  (implementing, running checks) must be a codex profile. A read-only profile (planning, reviewing, advising)
+  must be a claude profile. The profile list marks which profiles follow the rule.
+- Speed first. The usual shape is implement (codex) then one review (claude) with max_rounds 1 or 2. Add a plan
+  node, a checks node, an advisor or a human approval only when this item needs it, and say why in the rationale.
+- Choose model and effort per node: low or medium effort for routine work, high only where a mistake is costly.
+  Set effort on the node, or "roles": {"<profile>": {"model": "...", "effort": "..."}} for every node of that profile.
+- Instructions must stand alone: say what to read, what to change, what to return, and that implementers commit.
+- Reuse listed profiles. Only when none fits, add "temp_profiles": [{"name": "slug", "backend": "claude | codex",
   "description": "...", "system_prompt": "...", "model": null, "effort": null, "sandbox": "read-only | workspace-write",
-  "approval_policy": "never"}].
-- "roles": {"<profile>": {"model": "...", "effort": "..."}} overrides a profile's model or effort for this item only,
-  for catalog and temporary workflows and for chat items."""
+  "approval_policy": "never"}]. Writing temp profiles use codex, read-only ones claude."""
 
 
-def _workflow_nodes(name: str, wf, stored: dict[str, dict]) -> list[dict[str, Any]]:
-    definition = stored.get(name)
-    if definition:
-        return [{key: value for key, value in (("id", n.get("id")), ("label", n.get("label")), ("kind", n.get("kind")),
-                                               ("profile", n.get("profile")), ("run_if", n.get("run_if"))) if value}
-                for n in definition.get("nodes", [])]
-    return [{key: value for key, value in (("id", step.step_id), ("label", getattr(step, "name", None)),
-                                           ("profile", getattr(step, "role", None))) if value}
-            for step in wf.steps]
-
-
-async def workflow_catalog(orch) -> list[dict[str, Any]]:
-    """Runnable, user-facing workflows with their nodes and lane-able steps."""
-    listing = await orch.workflow_defs.list()
-    stored = {row["name"]: row["definition"] for row in listing["workflows"] if row.get("runnable")}
-    catalog = []
-    for name, wf in sorted(orch.workflows.items()):
-        if wf.internal:
-            continue
-        catalog.append({"name": name, "description": wf.description, "publication": wf.publication_policy,
-                        "design_input": wf.design_input, "design_stage": wf.design_stage,
-                        "nodes": _workflow_nodes(name, wf, stored)})
-    return catalog
-
-
-def lanes_context() -> str:
-    return (f"## Lanes\nAn item that runs a workflow may set lanes = {{\"ui\": true | false | null, \"mode\": "
-            f"{' | '.join(lanes.MODES)}, \"reason\": \"why\"}}.\n"
-            "- ui false skips nodes marked run_if ui (UX briefs, UX reviews, screenshots). null decides from the diff.\n"
-            "- mode quick skips nodes marked run_if standard (architecture consults).\n"
-            "- Lanes never skip code review, approvals or checks.\n"
-            f"Seeded lane nodes per workflow: {json.dumps(lanes.LANE_NODES)}")
+def profiles_context(orch) -> str:
+    from orchestrator.workflows.task_plan import expected_backend
+    catalog = _catalog(orch)
+    profiles = []
+    for entry in catalog["profiles"]:
+        role = orch.roles[entry["name"]]
+        wanted = expected_backend(role)
+        profiles.append({**entry, "work": "mechanical" if wanted == "codex" else "thinking",
+                         "follows_team_rule": role.backend == wanted})
+    providers = [{key: p[key] for key in ("id", "available", "models", "effort_levels")} for p in catalog["providers"]]
+    return ("## Agent profiles\nUse only profiles with follows_team_rule true.\n```json\n" + json.dumps(profiles, indent=1)
+            + "\n```\n\n## Providers\n```json\n" + json.dumps(providers, indent=1) + "\n```")
 
 
 def design_context(system_path: str | None, designs: list[dict[str, Any]]) -> str:
@@ -115,20 +105,19 @@ def design_context(system_path: str | None, designs: list[dict[str, Any]]) -> st
 
 async def context(orch, checkout: Path, main_path: str | None) -> tuple[str, dict[str, Any]]:
     """The Orch context for one turn, as prompt text plus a summary for the page."""
-    workflows = await workflow_catalog(orch)
-    profiles = _catalog(orch)["profiles"]
+    from orchestrator.interview_workflows import examples
     system, root = await _design_system(checkout, main_path)
     system_path = (str(root / system["path"]) if system["path"] != "." else str(root)) if system else None
     designs = await asyncio.to_thread(discover_design_files, checkout)
-    text = "\n\n".join([
+    rated = await examples(orch)
+    text = "\n\n".join(part for part in [
         GUIDE,
-        "## Workflow catalog\n```json\n" + json.dumps(workflows, indent=1) + "\n```",
-        "## Agent profiles\n```json\n" + json.dumps(profiles, indent=1) + "\n```",
-        lanes_context(),
-        TEMP_WORKFLOW,
+        BUILD_WORKFLOW,
+        profiles_context(orch),
+        rated,
         design_context(system_path, designs),
-    ])
-    summary = {"workflows": [w["name"] for w in workflows], "design_system": system_path,
+    ] if part)
+    summary = {"workflows": [], "design_system": system_path,
                "designs": [d["label"] for d in designs if not d.get("error")]}
     return text, summary
 

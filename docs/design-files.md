@@ -169,9 +169,9 @@ The default `feature` workflow is unchanged.
 2. **Plan and implementation.** The architect and implementer only get
    `design_spec`, never the folder. They're told to build with the components and
    tokens it names, and not to copy markup, class names, inline styles or raw values.
-3. **UX review.** In `feature`, the advisory UX review rates fidelity to the design's
-   intent and the use of project components and tokens. Pixel parity is not the
-   goal. It flags any copied markup or raw values.
+3. **Visual check.** No agent reviews the result visually. You compare the screens
+   with the design by hand at acceptance. The code reviewer still flags copied
+   markup or raw values.
 
 ## Access
 

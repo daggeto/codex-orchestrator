@@ -18,6 +18,7 @@ import { DesignBriefPage } from './pages/DesignBriefPage';
 import { TaskInterviewPage } from './pages/TaskInterviewPage';
 import { MissionPage } from './pages/MissionPage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
+import { InterviewWorkflowsPage } from './pages/InterviewWorkflowsPage';
 
 export function App() {
   return <HashRouter><NavigationProvider><TerminalProvider><AssistantProvider><AppShell><Routes>
@@ -35,6 +36,7 @@ export function App() {
     <Route path="/profiles/:name" element={<AgentProfilesPage />} />
     <Route path="/workflows" element={<WorkflowsPage />} />
     <Route path="/workflows/:name" element={<WorkflowsPage />} />
+    <Route path="/rated-workflows" element={<InterviewWorkflowsPage />} />
     <Route path="/feedback" element={<FeedbackListPage />} />
     <Route path="/feedback/:feedbackId" element={<FeedbackPage />} />
     <Route path="/monitor" element={<Monitor />} />

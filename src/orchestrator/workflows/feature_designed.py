@@ -39,7 +39,7 @@ def _graph() -> dict:
         name=FEATURE_DESIGNED_WORKFLOW,
         description='Feature with Claude Design first: Claude Design designs every screen from a prepared brief, '
                     'you approve the screens, then the feature workflow (UX brief, plan, approval, '
-                    'implementation, review, checks, UX review, acceptance) builds it. Local only.',
+                    'implementation, review, checks, acceptance) builds it. Local only.',
         entry='design',
         max_iterations=FEATURE_GRAPH['max_iterations'] + 20,
     )

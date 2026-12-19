@@ -1,8 +1,9 @@
-"""Per-item completion criteria for mission task prompts."""
+"""Task plans: per-item completion criteria, and the rules for workflows the interviewer builds."""
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from orchestrator.roles.loader import RoleConfig
 from orchestrator.workflows.task_plan import submission, validate_plan
 
 
@@ -82,6 +83,61 @@ class ValidatePlanTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(problems, [])
         self.assertEqual([item["acceptance"] for item in plan["items"]],
                          [["Observable check", "Second check"], [], []])
+
+
+
+ROLES = {
+    "implementer": RoleConfig(name="implementer", backend="codex", sandbox="workspace-write"),
+    "feature-reviewer": RoleConfig(name="feature-reviewer", backend="claude", sandbox="read-only"),
+    "reviewer": RoleConfig(name="reviewer", backend="codex", sandbox="read-only"),
+}
+
+
+def built(review_profile="feature-reviewer", **extra):
+    graph = {"description": "Implement, then one review", "entry": "implement", "max_iterations": 20,
+             "nodes": [{"id": "implement", "label": "Implement", "kind": "agent", "profile": "implementer",
+                        "effort": "medium", "instructions": "Implement {{task}} in {{cwd}} and commit."},
+                       {"id": "review", "label": "Review", "kind": "agent", "profile": review_profile,
+                        "instructions": "Review git diff {{task_baseline}}..HEAD in {{cwd}}."}],
+             "edges": [{"from": "implement", "to": "review", "relation": "review", "condition": "*", "max_rounds": 1}]}
+    return workflow_item("grid", workflow=None, temp_workflow=graph, **extra)
+
+
+class BuiltWorkflowTests(unittest.IsolatedAsyncioTestCase):
+    """The interviewer builds every workflow; saved ones and lanes are refused, and the team rule holds."""
+
+    def orch(self):
+        return SimpleNamespace(roles=dict(ROLES), workflows={},
+                               workflow_defs=SimpleNamespace(_compiled=set(), list=AsyncMock(return_value={"workflows": []})))
+
+    async def test_built_workflow_is_accepted_with_node_effort_in_chain(self):
+        plan, problems = await validate_plan(self.orch(), plan_with(built(roles={"feature-reviewer": {"effort": "low"}})))
+        self.assertEqual(problems, [])
+        chain = plan["items"][0]["chain"]
+        self.assertEqual([(step["id"], step.get("effort")) for step in chain], [("implement", "medium"), ("review", "low")])
+
+    async def test_saved_workflow_and_lanes_are_refused(self):
+        item = workflow_item("grid", lanes={"ui": False, "mode": "quick"})
+        _, problems = await validate_plan(self.orch(), plan_with(item))
+        paths = {problem["path"] for problem in problems}
+        self.assertTrue({"items[0].workflow", "items[0].lanes", "items[0].temp_workflow"} <= paths, problems)
+
+    async def test_read_only_codex_profile_breaks_the_team_rule(self):
+        _, problems = await validate_plan(self.orch(), plan_with(built(review_profile="reviewer")))
+        self.assertEqual(["items[0].temp_workflow.nodes[1].profile"], [p["path"] for p in problems])
+        self.assertIn("must run on claude", problems[0]["message"])
+
+    async def test_model_override_must_match_the_provider(self):
+        _, problems = await validate_plan(self.orch(), plan_with(built(roles={"implementer": {"model": "claude-opus-5-5"}})))
+        self.assertEqual(["items[0].roles.implementer.model"], [p["path"] for p in problems])
+
+    async def test_screenshot_nodes_are_refused(self):
+        item = built()
+        item["temp_workflow"]["nodes"].append({"id": "shots", "kind": "capture", "profile": "implementer",
+                                               "instructions": "Screens"})
+        item["temp_workflow"]["edges"].append({"from": "review", "to": "shots", "relation": "handoff", "condition": "approved"})
+        _, problems = await validate_plan(self.orch(), plan_with(item))
+        self.assertIn("items[0].temp_workflow.nodes[2].kind", [p["path"] for p in problems])
 
 
 if __name__ == "__main__":

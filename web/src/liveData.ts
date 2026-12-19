@@ -33,6 +33,7 @@ export function topicsFor(path: string): string[] | null {
   if (root === 'workspaces' && id && (!child || ['tasks', 'archive', 'merges'].includes(child))) return [`workspace:${id}`];
   if (root === 'agents' && id && child === 'events') return [`agent:${id}`];
   if (root === 'feedback') return ['table:feedback', 'table:tasks'];
+  if (root === 'interview-workflows') return ['table:tasks'];
   if (root === 'missions' && id) return ['table:missions', 'table:tasks'];
   if (root === 'repositories' && id && child === 'missions') return ['table:missions', 'table:tasks'];
   return null;

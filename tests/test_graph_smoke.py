@@ -9,6 +9,7 @@ used. ``make smoke`` runs this file, and backend restarts run it first.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import subprocess
 import tempfile
@@ -132,7 +133,8 @@ class Registry:
 def compile_seed(seed):
     graph, errors = parse_graph(seed)
     assert not errors, errors
-    preamble = [FeedbackGuardStub("feedback-isolation", name="Verify feedback isolation")] if seed is FEEDBACK_GRAPH else None
+    # The feedback seed, or a copy of it (such as an older stored version), runs behind the feedback guard.
+    preamble = [FeedbackGuardStub("feedback-isolation", name="Verify feedback isolation")] if seed["name"].startswith(FEEDBACK_GRAPH["name"]) else None
     return graph, compile_graph(graph, ROLES, preamble=preamble)
 
 
@@ -224,14 +226,19 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, people.asked.count(acceptance))
 
     async def test_capture_reports_missing_playwright_once(self):
-        graph, _ = compile_seed(FEEDBACK_GRAPH)
+        # Seeds no longer capture; tasks started on an older stored graph still can.
+        from orchestrator.workflows.capture import insert_capture
+        legacy = copy.deepcopy(FEEDBACK_GRAPH)
+        legacy["name"] = "feedback-with-capture"
+        insert_capture(legacy, "implement", "review")
+        graph, _ = compile_seed(legacy)
         implement, review, human = self.labels(graph, "implement", "review", "human-review")
         ui = FakeReply(path="web/src/Greeting.tsx")
         # The capture turn carries no assignment header, so the fake sees it as "unknown".
         missing = FakeReply(text='{"status": "playwright_missing", "reason": "Run npm i -D @playwright/test."}')
         script = {implement: [ui, ui], "unknown": [missing],
                   review: [FakeReply(status="changes_requested", findings=[{**ANALYZED_FINDING, "text": "Label"}])]}
-        graph, result, _ = await self.run_to_end(FEEDBACK_GRAPH, script=script)
+        graph, result, _ = await self.run_to_end(legacy, script=script)
         # Two implementation rounds pass the capture step twice; QA is asked only the first time.
         self.assertEqual(1, [turn.label for turn in self.registry.turns].count("unknown"))
         self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
@@ -241,8 +248,16 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         shown = [o for o in self.people.options[human] if o.get("type") == "screenshots"]
         self.assertEqual(["unavailable"], [o["status"] for o in shown])
 
-    async def test_capture_skips_changes_without_ui_files(self):
-        await self.run_to_end(FEATURE_LITE_GRAPH)
+    async def test_seeded_graphs_take_no_screenshots(self):
+        # The developer checks screens by hand: no capture step or visual UX review in any seed.
+        for seed in (FEATURE_GRAPH, FEATURE_LITE_GRAPH, FEEDBACK_GRAPH):
+            kinds = {node.get("kind") for node in seed["nodes"]}
+            self.assertNotIn("capture", kinds, seed["name"])
+            self.assertNotIn("ux-review", {node["id"] for node in seed["nodes"]}, seed["name"])
+        ui = FakeReply(path="web/src/Greeting.tsx")
+        graph, _ = compile_seed(FEATURE_LITE_GRAPH)
+        implement, = self.labels(graph, "implement")
+        await self.run_to_end(FEATURE_LITE_GRAPH, script={implement: [ui]})
         self.assertNotIn("unknown", [turn.label for turn in self.registry.turns])
 
     async def test_invalid_reply_is_repaired(self):

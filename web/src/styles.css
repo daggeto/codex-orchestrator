@@ -1192,3 +1192,21 @@ kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; 
 .mission-replace-row { display: flex; gap: var(--space-1); flex-wrap: wrap; }
 .mission-list { display: grid; gap: var(--space-1); }
 .mission-list small { display: block; }
+
+/* Rated workflows (pages/InterviewWorkflowsPage.tsx) */
+.interview-workflows-page { display: grid; gap: var(--space-3); }
+.interview-workflow-filters { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.interview-workflow-filters [aria-pressed="true"] { background: var(--muted); font-weight: 600; }
+.interview-workflow { display: grid; gap: var(--space-2); padding: var(--space-3); }
+.interview-workflow.is-good { border-left: 3px solid var(--success); }
+.interview-workflow.is-bad { border-left: 3px solid var(--destructive); }
+.interview-workflow-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); align-items: start; }
+.interview-workflow-header h2 { margin: 0; font-size: 16px; }
+.interview-workflow-header p { margin: 0; }
+.interview-workflow-vote { display: flex; gap: var(--space-1); }
+.interview-workflow-vote .vote-good[aria-pressed="true"] { color: var(--success); border-color: currentColor; }
+.interview-workflow-vote .vote-bad[aria-pressed="true"] { color: var(--destructive); border-color: currentColor; }
+.interview-workflow-runs { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.interview-workflow-runs li { display: flex; flex-wrap: wrap; gap: var(--space-1); align-items: center; }
+.interview-workflow-note { display: grid; gap: var(--space-1); font-size: 13px; }
+.interview-workflow-note textarea { width: 100%; }

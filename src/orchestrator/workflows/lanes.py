@@ -27,12 +27,12 @@ DECIDERS = ("person", "agent")
 SKIPS = "_lane_skips"
 
 # Seeded graphs and the nodes each one may skip.
-_FEATURE = {"ux": "ui", "ux-review": "ui", "capture": "ui", "architect-consult": "standard"}
+_FEATURE = {"ux": "ui", "architect-consult": "standard"}
 LANE_NODES: dict[str, dict[str, str]] = {
     "feature": _FEATURE,
     "feature-designed": _FEATURE,
-    "feature-lite": {"ux": "ui", "capture": "ui"},
-    "feedback": {"ux-advisor": "ui", "capture": "ui"},
+    "feature-lite": {"ux": "ui"},
+    "feedback": {"ux-advisor": "ui"},
 }
 
 

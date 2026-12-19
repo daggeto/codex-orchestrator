@@ -25,12 +25,12 @@ function rows(items: TaskPlanItem[]): TaskPlanItem[][] {
 function kindLabel(item: TaskPlanItem) {
   if (item.kind === 'human') return 'You do this';
   if (item.kind === 'chat') return 'Single chat';
-  const name = item.temp_workflow ? 'Temporary workflow' : item.workflow || 'Workflow';
+  const name = item.temp_workflow ? 'Built for this step' : item.workflow || 'Workflow';
   const lanes = item.lanes ? [item.lanes.ui === false ? 'no UI' : item.lanes.ui ? 'UI' : '', item.lanes.mode === 'quick' ? 'quick' : ''].filter(Boolean) : [];
   return lanes.length ? `${name} · ${lanes.join(', ')}` : name;
 }
 
-function Step({ step }: { step: TaskPlanStep }) {
+export function Step({ step }: { step: TaskPlanStep }) {
   const detail = [step.profile, step.model, step.effort].filter(Boolean).join(' · ');
   const title = step.skipped ? `Skipped: ${step.skipped}` : detail || step.label;
   return <li className={`task-plan-step${step.skipped ? ' is-skipped' : ''}`} title={title}>

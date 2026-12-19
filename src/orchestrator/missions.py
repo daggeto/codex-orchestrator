@@ -289,10 +289,14 @@ class MissionService:
             base = workspace['branch']
         if base:
             settings['base_branch'] = base
-        if kind == 'workflow' and settings.get('workflow'):
+        if kind == 'workflow' and (settings.get('workflow') or settings.get('graph')):
             folder = next((by_id[dep]['detail'].get('design_folder') for dep in item['depends_on']
                            if by_id[dep]['detail'].get('design_folder')), None)
-            workflow = self.orch.workflows.get(settings['workflow'])
+            if settings.get('graph') is not None:
+                from orchestrator.workflows.task_plan import register_temp
+                workflow, _ = register_temp(self.orch, settings['graph'], settings.get('temp_profiles'))
+            else:
+                workflow = self.orch.workflows.get(settings['workflow'])
             if folder and workflow is not None and workflow.design_input and not workflow.design_stage:
                 settings['variables'][DESIGN_FILE_VARIABLE] = folder
         # A fresh start after "Start over" needs its own key, or submit returns the replaced task.
@@ -303,6 +307,8 @@ class MissionService:
         await self.store.write('UPDATE mission_items SET task_id=?,status=?,updated_at=? WHERE mission_id=? AND item_id=?',
                                (task['task_id'], 'running', now(), mission_id, item_id))
         await self._note(mission_id, item_id, base_branch=base, also_needs=also or None, error=None)
+        from orchestrator import interview_workflows
+        await interview_workflows.record(self.orch, plan, plan_item, task)
         return task
 
     # ── Replacing an item's task ────────────────────────────────────────

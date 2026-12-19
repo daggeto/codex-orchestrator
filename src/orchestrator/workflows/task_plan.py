@@ -2,9 +2,11 @@
 
 A plan is ``{brief, items, rationale, manual_steps}``. Each item is one of:
 
-- ``workflow``: an existing workflow (``workflow``), optionally trimmed with
-  ``lanes``, or a temporary workflow (``temp_workflow`` graph JSON plus any new
-  ``temp_profiles``).
+- ``workflow``: a workflow the interviewer builds for this item
+  (``temp_workflow`` graph JSON plus any new ``temp_profiles``). Saved workflows
+  are never used from a plan. Agent nodes follow the team rule: profiles that
+  write to the checkout run on Codex (mechanical work), read-only profiles run
+  on Claude (thinking: planning, review, advice).
 - ``chat``: a single agent session (a ``kind='agent'`` task) with one profile.
 - ``human``: a step the developer does, with ``done_when`` ``manual`` or
   ``design_folder`` (a ``design/<slug>/`` folder appears, see ``design_files``).
@@ -27,12 +29,46 @@ from dataclasses import asdict
 from typing import Any
 
 from orchestrator.roles.loader import RoleConfig
-from orchestrator.workflows import lanes
 
 ITEM_KINDS = ("workflow", "chat", "human")
 DONE_WHEN = ("manual", "design_folder")
 TEMP_PREFIX = "temp-"
 DEFAULT_CHAT_PROFILE = "implementer"
+# Node kinds a plan's workflow may use. Screenshots and Claude Design stay out:
+# the developer checks screens by hand and designs come from a human item.
+PLAN_NODE_KINDS = ("agent", "human")
+MECHANICAL_BACKEND = "codex"
+THINKING_BACKEND = "claude"
+
+
+def _value(profile, key):
+    return getattr(profile, key, None) if isinstance(profile, RoleConfig) else (profile or {}).get(key)
+
+
+def expected_backend(profile) -> str:
+    """Codex for profiles that write (mechanical work), Claude for read-only ones (thinking)."""
+    return THINKING_BACKEND if _value(profile, "sandbox") == "read-only" else MECHANICAL_BACKEND
+
+
+def _team_rule(graph: dict[str, Any], profiles: dict[str, Any], path: str, problems) -> None:
+    for i, node in enumerate(graph.get("nodes") or []):
+        if not isinstance(node, dict):
+            continue
+        where = f"{path}.nodes[{i}]"
+        kind = node.get("kind") or "agent"
+        if kind not in PLAN_NODE_KINDS:
+            _problem(problems, f"{where}.kind", "plan workflows use only agent and human nodes; "
+                                                "screenshots and visual QA are done by hand")
+            continue
+        profile = profiles.get(node.get("profile")) if kind == "agent" else None
+        if profile is None:
+            continue
+        backend, wanted = _value(profile, "backend"), expected_backend(profile)
+        if backend != wanted:
+            work = "writes to the checkout (mechanical work)" if wanted == MECHANICAL_BACKEND else \
+                "is read-only (thinking work)"
+            _problem(problems, f"{where}.profile", f"'{node.get('profile')}' {work}, so it must run on {wanted}, "
+                                                   f"not {backend}; pick or add a {wanted} profile")
 
 
 def temp_name(graph: dict[str, Any], profiles: list[dict[str, Any]]) -> str:
@@ -180,6 +216,8 @@ def _role_settings(orch, raw: Any, profiles: dict[str, Any], path: str, problems
         if values.get("model"):
             if not isinstance(values["model"], str):
                 _problem(problems, f"{where}.model", "must be a string")
+            elif values["model"].startswith("claude") != (backend == "claude"):
+                _problem(problems, f"{where}.model", f"'{values['model']}' is not a {backend} model")
             else:
                 entry["model"] = values["model"]
         if values.get("effort"):
@@ -218,21 +256,12 @@ def _chain(nodes: list[dict[str, Any]], profiles: dict[str, Any], overrides: dic
         entry = {"id": node.get("id"), "label": node.get("label") or node.get("id"),
                  "kind": node.get("kind") or "agent", "profile": profile_name,
                  "model": override.get("model") or values.get("model"),
-                 "effort": override.get("effort") or values.get("effort")}
+                 "effort": node.get("effort") or override.get("effort") or values.get("effort")}
         reason = _skip(node, item_lanes)
         if reason:
             entry["skipped"] = reason
         chain.append({key: value for key, value in entry.items() if value is not None})
     return chain
-
-
-def _stored_nodes(orch, name: str, stored: dict[str, dict]) -> list[dict[str, Any]]:
-    definition = stored.get(name)
-    if definition:
-        return definition.get("nodes", [])
-    workflow = orch.workflows.get(name)
-    return [{"id": s.step_id, "label": getattr(s, "name", None), "profile": getattr(s, "role", None)}
-            for s in (workflow.steps if workflow else [])]
 
 
 async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
@@ -256,9 +285,6 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
         return {"brief": clean_brief, "items": [], "rationale": "", "manual_steps": []}, \
             problems + [{"path": "items", "message": "the plan needs at least one item"}]
 
-    listing = await orch.workflow_defs.list()
-    stored = {row["name"]: row["definition"] for row in listing["workflows"] if row.get("runnable")}
-    selectable = {name for name, wf in orch.workflows.items() if not wf.internal}
     ids = [item.get("id") for item in items if isinstance(item, dict)]
     clean_items = []
     for i, item in enumerate(items):
@@ -287,21 +313,22 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
                  "acceptance": strings(item.get("acceptance")),
                  "workflow": None, "temp_workflow": None, "temp_profiles": [], "lanes": None, "roles": {}, "chain": []}
         if kind == "workflow":
-            item_lanes = None
+            if item.get("workflow"):
+                _problem(problems, f"{path}.workflow", "plans never use saved workflows; build this item's "
+                                                       "workflow in temp_workflow and set workflow to null")
             if item.get("lanes") is not None:
-                try:
-                    value = item["lanes"]
-                    item_lanes = lanes.normalize({**value, "decided_by": "agent"} if isinstance(value, dict) else value)
-                except ValueError as exc:
-                    _problem(problems, f"{path}.lanes", str(exc))
-            clean["lanes"] = item_lanes
-            if item.get("temp_workflow") is not None:
-                graph_data = item["temp_workflow"]
-                if isinstance(graph_data, dict) and any(isinstance(n, dict) and n.get("kind") == "step" for n in graph_data.get("nodes") or []):
+                _problem(problems, f"{path}.lanes", "lanes only trim saved workflows; leave steps out of "
+                                                    "temp_workflow instead")
+            graph_data = item.get("temp_workflow")
+            if not isinstance(graph_data, dict):
+                _problem(problems, f"{path}.temp_workflow", "build the workflow for this item: a graph of "
+                                                            "agent and human nodes")
+            else:
+                if any(isinstance(n, dict) and n.get("kind") == "step" for n in graph_data.get("nodes") or []):
                     _problem(problems, f"{path}.temp_workflow.nodes", "fixed steps come only from the app's default workflows")
                 # A placeholder name: the real temp-<hash> name may already be registered by an earlier task.
                 proposal, errors = check_proposal(orch, "workflow", {
-                    "workflow": {**graph_data, "name": "temp-plan-draft"} if isinstance(graph_data, dict) else graph_data,
+                    "workflow": {**graph_data, "name": "temp-plan-draft"},
                     "profiles": item.get("temp_profiles") or []})
                 for error in errors:
                     if "will be used" not in error["message"]:
@@ -311,21 +338,9 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
                     clean["temp_workflow"] = graph
                     clean["temp_profiles"] = proposal["profiles"]
                     profiles = known_profiles(orch, [p for p in proposal["profiles"] if isinstance(p.get("name"), str) and p.get("backend")])
+                    _team_rule(graph, profiles, f"{path}.temp_workflow", problems)
                     clean["roles"] = _role_settings(orch, item.get("roles"), profiles, f"{path}.roles", problems)
-                    clean["chain"] = _chain(graph.get("nodes", []), profiles, clean["roles"], item_lanes)
-            elif item.get("workflow") not in selectable:
-                _problem(problems, f"{path}.workflow", f"unknown workflow '{item.get('workflow')}'")
-            else:
-                name = item["workflow"]
-                clean["workflow"] = name
-                workflow = orch.workflows[name]
-                used = {r: orch.roles[r] for r in workflow.required_roles if r in orch.roles}
-                clean["roles"] = _role_settings(orch, item.get("roles"), used, f"{path}.roles", problems)
-                clean["chain"] = _chain(_stored_nodes(orch, name, stored), orch.roles, clean["roles"], item_lanes)
-                if item_lanes and name not in stored:
-                    _problem(problems, f"{path}.lanes", f"'{name}' has no lane-able nodes; drop lanes")
-                if workflow.design_stage:
-                    _problem(problems, f"{path}.workflow", f"'{name}' needs a prepared design brief; start it from Advanced")
+                    clean["chain"] = _chain(graph.get("nodes", []), profiles, clean["roles"], None)
         elif kind == "chat":
             roles = item.get("roles") or {}
             if not isinstance(roles, dict) or len(roles) > 1:
@@ -335,6 +350,7 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
             if profile not in orch.roles:
                 _problem(problems, f"{path}.roles", f"unknown profile '{profile}'")
             else:
+                _team_rule({"nodes": [{"kind": "agent", "profile": profile}]}, orch.roles, f"{path}.roles", problems)
                 clean["roles"] = _role_settings(orch, roles, orch.roles, f"{path}.roles", problems) or {profile: {}}
                 clean["chain"] = _chain([{"id": "chat", "label": "Chat", "profile": profile}], orch.roles, clean["roles"], None)
         elif kind == "human":
