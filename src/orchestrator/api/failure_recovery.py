@@ -35,7 +35,15 @@ def _gate_record(variables):
     return record if isinstance(record, dict) and _requires_planning(record) else {}
 
 
+def _planning_stop(variables):
+    gate = variables.get('ux_gate_failure')
+    return isinstance(gate, dict) and (bool(gate.get('requires_planning'))
+                                      or _requires_planning(_gate_record(variables)))
+
+
 def _recorded_reason(variables):
+    if not _planning_stop(variables):
+        return ''
     record = _gate_record(variables)
     applicability = record.get('applicability')
     applicability = applicability if isinstance(applicability, dict) else {}
@@ -77,9 +85,7 @@ def presentation(task, run, steps):
                      'from the paused step. Choose Continue from saved step to retry sooner.')
         raw = pause.get('reason') or raw
     elif scope:
-        gate = variables.get('ux_gate_failure')
-        ux = isinstance(gate, dict) and (gate.get('requires_planning')
-              or _requires_planning(_gate_record(variables)))
+        ux = _planning_stop(variables)
         problem = (f"Stopped {'during' if implemented else 'before'} implementation: this request includes UI changes that the {label} workflow can't plan."
                    if ux else f"This request is bigger than the {label} workflow can handle.")
         category, next_step = 'scope', 'Review Feature for the full approved request, or prepare a split into smaller tasks.'

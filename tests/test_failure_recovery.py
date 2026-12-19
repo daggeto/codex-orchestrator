@@ -6,9 +6,9 @@ from orchestrator.fallback import USAGE_LIMIT_PAUSE
 
 
 class FailureRecoveryTests(unittest.TestCase):
-    def present(self, variables=None, steps=None, **state):
+    def present(self, variables=None, steps=None, workflow_name='small-change', **state):
         task = {'status': 'failed', 'kind': 'workflow', 'phase': 'Stopped'}
-        run = {'run_id': 'run', 'workflow_name': 'small-change',
+        run = {'run_id': 'run', 'workflow_name': workflow_name,
                'state': {'variables': variables or {}, **state}}
         return presentation(task, run, steps or [])
 
@@ -109,6 +109,29 @@ class FailureRecoveryTests(unittest.TestCase):
                 self.assertEqual(source, result['reason_source'])
                 if source == 'recorded':
                     self.assertEqual('Saved reason', result['reason'])
+
+    def test_non_planning_scope_stop_ignores_saved_ux_rationale(self):
+        for impact in ('material', 'unresolved'):
+            for gate in (None, {}, {'owning_step': 'implement-mapping',
+                                    'mapping_kind': 'implementation_mapping'}):
+                with self.subTest(impact=impact, gate=gate):
+                    raw = 'SCOPE_ESCALATION: implementation exceeds approved scope'
+                    result = self.present({
+                        'feedback_plan': raw, 'ux_gate_failure': gate,
+                        'ux_contract': {
+                            'applicability': {'impact': impact, 'rationale': 'Earlier UX rationale'},
+                            'artifacts': [
+                                {'step_id': 'implement-mapping', 'record': {
+                                    'material_question': 'Earlier unresolved UI question'}},
+                                {'step_id': 'implement-mapping'},
+                            ],
+                        },
+                    }, [self.step('implement')], workflow_name='feature', error=raw)
+                    self.assertEqual('scope', result['category'])
+                    self.assertEqual('category', result['reason_source'])
+                    self.assertEqual("The Feature workflow can't plan this request as written.", result['reason'])
+                    self.assertEqual('This request is bigger than the Feature workflow can handle.', result['problem'])
+                    self.assertEqual(raw, result['details'])
 
     def test_malformed_optional_evidence_uses_category_reason(self):
         for contract in [None, [], {'artifacts': 'invalid', 'applicability': []},
