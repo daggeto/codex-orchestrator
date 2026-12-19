@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskView } from './types';
-import { requiredAction, stagePhrase, taskActivity } from './taskSummary';
+import { recommendedScope, workflowLabel, requiredAction, stagePhrase, taskActivity } from './taskSummary';
 
 function view(): TaskView {
   return {
@@ -31,7 +31,7 @@ describe('required action', () => {
     const data = view();
     data.task.status = 'failed';
     data.workflow = { run_id: 'run', workflow_name: 'feature', status: 'failed', updated_at: '2026-11-22T12:00:00Z', state: {} };
-    data.failure_recovery = { run_id: 'run', category: 'agent', problem: 'Agent failed', details: 'Cause', progress: 'Saved', next_step: 'Continue' };
+    data.failure_recovery = { run_id: 'run', category: 'agent', problem: 'Agent failed', details: 'Cause', progress: 'Saved', reason: 'Recorded reason', reason_source: 'recorded', implemented: false, next_step: 'Continue' };
     expect(requiredAction(data).primary).toEqual({ label: 'Review continuation', targetId: 'continue-run', action: undefined });
     data.scope_split = { run_id: 'run', suggestions: [], error: '', source_path: null, source_branch: null, source_commit: null, destination_path: null, can_start: false };
     expect(requiredAction(data).primary?.label).toBe('Review scope options');
@@ -49,9 +49,40 @@ describe('required action', () => {
   });
   it('explains why continuation is absent when there is no saved run', () => {
     const data = view(); data.task.status = 'failed';
-    data.failure_recovery = { run_id: null, category: 'preparation', problem: 'Preparation failed', details: 'Cause', progress: 'Saved', next_step: 'Review' };
+    data.failure_recovery = { run_id: null, category: 'preparation', problem: 'Preparation failed', details: 'Cause', progress: 'Saved', reason: 'Recorded reason', reason_source: 'recorded', implemented: false, next_step: 'Review' };
     expect(requiredAction(data).primary).toBeUndefined();
     expect(requiredAction(data).next).toContain('No saved stopped workflow is available to continue.');
+  });
+  it('passes failure reason and retained progress to the header', () => {
+    const data = view(); data.task.status = 'failed';
+    data.failure_recovery = { run_id: null, category: 'validation', problem: 'Checks stopped', details: 'Raw cause',
+      next_step: 'Review checks', progress: 'Planning retained', reason: 'A required check could not run.', reason_source: 'category', implemented: false };
+    expect(requiredAction(data)).toMatchObject({ reason: 'A required check could not run.', progress: 'Planning retained' });
+    data.task.archived_at = 'now';
+    expect(requiredAction(data)).toMatchObject({ reason: 'A required check could not run.', primary: { label: 'Restore task', action: 'restore' } });
+  });
+  it('names the recommended scope action for startable, unavailable and created options', () => {
+    const data = view(); data.task.status = 'failed';
+    data.failure_recovery = { run_id: 'run', category: 'scope', problem: 'Scope stopped', details: 'Raw gate',
+      next_step: 'Review scope', progress: 'Planning retained', reason: 'UI planning is needed.', reason_source: 'recorded', implemented: false };
+    const item = { id: 'full', title: 'Full request', disposition: 'separate' as const, workflow: 'feature',
+      reason: 'Broader planning', prompt: 'Request', context: '', required_inputs: [], task_id: null as string | null, available: true, recommended: true };
+    data.scope_split = { run_id: 'run', suggestions: [item], error: '', source_path: null, source_branch: null,
+      source_commit: null, destination_path: '/main', can_start: true };
+    expect(workflowLabel('small-change')).toBe('Small change');
+    expect(recommendedScope(data)).toMatchObject({ startable: true, created: false });
+    expect(requiredAction(data).next).toBe('Next: start the full request as a new Feature task.');
+    data.scope_split.can_start = false;
+    expect(requiredAction(data).next).toBe('Next: review the scope options below.');
+    data.scope_split.can_start = true; item.available = false;
+    expect(recommendedScope(data).startable).toBe(false);
+    item.available = true; data.task.archived_at = 'now';
+    expect(recommendedScope(data).startable).toBe(false);
+    data.task.archived_at = null; item.task_id = 'new-task';
+    expect(requiredAction(data).next).toBe('Next: open the new Feature task to follow its progress.');
+    expect(recommendedScope(data)).toMatchObject({ startable: false, created: true });
+    data.scope_split.suggestions = [];
+    expect(requiredAction(data).next).toBe('Next: review the scope options below.');
   });
   it('distinguishes ready, queued, working and cancelled tasks', () => {
     const data = view(); data.task.kind = 'agent'; data.task.status = 'active';
@@ -100,7 +131,7 @@ describe('required action', () => {
   });
   it('only adds missing terminal punctuation for failure and incident copy', () => {
     const data = view(); data.task.status = 'failed'; data.task.archived_at = 'now';
-    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Setup failed.', details: 'Cause', progress: 'Saved', next_step: 'Fix setup' };
+    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Setup failed.', details: 'Cause', progress: 'Saved', reason: 'Recorded reason', reason_source: 'recorded', implemented: false, next_step: 'Fix setup' };
     expect(requiredAction(data).line).toBe('Setup failed.');
     data.task.archived_at = null;
     expect(requiredAction(data).line).toBe('Setup failed.');
@@ -115,7 +146,7 @@ describe('required action', () => {
   });
   it('bounds recorded causes and retains the complete detail for disclosure', () => {
     const data = view(); data.task.status = 'failed';
-    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Failed', details: 'x'.repeat(300) + '\nMore detail', progress: 'Saved', next_step: 'Fix setup' };
+    data.failure_recovery = { run_id: null, category: 'agent', problem: 'Failed', details: 'x'.repeat(300) + '\nMore detail', progress: 'Saved', reason: 'Recorded reason', reason_source: 'recorded', implemented: false, next_step: 'Fix setup' };
     expect(requiredAction(data).cause?.line).toHaveLength(240);
     expect(requiredAction(data).cause?.full).toBe(data.failure_recovery.details);
     expect(requiredAction(data).cause?.fix).toBe('Fix setup');

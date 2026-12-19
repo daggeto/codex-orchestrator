@@ -180,7 +180,7 @@ export interface InputRequest {
   request_id: string; kind: string; prompt: string; options: unknown[];
 }
 export interface TaskView {
-  failure_recovery?: { run_id: string | null; category: string; problem: string; next_step: string; details: string; progress: string } | null;
+  failure_recovery?: { run_id: string | null; category: string; problem: string; next_step: string; details: string; progress: string; reason: string; reason_source: 'recorded' | 'category'; implemented: boolean } | null;
   workflow_progress?: WorkflowProgress | null;
   recoveries?: RecoveryIncident[];
   plan_approval?: import('./components/PlanApproval').PlanApprovalState | null;
@@ -208,6 +208,7 @@ export interface RecoveryIncident {
 
 export interface ScopeSuggestion {
   full_request?: boolean;
+  recommended?: boolean;
   id: string; title: string; disposition: 'keep' | 'separate'; workflow: string;
   reason: string; prompt: string; context: string; required_inputs: string[];
   task_id: string | null; available: boolean;

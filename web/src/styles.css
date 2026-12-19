@@ -706,7 +706,7 @@ marker .rel-consult { fill: var(--flow-consult); stroke: none; }
 .task-page .task-continue { margin: 8px 0; }
 
 .task-status-block { padding: 16px; border: 1px solid var(--border); border-radius: 10px; }
-.task-status-block .task-next, .task-status-block .task-cause, .task-status-block .task-fix { flex-basis: 100%; margin: 4px 0; }
+.task-status-block .task-reason, .task-status-block .task-next, .task-status-block .task-cause, .task-status-block .task-fix { flex-basis: 100%; margin: 4px 0; }
 .task-status-block > .button { margin-top: 12px; }
 .review-reader { max-height: none; overflow-wrap: anywhere; }
 .review-reader .message-content { max-height: none; }

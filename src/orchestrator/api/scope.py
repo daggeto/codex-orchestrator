@@ -61,6 +61,7 @@ async def presentation(orch, task, run):
         'required_inputs': []}
     full['id'] = hashlib.sha256(('full-feature:' + task['prompt']).encode()).hexdigest()[:20]
     full['full_request'] = True
+    full['recommended'] = True
     items = [full, *items]
     source = await orch.store.workspace_record(task['workspace_id'])
     destination = await orch.store.one(

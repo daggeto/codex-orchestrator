@@ -10,7 +10,8 @@ import { Disclosure } from './ui/Disclosure';
 import { MessageContent } from './MessageContent';
 import { problemStatus, taskStatus } from './TaskRow';
 import { TaskPullRequest } from './TaskPullRequest';
-export function TaskContext({ task, title, stage, obligation, actions, status = taskStatus(task), next, cause, primary }: { task: TaskRecord; title?: string; stage?: string; obligation?: string; actions?: ReactNode; status?: string; next?: string; cause?: { line: string; full?: string; fix: string }; primary?: ReactNode }) {
+export function TaskContext({ task, title, stage, obligation, actions, status = taskStatus(task), next, reason, progress, cause, primary }: { task: TaskRecord; title?: string; stage?: string; obligation?: string; actions?: ReactNode; status?: string; next?: string; reason?: string; progress?: string; cause?: { line: string; full?: string; fix: string }; primary?: ReactNode }) {
+  const short = reason && reason.length > 240 ? `${reason.slice(0, 239)}…` : reason;
   const { data } = useNavigation();
   const workspace = data?.workspaces.find(w => w.workspace_id === task.workspace_id);
   const repository = data?.repositories.find(r => r.repository_id === workspace?.repository_id);
@@ -18,10 +19,14 @@ export function TaskContext({ task, title, stage, obligation, actions, status = 
     <div className="task-state" role="status" aria-live="polite" aria-atomic="true">
       <Badge variant={problemStatus(status) ? 'danger' : statusVariant(task.status)}>{status}</Badge>
       <span>{stage ?? task.phase}</span>{task.archived_at && <Badge variant="idle">Archived</Badge>}
-      <p className="task-obligation">{obligation}</p>{next && <p className="task-next">{next}</p>}
-      {cause && <><p className="task-cause"><strong>Cause:</strong> {cause.line}</p><p className="task-fix"><strong>Recommended fix:</strong> {cause.fix}</p></>}
+      <p className="task-obligation">{obligation}</p>{short && <p className="task-reason"><strong>Why:</strong> {short}</p>}{next && <p className="task-next">{next}</p>}
     </div>
-    {cause?.full && <Disclosure title="Show full recorded cause"><MessageContent text={cause.full} /></Disclosure>}
+    {(cause || progress) && <Disclosure title="Failure details">
+      {cause && <><p><strong>Recorded cause:</strong></p><MessageContent text={cause.full ?? cause.line} /></>}
+      {progress && <p><strong>Progress kept:</strong> {progress}</p>}
+      {cause && <p><strong>Recommended fix:</strong> {cause.fix}</p>}
+      {reason && short !== reason && <><p><strong>Full reason:</strong></p><MessageContent text={reason} /></>}
+    </Disclosure>}
     {primary}{actions}
   </div> : <><div className="task-state" role="status" aria-live="polite" aria-atomic="true"><Badge variant={problemStatus(status) ? 'danger' : statusVariant(task.status)}>{status}</Badge><span>{stage ?? task.phase}</span>{task.archived_at && <Badge variant="idle">Archived</Badge>}</div>{actions}</>}</header>;
 }
