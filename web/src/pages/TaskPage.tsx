@@ -13,7 +13,7 @@ import { AgentHistory } from '../components/AgentConversation';
 import { TaskReply } from '../components/TaskReply';
 import { AttachmentList } from '../components/AttachmentList';
 import { PendingInput } from '../components/PendingInput';
-import { viewStatus } from '../components/TaskRow';
+import { missionOf, viewStatus } from '../components/TaskRow';
 import { ParticipantStrip, TaskContext } from '../components/TaskContext';
 import { Button } from '../components/ui/Button';
 import { Notice } from '../components/ui/Notice';
@@ -165,6 +165,7 @@ function TaskContent({ taskId }: { taskId: string }) {
       <dl>
         <dt>Workspace</dt><dd>{workspace ? (workspace.kind === 'main' ? 'Main' : workspace.branch || workspace.path.split('/').pop()) : task.workspace_id}</dd>
         {workspace?.branch && <><dt>Branch</dt><dd><code>{workspace.branch}</code></dd></>}
+        {missionOf(task) && <><dt>Mission</dt><dd><Link to={`/missions/${encodeURIComponent(missionOf(task)!.id)}`}>{missionOf(task)!.title}</Link></dd></>}
         <dt>Type</dt><dd>{task.settings.graph ? <>Temporary workflow <SaveTempWorkflow taskId={taskId} disabled={!!error} /></> : workflow ? workflow.workflow_name : 'Single agent'}</dd>
         {!!agents.length && <><dt>Agents</dt><dd>{agents.map(agent => agent.role).join(', ')}</dd></>}
         <dt>Started</dt><dd><time dateTime={task.created_at}>{new Date(task.created_at).toLocaleString()}</time></dd>

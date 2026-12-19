@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
-import { LoaderCircle, Play, UserRound } from 'lucide-react';
-import { Button } from './ui/Button';
+import type { ReactNode } from 'react';
+import { UserRound } from 'lucide-react';
+import { Badge } from './ui/Badge';
+import type { BadgeStatus } from './ui/Badge';
 import type { TaskPlan, TaskPlanItem, TaskPlanStep } from '../types';
 
 /** Rows by dependency depth: items with no dependencies first, then whatever waits for them. */
@@ -39,13 +40,16 @@ function Step({ step }: { step: TaskPlanStep }) {
   </li>;
 }
 
+/** A live status shown on a box, such as a mission item's. */
+export interface PlanBoxStatus { label: string; tone: BadgeStatus }
+
 /**
- * The proposed plan as one compact diagram: a box per item with its agent chain,
- * arrows for dependencies, and the brief underneath.
+ * The plan as one compact diagram: a box per item with its agent chain, arrows for
+ * dependencies, and the brief underneath. The mission page adds live statuses and
+ * per-item actions; the interview draft shows the plan alone.
  */
-export function TaskPlanDraft({ plan, started = {}, starting, disabled, onStart }: {
-  plan: TaskPlan; started?: Record<string, string>; starting?: string | null; disabled?: boolean;
-  onStart?: (item: TaskPlanItem) => void;
+export function TaskPlanDraft({ plan, statuses, actions }: {
+  plan: TaskPlan; statuses?: Record<string, PlanBoxStatus>; actions?: (item: TaskPlanItem) => ReactNode;
 }) {
   const board = useRef<HTMLDivElement>(null);
   const boxes = useRef(new Map<string, HTMLElement>());
@@ -83,23 +87,22 @@ export function TaskPlanDraft({ plan, started = {}, starting, disabled, onStart 
       </svg>
       {rows(plan.items).map((row, index) => <div className="task-plan-row" key={index}>
         {row.map(item => {
-          const taskId = started[item.id];
-          const waits = (item.depends_on || []).map(dep => titles.get(dep) || dep);
-          return <article key={item.id} role="listitem" className={`task-plan-box is-${item.kind}`}
+          const status = statuses?.[item.id];
+          const waits = statuses ? [] : (item.depends_on || []).map(dep => titles.get(dep) || dep);
+          return <article key={item.id} role="listitem" className={`task-plan-box is-${item.kind}${status ? ` is-${status.tone}` : ''}`}
             ref={node => { if (node) boxes.current.set(item.id, node); else boxes.current.delete(item.id); }}>
             <header>
               {item.kind === 'human' && <UserRound size={14} aria-hidden />}
               <strong>{item.title || item.id}</strong>
               <span className="muted">{kindLabel(item)}</span>
+              {status && <Badge variant={status.tone} icon={false}>{status.label}</Badge>}
             </header>
             {item.kind === 'human'
-              ? <p className="task-plan-instruction">{item.prompt.split('\n')[0]}<br /><small>{item.done_when === 'design_folder' ? 'Done when the design folder appears' : 'Done when you mark it done'}</small></p>
+              ? <p className="task-plan-instruction">{item.prompt.split('\n')[0]}<br /><small>{item.done_when === 'design_folder' ? 'Done when the design folder appears, or when you mark it done' : 'Done when you mark it done'}</small></p>
               : !!item.chain?.length && <ol className="task-plan-chain">{item.chain.map(step => <Step key={step.id} step={step} />)}</ol>}
             {item.lanes?.reason && <p className="muted task-plan-reason">{item.lanes.reason}</p>}
             {waits.length > 0 && <p className="muted">Waits for {waits.join(', ')}</p>}
-            {taskId ? <Link to={`/tasks/${encodeURIComponent(taskId)}`}>Open task</Link>
-              : onStart && item.kind !== 'human' && !waits.length && <Button size="sm" variant="primary" disabled={disabled || !!starting} onClick={() => onStart(item)}>
-                {starting === item.id ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Play size={14} aria-hidden />} Start</Button>}
+            {actions?.(item)}
           </article>;
         })}
       </div>)}

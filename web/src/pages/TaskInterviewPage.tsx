@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Eraser, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send } from 'lucide-react';
+import { Eraser, Network, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send } from 'lucide-react';
 import { ApiError, clearSubmissionIdentity, post, submissionIdentity } from '../api';
 import { useResource } from '../useResource';
 import { workspaceLabel } from '../workspaceLabel';
@@ -14,7 +14,7 @@ import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import { TaskPlanDraft } from '../components/TaskPlanDraft';
-import type { DesignMessage, TaskInterviewReply, TaskPlan, TaskPlanItem, WorkspaceRecord } from '../types';
+import type { DesignMessage, Mission, TaskInterviewReply, TaskPlan, TaskPlanItem, WorkspaceRecord } from '../types';
 
 const STARTERS = [
   'Fix a bug I keep hitting',
@@ -22,7 +22,7 @@ const STARTERS = [
   'Clean up a part of the code that is hard to change',
 ];
 
-interface Saved { messages: DesignMessage[]; plan: TaskPlan | null; problems?: TaskInterviewReply['problems']; started?: Record<string, string> }
+interface Saved { messages: DesignMessage[]; plan: TaskPlan | null; problems?: TaskInterviewReply['problems']; started?: Record<string, string>; mission?: string }
 
 export function TaskInterviewPage() {
   const { workspaceId } = useParams();
@@ -47,6 +47,7 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
   const [plan, setPlan] = useState<TaskPlan | null>(saved.plan);
   const [problems, setProblems] = useState<TaskInterviewReply['problems']>(saved.problems || []);
   const [started, setStarted] = useState<Record<string, string>>(saved.started || {});
+  const [mission, setMission] = useState<string | undefined>(saved.mission);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState<string | null>(null);
@@ -59,9 +60,9 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
   const localFiles = useRef(new Map<string, File>());
 
   useEffect(() => {
-    if (messages.length || plan) writeJson(() => localStorage, storageKey, { messages, plan, problems, started });
+    if (messages.length || plan) writeJson(() => localStorage, storageKey, { messages, plan, problems, started, mission });
     else removeStored(storageKey);
-  }, [messages, plan, problems, started, storageKey]);
+  }, [messages, plan, problems, started, mission, storageKey]);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' }); }, [messages.length, busy]);
 
   async function ask(content: string) {
@@ -87,7 +88,7 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
         messages: next.map(({ role, content: body, attachments: refs }) => ({ role, content: body, ...(refs ? { attachments: refs } : {}) })),
       }, 300_000);
       setMessages(current => [...current, { role: 'assistant', content: reply.reply }]);
-      if (reply.plan) { setPlan(reply.plan); setProblems(reply.problems); setStartError(''); }
+      if (reply.plan) { setPlan(reply.plan); setProblems(reply.problems); setStartError(''); setStarted({}); setMission(undefined); }
       else if (reply.problems.length) setProblems(reply.problems);
     } catch (reason) {
       setMessages(current => [...current, { role: 'assistant', content: reason instanceof Error ? reason.message : String(reason), error: true }]);
@@ -105,12 +106,29 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
       const result = await post<{ task_id: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/task-plan/start`, { ...payload, idempotency_key });
       clearSubmissionIdentity(key, idempotency_key);
       setStarted(current => ({ ...current, [item.id]: result.task_id }));
-      if (plan.items.filter(entry => entry.kind !== 'human').length === 1) navigate(`/tasks/${encodeURIComponent(result.task_id)}`);
-    } catch (reason) {
-      const details = reason instanceof ApiError ? (reason.details as { problems?: TaskInterviewReply['problems'] } | undefined) : undefined;
-      if (details?.problems?.length) setProblems(details.problems);
-      setStartError(reason instanceof Error ? reason.message : String(reason));
-    } finally { setStarting(null); }
+      navigate(`/tasks/${encodeURIComponent(result.task_id)}`);
+    } catch (reason) { failed(reason); } finally { setStarting(null); }
+  }
+
+  // Several items, dependencies or your own steps run as a mission of linked tasks.
+  async function startMission() {
+    if (!plan || starting) return;
+    const key = `task-mission:${workspaceId}`;
+    const payload = { plan };
+    setStarting('mission'); setStartError('');
+    try {
+      const idempotency_key = submissionIdentity(key, payload);
+      const result = await post<Mission>(`/api/workspaces/${encodeURIComponent(workspaceId)}/missions`, { ...payload, idempotency_key }, 120_000);
+      clearSubmissionIdentity(key, idempotency_key);
+      setMission(result.mission_id);
+      navigate(`/missions/${encodeURIComponent(result.mission_id)}`);
+    } catch (reason) { failed(reason); } finally { setStarting(null); }
+  }
+
+  function failed(reason: unknown) {
+    const details = reason instanceof ApiError ? (reason.details as { problems?: TaskInterviewReply['problems'] } | undefined) : undefined;
+    if (details?.problems?.length) setProblems(details.problems);
+    setStartError(reason instanceof Error ? reason.message : String(reason));
   }
 
   // Advanced opens with the first agent item's prompt as the draft and its workflow selected.
@@ -126,7 +144,7 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
 
   function startOver() {
     if (!window.confirm('Start over? This clears the interview and the plan.')) return;
-    setMessages([]); setPlan(null); setProblems([]); setText(''); setStarted({}); setStartError('');
+    setMessages([]); setPlan(null); setProblems([]); setText(''); setStarted({}); setMission(undefined); setStartError('');
     attachments.clear(); localFiles.current.clear();
   }
 
@@ -135,8 +153,9 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
   const sendDisabled = busy || !attachments.ready || !(text.trim() || attachments.files.length);
   const workspacePath = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const agentItems = plan?.items.filter(item => item.kind !== 'human') || [];
-  // One Start for the whole plan when it is a single task; otherwise each ready box has its own.
-  const single = agentItems.length === 1 && !agentItems[0].depends_on?.length ? agentItems[0] : null;
+  // A plan that is one task with nothing around it starts as that task; anything else is a mission.
+  const single = plan?.items.length === 1 && agentItems.length === 1 ? agentItems[0] : null;
+  const blocked = busy || !!starting || problems.length > 0;
   return <>
     <PageHeader eyebrow={<Link to={workspacePath}>{workspaceLabel(workspace)}</Link>} title="Interview me"
       description="Say what you want done. The interviewer reads the code, asks what it can't find out, then proposes the cheapest plan that gets it done. Say “move on” whenever you want the plan."
@@ -184,11 +203,16 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
       </section>
       {plan && <Card className="task-plan-card">
         <h2>{plan.brief.title || 'Plan'}</h2>
-        <TaskPlanDraft plan={plan} started={started} starting={starting} disabled={busy || problems.length > 0}
-          onStart={single ? undefined : item => void start(item)} />
+        <TaskPlanDraft plan={plan} />
         <div className="task-plan-actions">
-          {single && !started[single.id] && <Button variant="primary" disabled={busy || !!starting || problems.length > 0} onClick={() => void start(single)}>
-            {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Play size={14} aria-hidden />} Start</Button>}
+          {single && (started[single.id]
+            ? <Link to={`/tasks/${encodeURIComponent(started[single.id])}`}>Open task</Link>
+            : <Button variant="primary" disabled={blocked} onClick={() => void start(single)}>
+              {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Play size={14} aria-hidden />} Start</Button>)}
+          {!single && agentItems.length > 0 && (mission
+            ? <Link to={`/missions/${encodeURIComponent(mission)}`}>Open mission</Link>
+            : <Button variant="primary" disabled={blocked} onClick={() => void startMission()}>
+              {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Network size={14} aria-hidden />} Start mission</Button>)}
           <Button disabled={busy} onClick={() => input.current?.focus()}><MessageSquare size={14} aria-hidden /> Change something</Button>
           {plan.items.some(item => item.kind !== 'human') && <Button disabled={busy} onClick={openAdvanced}><SlidersHorizontal size={14} aria-hidden /> Open in Advanced</Button>}
         </div>
@@ -199,7 +223,7 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
       <Card>
         <h2>How this works</h2>
         {!plan ? <p className="muted">The brief and the proposed plan appear under the chat when the interviewer has enough. Say “move on” to get it now.</p> : <>
-          <p>Start runs a step as a task. A step that waits for others can start once those are done. Ask in the chat to change anything first.</p>
+          <p>A one-step plan starts as a task. A bigger plan starts as a mission: steps that wait for nothing start right away, each in its own worktree, and the rest unlock as their dependencies finish. Ask in the chat to change anything first.</p>
           <p className="muted">Open in Advanced copies the first step into the task composer so you can adjust every setting yourself.</p>
         </>}
       </Card>

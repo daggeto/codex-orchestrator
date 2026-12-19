@@ -13,6 +13,11 @@ export function taskStatus(task: Pick<TaskRecord, 'status' | 'phase' | 'last_tur
   const label = task.status.replaceAll('_', ' ');
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
+/** The mission a task belongs to, when it was started as a mission item (missions.py). */
+export function missionOf(task: Pick<TaskRecord, 'settings'>) {
+  const mission = task.settings?.mission as { id?: unknown; title?: unknown } | undefined;
+  return mission && typeof mission.id === 'string' ? { id: mission.id, title: typeof mission.title === 'string' ? mission.title : 'Mission' } : null;
+}
 export function problemStatus(label: string) { return label === 'Failed' || label === 'Needs attention'; }
 export function viewStatus(view: TaskView) {
   return view.task.status === 'waiting_input' && ['review', 'approval'].includes(view.pending_input[0]?.kind)
@@ -33,14 +38,15 @@ export function TaskRow({ task, workspace, selected = false, compact = false, ti
   const tone = taskTone(task);
   const Icon = task.status === 'active' && label === 'Ready' ? CircleCheck : toneIcons[tone];
   const status = `${label}${task.archived_at ? ' · Archived' : ''}`;
+  const mission = missionOf(task);
   const children = <>
     <span className={`status-symbol is-${tone} ${problemStatus(label) ? 'failed' : task.status} ${label === 'Working' ? 'working' : ''}`} aria-hidden="true"><Icon /></span>
-    <span className="task-row-copy"><span className="task-row-title">{task.title}</span>{compact && task.status === 'waiting_input' && <small>{label}</small>}{!compact && <small>{workspace || task.kind}</small>}</span>
+    <span className="task-row-copy"><span className="task-row-title">{task.title}</span>{compact && task.status === 'waiting_input' && <small>{label}</small>}{!compact && <small>{workspace || task.kind}{mission && <> · <span className="task-row-mission">{mission.title}</span></>}</small>}</span>
     {compact ? <span className="task-row-status">{status}</span> : <Badge className="task-row-status" variant={tone} icon={false}>{status}</Badge>}
     {!compact && time && <time className="task-row-time" dateTime={time.iso}>{time.label}</time>}
   </>;
   const className = `task-row ${selected ? 'selected' : ''}`;
-  const props = { className, 'aria-current': selected ? 'page' as const : undefined, title: `${task.title} · ${workspace || ''} · ${label}` };
+  const props = { className, 'aria-current': selected ? 'page' as const : undefined, title: `${task.title} · ${workspace || ''}${mission ? ` · Mission: ${mission.title}` : ''} · ${label}` };
   const link = <Link to={`/tasks/${encodeURIComponent(task.task_id)}`} />;
   return compact ? <SidebarMenuButton render={link} isActive={selected} {...props}>{children}</SidebarMenuButton> : <Link to={`/tasks/${encodeURIComponent(task.task_id)}`} {...props}>{children}</Link>;
 }

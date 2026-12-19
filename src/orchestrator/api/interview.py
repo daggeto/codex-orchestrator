@@ -1,10 +1,11 @@
-"""Task interview: the "Interview me" chat, starting its plan items, and saving temporary workflows."""
+"""Task interview: the "Interview me" chat, starting its plan as a task or a mission, and saving temporary workflows."""
 
 from __future__ import annotations
 
 from aiohttp import web
 
 from orchestrator.builder_assistant import AssistantError
+from orchestrator.missions import PlanProblems
 from orchestrator.task_interview import chat
 from orchestrator.tasks import Conflict as TaskConflict
 from orchestrator.workflow_defs import Conflict as WorkflowConflict
@@ -108,7 +109,54 @@ async def save_workflow(request):
         return web.json_response({"error": str(exc)}, status=400)
 
 
+def _mission_errors(handler):
+    async def wrapped(request):
+        try:
+            return await handler(request)
+        except PlanProblems as exc:
+            return web.json_response({"error": str(exc), "problems": exc.problems}, status=400)
+        except TaskConflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except LookupError as exc:
+            return web.json_response({"error": str(exc)}, status=404)
+        except (ValueError, TypeError, RuntimeError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+    return wrapped
+
+
+@_mission_errors
+async def create_mission(request):
+    """Start a plan with several items as a mission. The plan is validated again here."""
+    body = await _body(request)
+    mission = await request.app["orch"].missions.create(request.match_info["workspace_id"], body.get("plan"),
+                                                        body.get("idempotency_key"))
+    return web.json_response(mission, status=201)
+
+
+@_mission_errors
+async def get_mission(request):
+    return web.json_response(await request.app["orch"].missions.get(request.match_info["mission_id"]))
+
+
+@_mission_errors
+async def start_mission_item(request):
+    orch = request.app["orch"]
+    task = await orch.missions.start(request.match_info["mission_id"], request.match_info["item_id"])
+    return web.json_response({"task_id": task["task_id"],
+                              "mission": await orch.missions.get(request.match_info["mission_id"])}, status=202)
+
+
+@_mission_errors
+async def complete_mission_item(request):
+    return web.json_response(await request.app["orch"].missions.mark_done(request.match_info["mission_id"],
+                                                                          request.match_info["item_id"]))
+
+
 def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/task-interview", interview)
     app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
     app.router.add_post("/api/tasks/{task_id}/save-workflow", save_workflow)
+    app.router.add_post("/api/workspaces/{workspace_id}/missions", create_mission)
+    app.router.add_get("/api/missions/{mission_id}", get_mission)
+    app.router.add_post("/api/missions/{mission_id}/items/{item_id}/start", start_mission_item)
+    app.router.add_post("/api/missions/{mission_id}/items/{item_id}/done", complete_mission_item)

@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 19
+VERSION = 20
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -293,11 +293,11 @@ _CHANGE_SOURCES = (
 )
 
 
-def _change_feed_statements():
+def _change_feed_statements(sources=_CHANGE_SOURCES):
     statements = ["""CREATE TABLE IF NOT EXISTS change_log (
  seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl TEXT NOT NULL,
  task_id TEXT, workspace_id TEXT, agent_id TEXT)"""]
-    for table, task, workspace, agent, topic in _CHANGE_SOURCES:
+    for table, task, workspace, agent, topic in sources:
         for action, row in (('INSERT', 'NEW'), ('UPDATE', 'NEW'), ('DELETE', 'OLD')):
             values = ', '.join(f'{row}.{column}' if column else 'NULL' for column in (task, workspace, agent))
             statements.append(
@@ -308,6 +308,26 @@ def _change_feed_statements():
 
 
 MIGRATIONS[19] = _change_feed_statements()
+
+# Missions: linked tasks from one interview plan (see missions.py). Item status is
+# waiting, ready, running, done or blocked; detail_json keeps the design-folder baseline.
+MIGRATIONS[20] = [
+    """CREATE TABLE missions (
+ mission_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+ title TEXT NOT NULL, brief_json TEXT NOT NULL, plan_json TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'active', idempotency_key TEXT UNIQUE,
+ created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE mission_items (
+ mission_id TEXT NOT NULL REFERENCES missions(mission_id), item_id TEXT NOT NULL,
+ task_id TEXT REFERENCES tasks(task_id), kind TEXT NOT NULL, title TEXT NOT NULL,
+ depends_on_json TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL,
+ detail_json TEXT NOT NULL DEFAULT '{}', position INTEGER NOT NULL, updated_at TEXT NOT NULL,
+ PRIMARY KEY(mission_id, item_id))""",
+    'CREATE INDEX missions_workspace ON missions(workspace_id, created_at DESC)',
+    'CREATE INDEX mission_items_task ON mission_items(task_id)',
+    *_change_feed_statements((('missions', None, 'workspace_id', None, None),
+                              ('mission_items', 'task_id', None, None, 'missions')))[1:],
+]
 
 
 async def migrate(db):

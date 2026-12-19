@@ -102,6 +102,19 @@ export interface TaskPlan {
   brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };
   items: TaskPlanItem[]; rationale?: string; manual_steps?: string[];
 }
+/** Live status of one mission item (missions.py). */
+export type MissionItemStatus = 'waiting' | 'ready' | 'running' | 'done' | 'blocked';
+export interface MissionItem {
+  item_id: string; kind: TaskPlanItem['kind']; title: string; status: MissionItemStatus; depends_on: string[];
+  task_id: string | null; waits_for: string[]; design_folder?: string; base_branch?: string; also_needs?: string[];
+  error?: string; done_by?: 'person' | 'design_folder';
+  task?: { task_id: string; status: string; phase: string; title: string; workspace_id: string; branch: string | null };
+}
+export interface Mission {
+  mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string;
+  plan: TaskPlan; items: MissionItem[];
+  merge_order: { item_id: string; title: string; branch: string; workspace_id: string; merged: boolean }[];
+}
 export interface TaskInterviewReply {
   reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];
   context: { workflows: string[]; design_system: string | null; designs: string[] };

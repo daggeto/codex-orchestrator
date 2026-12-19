@@ -67,6 +67,8 @@ class Orchestrator:
         self.workspaces = WorkspaceService(self)
         self.workspace.persistence = self.workspaces
         self.tasks = TaskService(self)
+        from orchestrator.missions import MissionService
+        self.missions = MissionService(self)
         from orchestrator.api.feedback import FeedbackService
         self.feedback = FeedbackService(self)
         from orchestrator.attachments import AttachmentService
