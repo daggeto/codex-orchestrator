@@ -10,8 +10,6 @@ from pathlib import Path
 from orchestrator.workflows.steps import AssignStep, Step, StepResult, task_snapshot, review_marker
 
 VERSION = 1
-WORKFLOWS = {'ui-small', 'small-change',
-             'bugfix', 'backend-feature', 'pr-completion'}
 DIMENSIONS = ('users_tasks', 'existing_interface', 'proposal', 'components', 'actions',
               'disclosure', 'orientation', 'scrolling_navigation', 'states_recovery',
               'accessibility', 'evidence_limits')
@@ -25,10 +23,6 @@ BLOCK = re.compile(r'^```ux_record[ \t]*\n(.*?)\n```[ \t]*$', re.M | re.S)
 ID = re.compile(r'^[A-Za-z][A-Za-z0-9_-]*$')
 PLACEHOLDERS = {'todo', 'tbd', 'placeholder', '...', 'n/a', 'none', 'decision',
                 'rationale', 'evidence', 'text', 'string', 'same as above'}
-
-
-def workflow_kind(ctx):
-    return ctx.variables.get('_ux_workflow')
 
 
 def content(value, field):
@@ -259,8 +253,7 @@ def require_ux_ready(ctx, purpose):
     state = state_for(ctx)
     if state.get('assessed_request') != ctx.variables.get('task_description'):
         raise ValueError('Request changed since UX assessment; reassess before affected edits')
-    if (workflow_kind(ctx) != 'ui-small'
-            and state.get('assessed_directions') != assessed_directions(ctx)):
+    if state.get('assessed_directions') != assessed_directions(ctx):
         raise ValueError('Implementation directions changed since UX assessment; reassess before affected edits')
     assessment = state.get('applicability') or {}
     if assessment.get('impact') == 'exempt':
@@ -301,17 +294,17 @@ def protocol(kind):
             '(false requires reason; replacements include predecessor). For a preceding plan include reconciliation '
             'covering every old ID with id, disposition (retained, refined, replaced, removed), rationale, and replacement_id '
             'for replacements. Retained statements and applicability must be unchanged. Replacements use new IDs. '
-            'Refinement/removal/replacement needs renewed feature developer approval or ui-small scope recovery. '
+            'Refinement/removal/replacement needs renewed feature developer approval. '
             'dimensions is an object. Required keys: ' + ', '.join(REQUIRED_DIMENSIONS) + '. Optional keys, '
             'included only when the change affects them: '
             + ', '.join(k for k in DIMENSIONS if k not in REQUIRED_DIMENSIONS) + '. Each included dimension has '
             'decision (concrete choices, placement and reasons) and criterion_ids (array), or not_applicable:true '
             'and a short specific reason. Headings or component lists alone are insufficient. '
-            'Keep ui-small proportionate; no mockups required.')
+            'Keep small plans proportionate; no mockups required.')
     if kind == 'applicability':
         from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
         return common + 'kind:applicability. ' + applicability + ('Material impact must stop before edits and '
-            'recommend ui-small or feature with independently actionable scope proposals. Uncertainty blocks exemption. '
+            'recommend feature with independently actionable scope proposals. Uncertainty blocks exemption. '
             + SCOPE_PROPOSAL_INSTRUCTIONS)
     if kind == 'consultation':
         return common + ('kind:consultation; fields question, criterion_ids (known IDs), advice, '
@@ -477,7 +470,7 @@ async def finish_attempt(ctx, step, kind, attempt_id, result):
                         result.output['scope_suggestions'] = extract_proposals(result.output[step.output_key], ctx.variables['_ux_workflow'])
                     except (ValueError, TypeError) as exc:
                         result.output['scope_suggestions_error'] = str(exc)
-                raise ValueError('Material or unresolved UX impact requires UX planning; select ui-small or feature through scope recovery')
+                raise ValueError('Material or unresolved UX impact requires UX planning; select feature through scope recovery')
         else:
             require_ux_ready(ctx, kind)
             if record.get('material_question') is not None:
@@ -623,32 +616,19 @@ class UXCompatibilityStep(Step):
             'Legacy reassessment after existing edits; UX involvement before those edits is unverified.'
             if retained else 'Legacy planning evidence requires explicit reassessment.')
         # Useful output remains in history. Never turn historical prose into invented evidence.
-        if workflow_kind(ctx) == 'ui-small':
-            if retained:
-                ctx.variables['_ux_resume_review'] = 'review'
-                ctx.variables['legacy_approved_plan'] = ctx.variables.get('approved_plan')
-                ctx.variables['approved_plan'] = ''
-                if ctx.variables.get('plan_approval'):
-                    ctx.variables['plan_approval'] = {**ctx.variables['plan_approval'], 'status': 'rerouting'}
-            return StepResult(True, {'_ux_legacy_target': None, 'ux_legacy_reassessment': ctx.variables['ux_legacy_reassessment']}, next_step='ux-assess')
         assessment = UXApplicabilityStep(step_id='ux-legacy-assessment')
         assessment.message_template += '\nThis is an honest legacy reassessment of retained work, not evidence of pre-edit UX involvement.'
         result = await ctx.execute_step(assessment)
         if result.success:
             result.output['_ux_legacy_target'] = None
-            result.next_step = ('verify' if ctx.variables['_ux_workflow'] == 'bugfix' else 'review') if retained else target
+            result.next_step = 'review' if retained else target
         return result
 
 
 def validate_readonly_roles(workflow, roles):
     if not workflow.ux_policy_version:
         return
-    needed = {'reviewer'}
-    if workflow.name == 'ui-small':
-        needed.add('senior-ux-designer')
-    if workflow.name in {'backend-feature', 'bugfix'}:
-        needed.add('architect')
-    for name in needed:
+    for name in ('reviewer',):
         role = roles.get(name)
         sandbox = role.get('sandbox') if isinstance(role, dict) else getattr(role, 'sandbox', None)
         if sandbox != 'read-only':
@@ -696,5 +676,5 @@ class UXMappingRecoveryStep(AssignStep):
         if result.success:
             result.output['ux_gate_failure'] = None
             result.output['task_commit'] = await task_snapshot(ctx, committed_only=True)
-            result.next_step = 'verify' if ctx.variables['_ux_workflow'] == 'bugfix' else 'review'
+            result.next_step = 'review'
         return result

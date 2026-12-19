@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, patch
 from orchestrator.prompts import build_system_prompt
 from orchestrator.roles.loader import load_all_roles
 from builtin_graph_fixtures import specialist_steps_fixture
-from orchestrator.workflows.builtins import bugfix_workflow, review_workflow
 from orchestrator.workflows.merge_request import CreateMergeRequestStep
 from orchestrator.workflows.steps import ReviewStep
 
@@ -179,8 +178,6 @@ class FeatureUXTests(unittest.IsolatedAsyncioTestCase):
             result = await ReviewStep('review', role='reviewer', review_template='{source}').execute(ctx)
         self.assertEqual(result.output['review_decision'], 'approved')
         self.assertFalse(CreateMergeRequestStep('create').require_ux_approval)
-        for workflow in (bugfix_workflow(), review_workflow()):
-            self.assertNotIn('senior-ux-designer', workflow.required_roles)
 
 
 class UXRoutingContractTests(unittest.TestCase):
@@ -188,8 +185,6 @@ class UXRoutingContractTests(unittest.TestCase):
         from builtin_graph_fixtures import migrated_workflows
         for name, predecessor, writable in (
             ('small-change', 'prepare-worktree', 'implement'),
-            ('bugfix', 'investigate', 'fix'),
-            ('backend-feature', 'plan', 'implement'),
         ):
             with self.subTest(workflow=name):
                 workflow = migrated_workflows()[name]
@@ -198,7 +193,4 @@ class UXRoutingContractTests(unittest.TestCase):
                 self.assertLess(ids.index('ux-applicability'), ids.index(writable))
                 self.assertEqual(workflow.get_step('ux-applicability').role, 'reviewer')
                 self.assertEqual(workflow.ux_policy_version, 1)
-        self.assertIsNone(migrated_workflows()['ui-small'].get_step('ux-applicability'))
         self.assertNotIn('feature', migrated_workflows())
-        for name in ('review', 'research'):
-            self.assertEqual(migrated_workflows()[name].ux_policy_version, 0)

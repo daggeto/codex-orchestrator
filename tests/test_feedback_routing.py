@@ -22,7 +22,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.profiles = load_all_roles(Path(__file__).resolve().parents[1] / 'roles')
 
     def test_incompatible_specialist_route_rejected(self):
-        for workflow in ('small-change', 'backend-feature'):
+        for workflow in ('small-change', 'design-system'):
             with self.assertRaises(ValueError):
                 validate_routing(routing(workflow=workflow))
 

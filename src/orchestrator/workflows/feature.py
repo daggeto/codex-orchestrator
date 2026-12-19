@@ -1,5 +1,5 @@
-"""Planning, selective consultation, and completion reporting shared by ui-small and
-backend-feature. The feature workflow itself is the editable graph in ``feature_graph``."""
+"""Planning, selective consultation, and completion reporting step classes. The
+feature workflow itself is the editable graph in ``feature_graph``."""
 
 from orchestrator.workflows.steps import AssignStep, ReviewStep, Step, StepResult, task_snapshot, review_marker
 
@@ -14,10 +14,6 @@ class UXPlanStep(AssignStep):
     async def execute(self, ctx):
         result = await super().execute(ctx)
         if result.success:
-            from orchestrator.workflows.ux_contract import workflow_kind
-            if workflow_kind(ctx) == 'ui-small' and ctx.variables.get('_ux_resume_review'):
-                result.next_step = 'review'
-                result.output['_ux_resume_review'] = None
             result.output["ux_final_required"] = has_marker(
                 result.output[self.output_key], "FINAL_UX_REVIEW_REQUIRED")
         return result

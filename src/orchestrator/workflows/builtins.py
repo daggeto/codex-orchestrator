@@ -14,11 +14,7 @@ from orchestrator.workflows.ux_evidence import REPORT_FORMAT, UXCaptureStep, UXR
 from orchestrator.workflows.steps import (
     AssignStep,
     GateStep,
-    HumanStep,
-    ParallelStep,
     ReviewStep,
-    SequenceStep,
-    StepResult,
 )
 from orchestrator.workflows.small_change import (
     SMALL_CHANGE_INSTRUCTIONS, SmallChangeAssignment, SmallChangeCheckpoint, SmallChangeSummary,
@@ -74,9 +70,9 @@ def _small_change_workflow() -> Workflow:
 
 
 def _feature_workflow() -> Workflow:
-    """Shared base for ui-small and backend-feature: plan, revise through code review,
-    report final UX findings. The feature workflow itself is the editable graph in
-    ``feature_graph``."""
+    """Test-only composition of the shared specialist steps: plan, revise through code
+    review, report final UX findings. The shipped feature workflow is the editable
+    graph in ``feature_graph``; see tests/builtin_graph_fixtures.py."""
     diff_scope = (
         "Publication status: {mr_status}\nSelected PR/MR: {mr_url}\n"
         "Publication source branch: {mr_branch}\nSelected target branch: {mr_base}\n"
@@ -237,135 +233,6 @@ def _feature_workflow() -> Workflow:
     )
 
 
-def _bugfix_workflow() -> Workflow:
-    """
-    Bug investigation and fix workflow:
-    1. Investigator analyzes the bug
-    2. Implementer fixes it
-    3. Reviewer approves against the investigation; QA performs final checks
-    """
-    return Workflow(
-        name="bugfix",
-        description="Bug investigation → implementer fix ⇄ reviewer approval",
-        initial_variables={"review_text": "No review findings yet."},
-        steps=[
-            PrepareWorktreeStep(step_id="prepare-worktree", name="Prepare Task Worktree"),
-            AssignStep(
-                step_id="investigate",
-                name="Bug Investigation",
-                role="architect",
-                message_template=(
-                    "Investigate the following bug. Identify the root cause, affected files, "
-                    "and propose a fix strategy.\n\n"
-                    "Bug report: {task_description}\n"
-                    "Working directory: {cwd}"
-                ),
-                output_key="investigation",
-            ),
-            AssignStep(
-                step_id="fix",
-                name="Bug Fix",
-                role="implementer",
-                message_template=(
-                    "Fix the following bug based on this investigation:\n\n"
-                    "Investigation:\n{investigation}\n\n"
-                    "Original bug: {task_description}\n"
-                    "Reviewer findings: {review_text}\n"
-                    "Address all findings, preserve the investigation strategy, and commit the fix."
-                ),
-                cwd="{cwd}",
-                output_key="fix",
-            ),
-            ReviewStep(
-                step_id="verify",
-                name="Reviewer Approval",
-                role="reviewer",
-                review_template=(
-                    "Verify that the following bug fix is correct and complete.\n\n"
-                    "Original bug: {task_description}\n"
-                    "Investigation and acceptance criteria: {investigation}\n"
-                    "Fix output: {source}\n"
-                    "Files changed: {fix_files}\n\n"
-                    "Verify the fix matches the investigation strategy and all applicable UX and architecture criteria. Check regressions and edge cases. "
-                    "End with APPROVED or CHANGES_REQUESTED."
-                ),
-                source_key="fix",
-                on_approve="__end__",
-                on_reject="fix",
-            ),
-        ],
-    )
-
-
-def review_workflow() -> Workflow:
-    """Simple code review workflow — send code to reviewer."""
-    return Workflow(
-        name="review",
-        review_policy="reviewer-v1",
-        description="Send code for review",
-        steps=[
-            ReviewStep(
-                step_id="review",
-                name="Code Review",
-                role="reviewer",
-                review_template=(
-                    "Review the following code or diff:\n\n{task_description}\n\n"
-                    "End with APPROVED or CHANGES_REQUESTED."
-                ),
-                source_key="task_description", strict_decision=True,
-            ),
-        ],
-    )
-
-
-def research_workflow() -> Workflow:
-    """Parallel research workflow — multiple agents investigate in parallel."""
-    return Workflow(
-        name="research",
-        description="Parallel investigation by multiple agents",
-        steps=[
-            ParallelStep(
-                step_id="parallel-research",
-                name="Parallel Investigation",
-                sub_steps=[
-                    AssignStep(
-                        step_id="research-arch",
-                        role="architect",
-                        message_template=(
-                            "Research the following from an architecture perspective:\n\n"
-                            "{task_description}"
-                        ),
-                        output_key="arch_analysis",
-                    ),
-                    AssignStep(
-                        step_id="research-impl",
-                        role="implementer",
-                        message_template=(
-                            "Research the following from an implementation perspective. "
-                            "Look at the actual code and identify specifics:\n\n"
-                            "{task_description}"
-                        ),
-                        output_key="impl_analysis",
-                    ),
-                ],
-                merge_key="research_results",
-            ),
-            AssignStep(
-                step_id="synthesize",
-                name="Synthesis",
-                role="architect",
-                message_template=(
-                    "Synthesize these parallel research findings into a coherent summary:\n\n"
-                    "Architecture analysis: {arch_analysis}\n\n"
-                    "Implementation analysis: {impl_analysis}\n\n"
-                    "Provide a unified recommendation."
-                ),
-                output_key="synthesis",
-            ),
-        ],
-    )
-
-
 def _completion_mapping_recovery():
     from orchestrator.workflows.ux_contract import UXMappingRecoveryStep
     return UXMappingRecoveryStep()
@@ -396,10 +263,8 @@ def pr_completion_workflow() -> Workflow:
 def _final_checks(workflow):
     from orchestrator.workflows.ux_contract import UXApplicabilityStep, UXCompatibilityStep, UXMappingRecoveryStep
     workflow.ux_policy_version = 1
-    if workflow.name != 'ui-small':
-        boundary = 'fix' if workflow.name == 'bugfix' else 'implement'
-        index = next(i for i, step in enumerate(workflow.steps) if step.step_id == boundary)
-        workflow.steps.insert(index, UXApplicabilityStep())
+    index = next(i for i, step in enumerate(workflow.steps) if step.step_id == 'implement')
+    workflow.steps.insert(index, UXApplicabilityStep())
     first_step = workflow.steps[0].step_id
     workflow.steps.insert(0, UXMappingRecoveryStep())
     workflow.steps.insert(0, UXCompatibilityStep(first_step=first_step))
@@ -420,7 +285,7 @@ def _final_checks(workflow):
             step.review_template += DEFER_CHECKS
             if not step.advisory and not isinstance(step, FeatureReviewStep):
                 step.review_template += '\nEnd with exactly one standalone final line: APPROVED or CHANGES_REQUESTED. Do not use these markers elsewhere.'
-    final = 'done' if workflow.name != 'bugfix' else '__end__'
+    final = 'done'
     for step in workflow.steps:
         if isinstance(step, GateStep) and step.step_id == 'final-ux-gate':
             step.on_false = 'validate'
@@ -439,81 +304,14 @@ def small_change_workflow():
     return _final_checks(_small_change_workflow())
 
 
-def bugfix_workflow():
-    return _final_checks(_bugfix_workflow())
-
-
-def ui_small_workflow():
-    workflow = _feature_workflow()
-    workflow.name = 'ui-small'
-    workflow.description = 'Small UI change: UX brief → implement ⇄ reviewer approval → optional advisory UX report → final checks; local only'
-    workflow.max_iterations = MAX_SOURCE_REVISIONS * 4 + 20
-    workflow.publication_policy = 'none'
-    workflow.steps = [s for s in workflow.steps if s.step_id not in {'plan', 'create-mr', 'verify-mr', 'architect-consult'}]
-    workflow.steps[0] = PrepareWorktreeStep(step_id='prepare-worktree')
-    workflow.initial_variables.update(plan='Use the brief UX assessment and existing patterns.',
-                                     mr_status='disabled', mr_url='', mr_branch='', mr_base='',
-                                     source_revision_count=0)
-    for i, step in enumerate(workflow.steps):
-        if step.step_id == 'ux-assess':
-            step.effort = 'medium'
-            step.message_template += ('\nKeep this brief: existing pattern, proposed change, and acceptance criteria. '
-                                      'No broad redesign. Keep the required proposal within small-task rules. '
-                                      'Put optional features or work exceeding those rules in separate follow-up suggestions. '
-                                      'Do not turn editable labels, migrations, or existing Git renames into prerequisites.')
-        if step.step_id in {'implement', 'revise'}:
-            feedback = 'Reviewer findings: {review_text}\n' if step.step_id == 'revise' else ''
-            workflow.steps[i] = SmallChangeAssignment(
-                step_id=step.step_id, role='implementer', output_key='implementation',
-                message_template='Request: {task_description}\nUX brief: {ux_assessment}\n' + feedback + SMALL_CHANGE_INSTRUCTIONS,
-                thread_key='ui-small-implementation',
-                next_step='review' if step.step_id == 'revise' else None)
-        if step.step_id == 'review':
-            step.on_reject = 'revision-gate'
-            step.review_template += REVISION_REVIEW_INSTRUCTIONS
-            step.thread_key = 'ui-small-review'
-            step.consultation_routes = {'CONSULT_UX': 'ux-consult'}
-            step.review_template = step.review_template.replace('CONSULT_UX or CONSULT_ARCHITECT', 'CONSULT_UX')
-            step.review_template += '\nNo architect is assigned to this small task. Escalate architecture changes as scope findings; do not request architecture consultation.'
-    workflow.steps.insert(next(i for i, s in enumerate(workflow.steps) if s.step_id == 'revise'),
-                          SmallChangeRevisionGate(step_id='revision-gate'))
-    workflow.steps.insert(next(i for i, s in enumerate(workflow.steps) if s.step_id == 'done'),
-                          SmallChangeCheckpoint(step_id='checkpoint'))
-    workflow.role_overrides = {r: {'config_overrides': {'model_reasoning_effort': '"medium"'}}
-                               for r in ['senior-ux-designer', 'implementer', 'reviewer', 'qa']}
-    return _final_checks(workflow)
-
-
-def backend_feature_workflow():
-    workflow = _feature_workflow()
-    workflow.name = 'backend-feature'
-    workflow.description = 'Backend feature: architecture plan → implement ⇄ reviewer approval → final checks → optional publication'
-    workflow.steps = [s for s in workflow.steps if s.step_id not in {'ux-assess', 'ux-consult', 'ux-capture', 'ux-report', 'final-ux-gate'}]
-    workflow.initial_variables['ux_assessment'] = 'Backend task: reviewer applicability assessment is required before edits; material UX decisions require scope recovery.'
-    for step in workflow.steps:
-        if isinstance(step, AssignStep):
-            step.message_template += '\nPreserve the reviewer applicability decision. Stop new material UI decisions before affected edits; do not self-exempt.'
-        if step.step_id == 'review':
-            step.on_approve = 'done'
-            step.consultation_routes = {'CONSULT_ARCHITECT': 'architect-consult'}
-            step.review_template = step.review_template.replace('CONSULT_UX or CONSULT_ARCHITECT', 'CONSULT_ARCHITECT')
-            step.review_template += '\nNo UX specialist is assigned. Material UX impact requires scope recovery to ui-small or feature before edits. Preserve the justified exemption and pending UX validation. Do not request UX consultation or a final UX report.'
-    return _final_checks(workflow)
-
-
 from orchestrator.workflows.feedback import feedback_analysis_workflow
 
 WORKFLOW_GROUPS: dict[str, str] = {
     "small-change": "Build",
-    "ui-small": "Build",
-    "backend-feature": "Build",
-    "bugfix": "Build",
     "feature-lite": "Build",
     "feature": "Build",
     "feature-designed": "Build",
-    "review": "Review and ship",
     "pr-completion": "Review and ship",
-    "research": "Explore and plan",
     "scope-options": "Explore and plan",
     "design-system": "Design",
     "feedback": "Feedback",
@@ -521,9 +319,8 @@ WORKFLOW_GROUPS: dict[str, str] = {
 
 # Retired after the December 2026 usage audit (make workflow-audit). Startup
 # deletes them once (WorkflowDefService.retire_unused) and seeding skips them.
-# The ui-small, backend-feature, bugfix, review and research factories stay
-# because their step classes are shared and tested; prototype and
-# backend-prototype were built in the workflow builder and have no factory.
+# Their factories were removed; tests compose the shared step classes in
+# tests/builtin_graph_fixtures.py instead.
 RETIRED_WORKFLOWS = frozenset({
     "ui-small", "backend-feature", "bugfix", "review", "research", "prototype", "backend-prototype",
 })
@@ -531,16 +328,12 @@ RETIRED_WORKFLOWS = frozenset({
 RETIRED_PROFILES = frozenset({"prototype-architect", "prototype-implementer", "prototype-ux-designer"})
 
 
-def builtin_graph_seeds(include_retired=False):
+def builtin_graph_seeds():
     """Code-owned defaults; registration belongs exclusively to stored definitions."""
     from orchestrator.workflows.scope import scope_options_workflow
     from orchestrator.workflows.step_types import serialize_workflow
     workflows = [feedback_analysis_workflow(models=False)] + [factory() for factory in (
-        small_change_workflow, ui_small_workflow, backend_feature_workflow,
-        bugfix_workflow, review_workflow, research_workflow, pr_completion_workflow,
-        scope_options_workflow)]
-    if not include_retired:
-        workflows = [w for w in workflows if w.name not in RETIRED_WORKFLOWS]
+        small_change_workflow, pr_completion_workflow, scope_options_workflow)]
     seeds = []
     for workflow in workflows:
         workflow.group = WORKFLOW_GROUPS.get(workflow.name, "")

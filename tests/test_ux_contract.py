@@ -206,7 +206,7 @@ class UXScopeAndConsultationTests(unittest.IsolatedAsyncioTestCase):
         record = {'version': 1, 'kind': 'applicability', 'impact': 'material',
                   'rationale': 'The request relocates primary actions.',
                   'assessed_scope': 'Reorganize recovery actions.', 'source': ['view.py:1']}
-        proposal = {'title': 'Plan recovery actions', 'disposition': 'separate', 'workflow': 'ui-small',
+        proposal = {'title': 'Plan recovery actions', 'disposition': 'separate', 'workflow': 'feature',
                     'reason': 'Placement needs a UX decision before editing.',
                     'prompt': 'Plan the action placement; preserve the local-only validation restrictions.',
                     'context': 'Existing source was assessed; no implementation has run.', 'required_inputs': []}
@@ -214,7 +214,7 @@ class UXScopeAndConsultationTests(unittest.IsolatedAsyncioTestCase):
         result = await finish_attempt(self.ctx, self.step, 'applicability', aid,
                                      StepResult(True, {'ux_applicability': text}))
         self.assertFalse(result.success)
-        self.assertEqual(result.output['scope_suggestions'][0]['workflow'], 'ui-small')
+        self.assertEqual(result.output['scope_suggestions'][0]['workflow'], 'feature')
         self.assertEqual(result.output['ux_contract']['artifacts'][0]['outcome'], 'blocked')
         self.assertNotIn('active_plan_id', {k: v for k, v in result.output['ux_contract'].items() if v})
 
@@ -268,12 +268,10 @@ class UXRevisionRecordTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Replacement requires'):
             validate_plan_lineage(record, previous)
 
-    def test_writable_architect_cannot_plan_before_applicability(self):
-        for name in ('backend-feature', 'bugfix'):
-            workflow = SimpleNamespace(ux_policy_version=1, name=name)
-            with self.subTest(workflow=name), self.assertRaisesRegex(ValueError, 'architect'):
-                validate_readonly_roles(workflow, {'reviewer': {'sandbox': 'read-only'},
-                                                 'architect': {'sandbox': 'workspace-write'}})
+    def test_writable_reviewer_cannot_assess_applicability(self):
+        workflow = SimpleNamespace(ux_policy_version=1, name='small-change')
+        with self.assertRaisesRegex(ValueError, 'reviewer'):
+            validate_readonly_roles(workflow, {'reviewer': {'sandbox': 'workspace-write'}})
 
 
 class UXRevisionAttemptTests(unittest.IsolatedAsyncioTestCase):
@@ -463,9 +461,9 @@ class UXSecondRevisionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_writable_readonly_role_stops_before_dispatch(self):
         from orchestrator.workflows.steps import AssignStep
-        workflow = SimpleNamespace(name='backend-feature', ux_policy_version=1)
-        roles = {'reviewer': {'sandbox': 'read-only'}, 'architect': {'sandbox': 'workspace-write'}}
-        with self.assertRaisesRegex(ValueError, 'read-only role architect'):
+        workflow = SimpleNamespace(name='small-change', ux_policy_version=1)
+        roles = {'reviewer': {'sandbox': 'workspace-write'}}
+        with self.assertRaisesRegex(ValueError, 'read-only role reviewer'):
             validate_readonly_roles(workflow, roles)
         self.ctx.get_agent_for_role = lambda role: SimpleNamespace(role=SimpleNamespace(sandbox='workspace-write'))
         step = AssignStep('feedback-plan', role='planner', message_template='Plan')

@@ -7,7 +7,7 @@ from orchestrator.workflows.engine import Workflow
 
 def migrated_workflows():
     workflows = {}
-    for seed in builtin_graph_seeds(include_retired=True):
+    for seed in builtin_graph_seeds():
         graph, errors = parse_graph(seed)
         if errors:
             raise AssertionError(errors)
@@ -16,16 +16,22 @@ def migrated_workflows():
     return workflows
 
 
-def specialist_steps_fixture():
-    """Exercise shared specialist/approval step classes, not the registered feature graph.
+def reviewer_cycle_fixture():
+    """Shared specialist steps with the reviewer cycle and final checks, no approval gate.
 
-    The shipped feature is an ordinary graph. These class-level regressions need
-    a test-only composition of the steps shared by ui-small/backend-feature and
-    the generic durable approval class, without restoring a production registry.
+    The shipped feature is an ordinary graph. Class-level regressions use this
+    test-only composition instead of a production registration.
     """
     from orchestrator.workflows.builtins import _feature_workflow, _final_checks
-    from orchestrator.workflows.plan_approval import PlanApprovalStep
     workflow = _final_checks(_feature_workflow())
+    workflow.name = 'reviewer-cycle-fixture'
+    return workflow
+
+
+def specialist_steps_fixture():
+    """reviewer_cycle_fixture plus the generic durable plan approval class."""
+    from orchestrator.workflows.plan_approval import PlanApprovalStep
+    workflow = reviewer_cycle_fixture()
     workflow.name = 'specialist-steps-fixture'
     index = next(i for i, step in enumerate(workflow.steps) if step.step_id == 'implement')
     workflow.steps.insert(index, PlanApprovalStep('plan-approval', author_role='architect',

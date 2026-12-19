@@ -4,14 +4,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from orchestrator.workflows.builtins import backend_feature_workflow
+from builtin_graph_fixtures import reviewer_cycle_fixture
 from orchestrator.workflows.steps import StepResult
 
 
 class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def recover(self, *, setup_blocker=None, qa_blocker=None, resume=False,
                       persistent=False, commit_repair=True, repair_result=None):
-        workflow = backend_feature_workflow()
+        workflow = reviewer_cycle_fixture()
         variables = dict(workflow.initial_variables, cwd='/repo',
                          review_decision='approved', review_commit='head')
         if resume:
@@ -98,7 +98,7 @@ class ValidationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, scope_options_workflow
         from orchestrator.workflows.small_change import SMALL_CHANGE_INSTRUCTIONS
         from orchestrator.workflows.ux_contract import protocol
-        repair = next(s for s in backend_feature_workflow().get_step('validate').sub_steps
+        repair = next(s for s in reviewer_cycle_fixture().get_step('validate').sub_steps
                       if s.step_id == 'validation-repair')
         prompts = {
             'validation-repair': repair.message_template,

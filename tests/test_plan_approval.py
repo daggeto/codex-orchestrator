@@ -3,7 +3,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from builtin_graph_fixtures import specialist_steps_fixture
-from orchestrator.workflows.builtins import backend_feature_workflow, ui_small_workflow
+from builtin_graph_fixtures import reviewer_cycle_fixture
+from orchestrator.workflows.builtins import small_change_workflow
 from orchestrator.workflows.plan_approval import PlanApprovalStep
 
 
@@ -54,8 +55,8 @@ class PlanApprovalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('Checkout changed', result.output['plan_approval']['error'])
 
     def test_specialist_approval_fixture_and_generic_role_discovery(self):
-        self.assertIsNone(backend_feature_workflow().get_step('plan-approval'))
-        self.assertIsNone(ui_small_workflow().get_step('plan-approval'))
+        self.assertIsNone(small_change_workflow().get_step('plan-approval'))
+        self.assertIsNone(reviewer_cycle_fixture().get_step('plan-approval'))
         workflow = specialist_steps_fixture()
         step = workflow.get_step('plan-approval')
         self.assertIsInstance(step, PlanApprovalStep)

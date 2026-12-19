@@ -44,14 +44,12 @@ class SeedParityTests(unittest.TestCase):
         self.assertEqual([child['$step']['step'] for child in parallel['args']['sub_steps']], ['assign', 'review'])
         self.assertIn('message_template', serialize_step(applicability, {})['attrs'])
 
-    def test_all_nine_factories_keep_their_contract(self):
-        factories = [builtins.small_change_workflow, builtins.ui_small_workflow,
-                     builtins.backend_feature_workflow, builtins.bugfix_workflow,
-                     builtins.review_workflow, builtins.research_workflow,
-                     builtins.pr_completion_workflow, feedback_analysis_workflow, scope_options_workflow]
-        seeds = {s['name']: s for s in builtins.builtin_graph_seeds(include_retired=True)}
-        self.assertEqual(len(seeds), 9)
-        self.assertEqual({s['name'] for s in builtins.builtin_graph_seeds()}, set(seeds) - builtins.RETIRED_WORKFLOWS)
+    def test_all_four_factories_keep_their_contract(self):
+        factories = [builtins.small_change_workflow, builtins.pr_completion_workflow,
+                     feedback_analysis_workflow, scope_options_workflow]
+        seeds = {s['name']: s for s in builtins.builtin_graph_seeds()}
+        self.assertEqual(len(seeds), 4)
+        self.assertFalse(set(seeds) & builtins.RETIRED_WORKFLOWS)
         for factory in factories:
             expected = factory()
             expected.group = builtins.WORKFLOW_GROUPS.get(expected.name, '')

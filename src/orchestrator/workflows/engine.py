@@ -342,21 +342,7 @@ def continuation_checkpoint(workflow, record):
         checkpoint.update(next_step='ux-compatibility', variables=variables)
     failure = checkpoint['variables'].get('ux_gate_failure') or {}
     if workflow.ux_policy_version and failure.get('requires_planning'):
-        variables = dict(checkpoint['variables'])
-        if workflow.name == 'ui-small':
-            variables['_ux_resume_review'] = 'review'
-            state = dict(variables.get('ux_contract') or {})
-            state['resume_target'] = 'review'
-            variables['ux_contract'] = state
-            approval = variables.get('plan_approval')
-            if approval:
-                variables['plan_approval'] = {**approval, 'status': 'rerouting'}
-            variables['planning_feedback'] = failure['requirement'] + '\nPreserve the saved draft and original scope.'
-            variables['planning_targets'] = ['ux-assess', 'plan']
-            variables['approved_plan'] = ''
-            checkpoint.update(next_step='ux-assess', variables=variables)
-        else:
-            checkpoint['next_step'] = 'ux-applicability' if workflow.name != 'pr-completion' else 'repair'
+        checkpoint['next_step'] = 'ux-applicability' if workflow.name != 'pr-completion' else 'repair'
     elif (workflow.ux_policy_version and failure.get('mapping_kind') == 'implementation_mapping'
             and checkpoint['next_step'] != 'ux-compatibility'):
         checkpoint['next_step'] = 'ux-mapping-recovery'

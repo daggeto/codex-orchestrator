@@ -15,7 +15,7 @@ from orchestrator.state.store import AgentRecord, StateStore, WorkflowRunRecord
 from orchestrator.tasks import Conflict, TaskService
 from orchestrator.workspaces import WorkspaceService
 from orchestrator.workflows.engine import Workflow, WorkflowEngine
-from orchestrator.workflows.builtins import ui_small_workflow
+from builtin_graph_fixtures import reviewer_cycle_fixture
 from orchestrator.workflows.steps import Step, StepResult
 
 
@@ -161,9 +161,9 @@ class WorkflowContinuationTests(unittest.IsolatedAsyncioTestCase):
         self.orch.spawn_team.assert_awaited_once()
 
     async def test_old_review_gate_previews_and_accepts_fresh_review_with_budget_extension(self):
-        workflow = ui_small_workflow()
-        self.orch.workflows['ui-small'] = workflow
-        self.record.workflow_name = 'ui-small'
+        workflow = reviewer_cycle_fixture()
+        self.orch.workflows[workflow.name] = workflow
+        self.record.workflow_name = workflow.name
         self.record.status = 'paused'
         self.record.config['iteration_limit'] = 40
         self.record.state['checkpoint'].update(next_step='review-gate', iteration=40)
@@ -250,7 +250,7 @@ class SharedAttachmentContextTests(unittest.IsolatedAsyncioTestCase):
 class UXContinuationPolicyTests(unittest.TestCase):
     def test_legacy_work_is_preserved_and_preview_matches_execution(self):
         from orchestrator.workflows.engine import continuation_checkpoint
-        workflow = ui_small_workflow()
+        workflow = reviewer_cycle_fixture()
         record = WorkflowRunRecord('legacy', workflow.name, status='failed',
             config={'review_policy': 'reviewer-v1'}, state={'checkpoint': {
                 'next_step': 'review', 'iteration': 7, 'threads': {'implementer:codex:implement': 'saved'},
@@ -266,7 +266,7 @@ class UXContinuationPolicyTests(unittest.TestCase):
 
     def test_unknown_ux_version_blocks_and_missing_mapping_recovers_readonly(self):
         from orchestrator.workflows.engine import continuation_checkpoint
-        workflow = ui_small_workflow()
+        workflow = reviewer_cycle_fixture()
         record = WorkflowRunRecord('run', workflow.name, status='failed', config={'review_policy': 'reviewer-v1'},
             state={'checkpoint': {'next_step': 'implement', 'iteration': 5, 'ux_policy_version': 99,
                 'variables': {'implementation': 'Existing commit'}}})
