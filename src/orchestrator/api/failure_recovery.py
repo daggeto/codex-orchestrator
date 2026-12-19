@@ -11,17 +11,28 @@ def _committed(step):
     return bool((result.get('artifacts') or {}).get('commit'))
 
 
+def _requires_planning(record):
+    applicability = record.get('applicability')
+    applicability = applicability if isinstance(applicability, dict) else {}
+    question = record.get('material_question')
+    return (record.get('impact') in ('material', 'unresolved')
+            or applicability.get('impact') in ('material', 'unresolved')
+            or isinstance(question, str) and bool(question.strip()))
+
+
 def _gate_record(variables):
     gate = variables.get('ux_gate_failure')
     gate = gate if isinstance(gate, dict) else {}
     contract = variables.get('ux_contract')
     contract = contract if isinstance(contract, dict) else {}
     artifacts = contract.get('artifacts')
-    records = [artifact for artifact in reversed(artifacts) if isinstance(artifact, dict)
-               and isinstance(artifact.get('record'), dict)] if isinstance(artifacts, list) else []
-    matched = next((artifact for artifact in records if gate.get('owning_step')
-                    and artifact.get('step_id') == gate['owning_step']), None)
-    return (matched or (records[0] if records else {})).get('record', {})
+    if not gate.get('owning_step') or not isinstance(artifacts, list):
+        return {}
+    # The latest owning attempt is authoritative, even if its record is missing.
+    matched = next((artifact for artifact in reversed(artifacts) if isinstance(artifact, dict)
+                    and artifact.get('step_id') == gate['owning_step']), {})
+    record = matched.get('record')
+    return record if isinstance(record, dict) and _requires_planning(record) else {}
 
 
 def _recorded_reason(variables):
@@ -31,9 +42,9 @@ def _recorded_reason(variables):
     contract = variables.get('ux_contract')
     contract = contract if isinstance(contract, dict) else {}
     fallback = contract.get('applicability')
-    fallback = fallback if isinstance(fallback, dict) else {}
-    for value in (record.get('rationale'), applicability.get('rationale'),
-                  record.get('material_question'), fallback.get('rationale')):
+    fallback = fallback if isinstance(fallback, dict) and fallback.get('impact') in ('material', 'unresolved') else {}
+    for value in (record.get('material_question'), record.get('rationale'),
+                  applicability.get('rationale'), fallback.get('rationale')):
         if isinstance(value, str) and value.strip():
             return value.strip()
     return ''
@@ -68,7 +79,7 @@ def presentation(task, run, steps):
     elif scope:
         gate = variables.get('ux_gate_failure')
         ux = isinstance(gate, dict) and (gate.get('requires_planning')
-              or _gate_record(variables).get('impact') in ('material', 'unresolved'))
+              or _requires_planning(_gate_record(variables)))
         problem = (f"Stopped {'during' if implemented else 'before'} implementation: this request includes UI changes that the {label} workflow can't plan."
                    if ux else f"This request is bigger than the {label} workflow can handle.")
         category, next_step = 'scope', 'Review Feature for the full approved request, or prepare a split into smaller tasks.'

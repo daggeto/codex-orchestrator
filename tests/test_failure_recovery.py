@@ -58,17 +58,64 @@ class FailureRecoveryTests(unittest.TestCase):
         self.assertTrue(result['problem'].startswith('Stopped during implementation:'))
         self.assertEqual('Existing files and saved outputs are retained.', result['progress'])
 
-    def test_rationale_fallbacks_and_malformed_optional_evidence(self):
+    def test_relevant_rationale_fallbacks_and_material_question_priority(self):
         for record, contract, expected in [
-            ({'applicability': {'rationale': 'Nested reason'}}, {}, 'Nested reason'),
-            ({'material_question': 'Unresolved question'}, {}, 'Unresolved question'),
-            ({'rationale': 42, 'applicability': []}, {'applicability': {'rationale': 'Saved reason'}}, 'Saved reason'),
+            ({'applicability': {'impact': 'material', 'rationale': 'Nested reason'}}, {}, 'Nested reason'),
+            ({'material_question': ' Unresolved question ', 'rationale': 'Generic mapping reason'}, {}, 'Unresolved question'),
+            ({'impact': 'unresolved', 'rationale': 42, 'applicability': []},
+             {'applicability': {'impact': 'material', 'rationale': 'Saved reason'}}, 'Saved reason'),
         ]:
             with self.subTest(expected=expected):
-                result = self.present({'ux_gate_failure': {'owning_step': 'missing'},
+                result = self.present({'ux_gate_failure': {'owning_step': 'assessment'},
                     'ux_contract': {**contract, 'artifacts': [None, {'step_id': 'assessment', 'record': record}]}})
                 self.assertEqual(expected, result['reason'])
-        result = self.present({'ux_gate_failure': {'owning_step': 'missing'},
-                               'ux_contract': {'artifacts': 'invalid', 'applicability': []}})
-        self.assertEqual('category', result['reason_source'])
-        self.assertNotIn('includes UI changes', result['problem'])
+                self.assertEqual('recorded', result['reason_source'])
+                self.assertIn('includes UI changes', result['problem'])
+
+    def test_scope_stop_does_not_use_exempt_or_unrelated_rationale(self):
+        exempt = {'impact': 'exempt', 'rationale': 'Backend-only change; no user-facing impact'}
+        material = {'impact': 'material', 'rationale': 'An unrelated UI change'}
+        for gate, artifacts in [
+            ({'owning_step': 'assessment'}, [{'step_id': 'assessment', 'record': exempt}]),
+            ({'owning_step': 'assessment'}, [{'step_id': 'assessment', 'record': {'rationale': 'Generic record'}}]),
+            ({'owning_step': 'missing'}, [{'step_id': 'other', 'record': material}]),
+            ({}, [{'step_id': 'other', 'record': material}]),
+            (None, [{'step_id': 'other', 'record': material}]),
+            ({'owning_step': 'assessment'}, [
+                {'step_id': 'assessment', 'record': material},
+                {'step_id': 'assessment', 'record': exempt},
+            ]),
+            ({'owning_step': 'assessment'}, [
+                {'step_id': 'assessment', 'record': material},
+                {'step_id': 'assessment'},
+            ]),
+        ]:
+            with self.subTest(gate=gate, artifacts=artifacts):
+                raw = 'SCOPE_ESCALATION: request needs broader planning'
+                result = self.present({'checkpoint_reason': 'scope stop', 'ux_gate_failure': gate,
+                    'ux_contract': {'artifacts': artifacts, 'applicability': exempt}}, error=raw)
+                self.assertEqual('scope', result['category'])
+                self.assertEqual('category', result['reason_source'])
+                self.assertEqual("The Small change workflow can't plan this request as written.", result['reason'])
+                self.assertNotIn('includes UI changes', result['problem'])
+                self.assertEqual(raw, result['details'])
+
+    def test_saved_applicability_fallback_requires_planning_impact(self):
+        for impact, source in [('material', 'recorded'), ('unresolved', 'recorded'),
+                               ('exempt', 'category'), (None, 'category')]:
+            with self.subTest(impact=impact):
+                result = self.present({'ux_gate_failure': {'owning_step': 'missing', 'requires_planning': True},
+                    'ux_contract': {'applicability': {'impact': impact, 'rationale': 'Saved reason'}}})
+                self.assertEqual(source, result['reason_source'])
+                if source == 'recorded':
+                    self.assertEqual('Saved reason', result['reason'])
+
+    def test_malformed_optional_evidence_uses_category_reason(self):
+        for contract in [None, [], {'artifacts': 'invalid', 'applicability': []},
+                         {'artifacts': [None, {'step_id': 'assessment', 'record': []}]},
+                         {'artifacts': [{'step_id': 'assessment', 'record': {
+                             'impact': [], 'applicability': [], 'material_question': 42}}]}]:
+            with self.subTest(contract=contract):
+                result = self.present({'ux_gate_failure': {'owning_step': 'assessment'}, 'ux_contract': contract})
+                self.assertEqual('category', result['reason_source'])
+                self.assertNotIn('includes UI changes', result['problem'])
