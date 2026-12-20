@@ -33,15 +33,17 @@ from dataclasses import asdict
 from typing import Any
 
 from orchestrator.design_files import DESIGN_SLUG
+from orchestrator.workflows.capture import add_visual_review
 from orchestrator.roles.loader import RoleConfig
 
 ITEM_KINDS = ("workflow", "chat", "human")
 DONE_WHEN = ("manual", "design_folder")
 TEMP_PREFIX = "temp-"
 DEFAULT_CHAT_PROFILE = "implementer"
-# Node kinds a plan's workflow may use. Screenshots and Claude Design stay out:
-# the developer checks screens by hand and designs come from a human item.
-PLAN_NODE_KINDS = ("agent", "human")
+# Node kinds a plan's workflow may use. Claude Design stays out: designs come from
+# a human item. A capture node is the cheap visual check the interviewer adds to
+# visual UI work (workflows/capture.py); it must hand its screenshots to a node.
+PLAN_NODE_KINDS = ("agent", "human", "capture")
 MECHANICAL_BACKEND = "codex"
 THINKING_BACKEND = "claude"
 
@@ -62,10 +64,14 @@ def _team_rule(graph: dict[str, Any], profiles: dict[str, Any], path: str, probl
         where = f"{path}.nodes[{i}]"
         kind = node.get("kind") or "agent"
         if kind not in PLAN_NODE_KINDS:
-            _problem(problems, f"{where}.kind", "plan workflows use only agent and human nodes; "
-                                                "screenshots and visual QA are done by hand")
+            _problem(problems, f"{where}.kind", "plan workflows use only agent, human and capture nodes; "
+                                                "designs come from a human item")
             continue
-        profile = profiles.get(node.get("profile")) if kind == "agent" else None
+        if kind == "capture" and not any(e.get("from") == node.get("id") for e in graph.get("edges") or []
+                                         if isinstance(e, dict)):
+            _problem(problems, f"{where}", "a capture node must hand its screenshots to the review "
+                                           "or human node that judges them")
+        profile = profiles.get(node.get("profile")) if kind in ("agent", "capture") else None
         if profile is None:
             continue
         backend, wanted = _value(profile, "backend"), expected_backend(profile)
@@ -253,7 +259,7 @@ def _chain(nodes: list[dict[str, Any]], profiles: dict[str, Any], overrides: dic
     chain = []
     for node in nodes:
         profile_name = node.get("profile")
-        if not profile_name and node.get("kind") not in ("human", "design"):
+        if not profile_name and node.get("kind") not in ("human", "design", "capture"):
             continue  # Plumbing steps (worktree setup, gates, checks) are not worth a chip.
         profile = profiles.get(profile_name) if profile_name else None
         values = asdict(profile) if isinstance(profile, RoleConfig) else profile or {}
@@ -345,6 +351,7 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
                         _problem(problems, f"{path}.temp_workflow.{error['path']}".rstrip("."), error["message"])
                 if proposal:
                     graph = {k: v for k, v in proposal["workflow"].items() if k != "name"}
+                    add_visual_review(graph)
                     clean["temp_workflow"] = graph
                     clean["temp_profiles"] = proposal["profiles"]
                     profiles = known_profiles(orch, [p for p in proposal["profiles"] if isinstance(p.get("name"), str) and p.get("backend")])

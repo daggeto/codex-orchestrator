@@ -169,9 +169,13 @@ The default `feature` workflow is unchanged.
 2. **Plan and implementation.** The architect and implementer only get
    `design_spec`, never the folder. They're told to build with the components and
    tokens it names, and not to copy markup, class names, inline styles or raw values.
-3. **Visual check.** No agent reviews the result visually. You compare the screens
-   with the design by hand at acceptance. The code reviewer still flags copied
-   markup or raw values.
+3. **Visual check.** The saved graphs run no visual review; you compare the
+   screens with the design by hand at acceptance. The code reviewer still flags
+   copied markup or raw values. Workflows built by the task interviewer add a
+   capture node for visual items: QA screenshots the changed screens and the
+   matching `screens/*.html` files at the same widths, and the reviewer compares
+   each pair. Where the task text and the screens disagree, the screens win unless
+   the task names an explicit override.
 
 ## Access
 

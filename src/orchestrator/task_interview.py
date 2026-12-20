@@ -39,7 +39,7 @@ GUIDE = """## How Orch works
 - Review edges loop: the reviewer approves or requests changes, and the author revises until approved or the revision limit is hit.
 - Human nodes pause the task for the developer (plan approval, acceptance).
 - A plan with several items runs as a mission of linked tasks. Items that wait for nothing start at once, each in its own worktree. An item unlocks when everything in its depends_on is done (a workflow after it finishes, a chat when completed, a human step when marked done or its named design/<slug>/ folder is complete). It then branches from its first upstream item's branch, so list the item whose code it builds on first. A design folder from an upstream human step is passed to nodes whose instructions use {{design_file}}.
-- There are no screenshots or visual QA. The developer checks screens by hand.
+- A capture node is the one visual check: QA screenshots the changed screens (and the matching design screens, when the node names them) and hands the images to the next node. It is skipped on its own when the diff touches no UI files. Source review, typecheck and tests cannot see layout; a stale CSS rule once shifted a whole lane column and every check passed.
 
 ## What steps cost (measured on a real mission, Dec 2026)
 - Claude steps at high effort: about 0.5 to 1M input tokens, $0.5 to $2 and 3 to 8 minutes each, every time they run.
@@ -64,8 +64,22 @@ and the model and effort each uses.
 - handoff: the target continues from the source's result (condition: a status such as done, or * for any success).
   review: the target approves or sends changes back to the source; max_rounds caps the rounds (default 3).
   consult: before the source works, the target gives read-only advice.
-- Node kinds are agent and human only.
-- Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
+- Node kinds are agent, human and capture. A capture node takes no profile (QA runs it) and its "instructions"
+  say what to screenshot. It needs a handoff edge (condition "*") to the node that judges the images, and that
+  reviewer is told how to compare them automatically.
+- Cheap visual check: when an item changes what a screen looks like (layout, a new or redesigned screen or
+  component, anything built from a design folder), put one capture node between implement and the review:
+  implement -> capture (handoff, done), capture -> review (handoff, *), and the review edge review -> implement
+  unchanged. Keep it cheap: name at most 3 screens or states, 1 or 2 widths (the design's viewport, plus 768 when
+  the item has tablet rules), light theme unless the item is about themes. With a design folder, name the matching
+  design screen files (design/<slug>/screens/<id>.html, or {{design_file}}/screens/<id>.html for an upstream design
+  step) so QA renders them at the same widths for side-by-side comparison.
+  Skip it only for trivial visual changes: copy or label edits, an icon swap, one colour or spacing value, logic in
+  UI files with no layout change, and all backend work. Say in the rationale why you added or skipped it.
+- With a design folder, the screens and design.json decisions are the spec. Do not restate layout, control order or
+  copy in the prompt in your own words; point to the screen files. When the developer wants something that differs
+  from the screens, write it in the prompt as an explicit override ("Override: ... instead of the screen"), and tell
+  the implementer that the screens win everywhere else.- Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
   (implementing, running checks) must be a codex profile. A read-only profile (planning, reviewing, advising)
   must be a claude profile. The profile list marks which profiles follow the rule.
 - Speed first. The usual shape is implement (codex) then one review (claude) with max_rounds 1 or 2. Add a plan

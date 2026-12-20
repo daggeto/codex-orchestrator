@@ -6,7 +6,10 @@ commit (``UXCaptureStep``). It prefers a test instance already running for the
 task worktree. It is skipped when the task diff touches no UI files.
 
 The next agent node receives the screenshots as image inputs, and human nodes
-show them in a gallery. When Playwright is missing the node returns ``blocked``
+show them in a gallery. When the node's instructions name design screens
+(``design/<slug>/screens/*.html``), QA also renders those static files at the
+same widths, and ``add_visual_review`` tells the following reviewer to compare
+each pair. The task interviewer adds such a node to visual UI work. When Playwright is missing the node returns ``blocked``
 once with setup instructions; later visits do not ask QA again. Either way the
 run continues along the node's route, and reviewers judge from source.
 
@@ -38,13 +41,18 @@ GRAPH_CAPTURE_MESSAGE = (
     'with short setup instructions for this repository in reason, such as the install command '
     'and npx playwright install chromium.\n'
     '2. {capture_target}\n'
-    '3. Capture PNG screenshots of the affected screens at 400px and 1280px wide (height 900, '
-    'full page), each in the light and the dark color scheme (Playwright colorScheme). Include '
-    'empty, loading or error states only when reachable without editing code. When axe-core is '
-    'available, run it on the same pages.\n'
-    '4. Save at most {capture_limit} PNG files in {capture_dir}, named '
+    '3. Capture PNG screenshots of the affected screens (height 900, full page). Use the widths, '
+    'themes and states What to capture names; when it names none, use 400px and 1280px wide, each '
+    'in the light and the dark color scheme (Playwright colorScheme). Include empty, loading or '
+    'error states only when reachable without editing code. When axe-core is available, run it on '
+    'the same pages.\n'
+    '4. When What to capture names design screens (static HTML files under a design/<slug>/screens/ '
+    'folder), open each one directly as a file:// URL without starting anything, at the same width '
+    'and theme as its app screenshot, and save it as design-<screen>-<state>-<width>-<theme>.png so '
+    'the reviewer can compare the two side by side.\n'
+    '5. Save at most {capture_limit} PNG files in {capture_dir}, named '
     '<screen>-<state>-<width>-<theme>.png.\n'
-    '5. Stop every process you started before you finish.\n'
+    '6. Stop every process you started before you finish.\n'
     'Do not edit or commit tracked files, run tests, typecheck or lint, or push. Spend little '
     'effort on setup: if the app cannot start after one reasonable attempt, stop and report '
     'unavailable.\n'
@@ -74,6 +82,16 @@ SCREENSHOT_REVIEW = (
     'list the visual checks that remain.'
 )
 DEFAULT_FOCUS = ('The screens and states the request and the changed UI files concern.')
+# Appended to the review that follows a capture node in an interviewer-built graph.
+DESIGN_COMPARE = (
+    '\n\nWhen design-*.png screenshots are attached, compare each with the app screenshot of the same '
+    'screen, state, width and theme: layout and alignment, the order and grouping of controls, '
+    'spacing, copy and states. Judge the design\'s intent, not pixel parity. Report every material '
+    'difference as a required finding that names both files, unless the task names that difference '
+    'as an intended change. Where the task text and the design disagree and the task does not call '
+    'it an override, the design wins: request the change rather than leaving a note.'
+)
+VISUAL_REVIEW = SCREENSHOT_REVIEW + DESIGN_COMPARE
 
 
 async def changed_files(root: str | None, baseline: str | None) -> list[str] | None:
@@ -238,6 +256,17 @@ def insert_capture(data: dict[str, Any], after: str, before: str, node_id: str =
 def adopt(name: str, data: dict[str, Any]) -> bool:
     point = CAPTURE_POINTS.get(name)
     return bool(point) and insert_capture(data, *point)
+
+
+def add_visual_review(data: dict[str, Any]) -> None:
+    """Tell each agent node a capture node hands off to how to judge the screenshots."""
+    nodes = {node.get("id"): node for node in data.get("nodes", []) if isinstance(node, dict)}
+    for capture in [n for n in nodes.values() if n.get("kind") == "capture"]:
+        for edge in data.get("edges", []):
+            target = nodes.get(edge.get("to")) if edge.get("from") == capture.get("id") else None
+            if target and (target.get("kind") or "agent") == "agent" \
+                    and DESIGN_COMPARE not in (target.get("instructions") or ""):
+                target["instructions"] = (target.get("instructions") or "") + VISUAL_REVIEW
 
 
 # ── Removing visual QA (December 2026) ──────────────────────────────────

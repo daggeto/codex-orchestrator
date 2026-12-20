@@ -5,6 +5,7 @@ from orchestrator.api.filesystem import permitted
 from orchestrator.api.tasks import body
 from orchestrator.api.submissions import own_task
 import asyncio
+import os
 import sys
 
 
@@ -230,6 +231,57 @@ async def merge(request):
     return await asyncio.shield(own_task(request.app, accept()))
 
 
+async def _main_git(request, *args, timeout=15):
+    """Run Git in a registered main checkout without prompting for credentials."""
+    record = await request.app['orch'].store.workspace_record(request.match_info['workspace_id'])
+    if not record:
+        raise LookupError('Workspace not found')
+    if record['kind'] != 'main':
+        raise ValueError('Only the main checkout can be pushed to origin')
+    if not Path(record['path']).is_dir():
+        raise ValueError(f"Main checkout is missing: {record['path']}")
+    env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0'}
+    proc = await asyncio.create_subprocess_exec('git', *args, cwd=record['path'], env=env, stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout)
+    except TimeoutError:
+        proc.kill()
+        raise RuntimeError(f'git {args[0]} timed out after {timeout} seconds')
+    return proc.returncode, out.decode(errors='replace').strip(), err.decode(errors='replace').strip()
+
+
+async def _push_status(request):
+    code, branch, _ = await _main_git(request, 'symbolic-ref', '--quiet', '--short', 'HEAD')
+    if code:
+        return {'branch': None, 'remote': False, 'ahead': 0, 'behind': 0, 'reason': 'The main checkout is on a detached HEAD.'}
+    code, _, _ = await _main_git(request, 'remote', 'get-url', 'origin')
+    if code:
+        return {'branch': branch, 'remote': False, 'ahead': 0, 'behind': 0, 'reason': 'This repository has no origin remote.'}
+    code, counts, _ = await _main_git(request, 'rev-list', '--left-right', '--count', f'refs/remotes/origin/{branch}...HEAD')
+    if code:  # origin has no copy of this branch yet, so every local commit is new.
+        _, ahead, _ = await _main_git(request, 'rev-list', '--count', 'HEAD')
+        return {'branch': branch, 'remote': True, 'ahead': int(ahead or 0), 'behind': 0, 'new_branch': True}
+    behind, ahead = (int(value) for value in counts.split())
+    return {'branch': branch, 'remote': True, 'ahead': ahead, 'behind': behind}
+
+
+async def push_status(request):
+    return web.json_response(await _push_status(request))
+
+
+async def push(request):
+    """Push the main checkout's current branch to origin. Never forces; Git rejects a diverged push."""
+    status = await _push_status(request)
+    if not status['remote'] or not status['branch']:
+        raise ValueError(status.get('reason') or 'Nothing to push')
+    branch = status['branch']
+    code, out, err = await _main_git(request, 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}', timeout=120)
+    if code:
+        raise RuntimeError(err or out or 'git push failed')
+    return web.json_response({**await _push_status(request), 'output': err or out})
+
+
 async def recover_cleanup(app):
     operations = await app['orch'].store.rows("""SELECT operation_id FROM workspace_merges
         WHERE archive_after_merge=1 AND state IN ('merged','already_integrated')
@@ -246,6 +298,8 @@ def register(app):
     app.router.add_get('/api/workspaces/{workspace_id}/merge', merge_eligibility)
     app.router.add_post('/api/workspaces/{workspace_id}/git-cleanup', git_cleanup)
     app.router.add_post('/api/workspaces/{workspace_id}/merge', merge)
+    app.router.add_get('/api/workspaces/{workspace_id}/push', push_status)
+    app.router.add_post('/api/workspaces/{workspace_id}/push', push)
     app.router.add_get('/api/workspaces/{workspace_id}/merges/{operation_id}', merge_status)
     app.router.add_get('/api/navigation', navigation)
     app.router.add_get('/api/workspaces/archived', archived_workspaces)

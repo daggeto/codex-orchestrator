@@ -131,14 +131,34 @@ class BuiltWorkflowTests(unittest.IsolatedAsyncioTestCase):
         _, problems = await validate_plan(self.orch(), plan_with(built(roles={"implementer": {"model": "claude-opus-5-5"}})))
         self.assertEqual(["items[0].roles.implementer.model"], [p["path"] for p in problems])
 
-    async def test_screenshot_nodes_are_refused(self):
+    async def test_capture_node_hands_screenshots_to_the_review(self):
+        from orchestrator.workflows.capture import DESIGN_COMPARE
         item = built()
-        item["temp_workflow"]["nodes"].append({"id": "shots", "kind": "capture", "profile": "implementer",
-                                               "instructions": "Screens"})
+        graph = item["temp_workflow"]
+        graph["nodes"].insert(1, {"id": "shots", "label": "Screenshots", "kind": "capture",
+                                  "instructions": "Stem page at 1440. Design: design/lanes/screens/page-default.html"})
+        graph["edges"] += [{"from": "implement", "to": "shots", "relation": "handoff", "condition": "done"},
+                           {"from": "shots", "to": "review", "relation": "handoff", "condition": "*"}]
+        plan, problems = await validate_plan(self.orch(), plan_with(item))
+        self.assertEqual(problems, [])
+        nodes = {n["id"]: n for n in plan["items"][0]["temp_workflow"]["nodes"]}
+        self.assertIn(DESIGN_COMPARE, nodes["review"]["instructions"])
+        self.assertNotIn(DESIGN_COMPARE, nodes["implement"]["instructions"])
+        self.assertIn("shots", [entry["id"] for entry in plan["items"][0]["chain"]])
+
+    async def test_capture_node_without_a_handoff_is_refused(self):
+        item = built()
+        item["temp_workflow"]["nodes"].append({"id": "shots", "kind": "capture", "instructions": "Screens"})
         item["temp_workflow"]["edges"].append({"from": "review", "to": "shots", "relation": "handoff", "condition": "approved"})
         _, problems = await validate_plan(self.orch(), plan_with(item))
-        self.assertIn("items[0].temp_workflow.nodes[2].kind", [p["path"] for p in problems])
+        self.assertIn("items[0].temp_workflow.nodes[2]", [p["path"] for p in problems])
 
+    async def test_design_nodes_are_refused(self):
+        item = built()
+        item["temp_workflow"]["nodes"].append({"id": "draw", "kind": "design", "instructions": "Screens"})
+        item["temp_workflow"]["edges"].append({"from": "review", "to": "draw", "relation": "handoff", "condition": "approved"})
+        _, problems = await validate_plan(self.orch(), plan_with(item))
+        self.assertIn("items[0].temp_workflow.nodes[2].kind", [p["path"] for p in problems])
 
 if __name__ == "__main__":
     unittest.main()

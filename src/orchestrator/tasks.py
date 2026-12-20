@@ -636,7 +636,9 @@ class TaskService:
             if task['kind'] != 'agent' or task_id in self.running or task['status'] in {'completed','failed'}:
                 raise Conflict('Finish or cancel the active turn before completing the session')
             workspace = await self.store.workspace_record(task['workspace_id'])
-            if workspace['status'] != 'active':
+            # An archived checkout has nothing running or merging, so a session
+            # cancelled by archiving (for example after its work merged) can still close.
+            if workspace['status'] not in {'active', 'archived'}:
                 raise Conflict('Workspace is merging, awaiting merge recovery, or unavailable')
             await self.store.task_status(task_id, 'completed', 'Manually completed')
 

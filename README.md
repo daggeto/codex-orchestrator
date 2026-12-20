@@ -494,11 +494,20 @@ choices and human `done_when` signals. The page shows the plan as a diagram with
 Start, Change something and Open in Advanced.
 
 The interviewer never uses saved workflows. For every workflow item it builds the
-graph itself from agent and human nodes: which steps run, in what order, which
-profile fills each, and the model and effort each uses. It aims for speed, so the
-usual shape is a Codex implementer and one Claude review. One rule is enforced:
+graph itself from agent, human and capture nodes: which steps run, in what order,
+which profile fills each, and the model and effort each uses. It aims for speed, so
+the usual shape is a Codex implementer and one Claude review. One rule is enforced:
 profiles that write to the checkout run on Codex (mechanical work), read-only
-profiles run on Claude (thinking). Screenshots and visual QA are left to you.
+profiles run on Claude (thinking).
+
+Items that change how a screen looks also get one cheap visual check: a capture
+node between implement and review. QA screenshots up to three named screens at one
+or two widths. When the item builds from a design folder, QA also renders the
+matching design screens at the same widths, and the reviewer compares each pair and
+requests changes for material differences. The interviewer skips the check for
+trivial visual changes such as copy, an icon or one colour, and for backend work,
+and says why in the plan's rationale. Without Playwright the node reports setup
+steps once and the run continues.
 
 The built workflow lives only in that task's settings and stays out of workflow
 lists. Save as workflow on the task makes it permanent, together with any new
