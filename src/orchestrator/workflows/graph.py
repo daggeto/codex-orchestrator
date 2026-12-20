@@ -510,7 +510,13 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
         if edge.max_rounds is not None and edge.relation != "review":
             add(f"{path}.max_rounds", "only review relations have a round limit")
         if edge.relation == "handoff" and edge.condition != "*" and edge.condition not in statuses(graph, source):
-            add(f"{path}.condition", f"'{source.id}' never returns '{edge.condition}'")
+            message = f"'{source.id}' never returns '{edge.condition}'"
+            if (not source.allowed_statuses and source.kind in ("agent", "human")
+                    and edge.condition == "done"
+                    and any(e.relation == "review" and e.target == source.id for e in graph.edges)):
+                message += (": it is reviewed by an incoming review edge, so it returns approved/changes_requested; "
+                            "review edges go from the author to the reviewer")
+            add(f"{path}.condition", message)
     if errors:
         return errors
     consult_targets = {e.target for e in graph.edges if e.relation == "consult"}
