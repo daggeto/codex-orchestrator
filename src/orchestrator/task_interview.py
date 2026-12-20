@@ -62,7 +62,8 @@ and the model and effort each uses.
             "outputs": [], "allowed_statuses": []}],
  "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why", "max_rounds": 2}]}
 - handoff: the target continues from the source's result (condition: a status such as done, or * for any success).
-  review: the target approves or sends changes back to the source; max_rounds caps the rounds (default 3).
+  review: "from" is the author and "to" is the reviewer, for example {"from": "implement", "to": "review", "relation": "review"}.
+  The reviewer approves or sends changes back to the author; max_rounds caps the rounds (default 3).
   consult: before the source works, the target gives read-only advice.
 - Node kinds are agent, human and capture. A capture node takes no profile (QA runs it) and its "instructions"
   say what to screenshot. It needs a handoff edge (condition "*") to the node that judges the images, and that
