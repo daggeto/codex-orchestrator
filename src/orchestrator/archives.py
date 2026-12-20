@@ -227,9 +227,12 @@ class ArchiveService:
                     # Recover only from a previously verified operation, never
                     # interpret an absent directory as proof of a good archive.
                     previous = await self.store.one("SELECT * FROM archives WHERE workspace_id=? AND checksum IS NOT NULL ORDER BY created_at DESC LIMIT 1", (workspace_id,))
-                    if not previous or not Path(previous['path']).is_file() or digest(previous['path']) != previous['checksum']:
+                    if previous and Path(previous['path']).is_file() and digest(previous['path']) == previous['checksum']:
+                        await self.store.write('UPDATE archives SET path=?,checksum=? WHERE archive_id=?', (previous['path'], previous['checksum'], aid))
+                    elif tasks or agent_ids:
                         raise Conflict('Checkout missing and no verified archive found')
-                    await self.store.write('UPDATE archives SET path=?,checksum=? WHERE archive_id=?', (previous['path'], previous['checksum'], aid))
+                    # Otherwise the vanished checkout never held tasks or agent
+                    # history, so there is nothing to preserve before removal.
                 await self.stage(aid, 'purging_attachments')
                 await self.orch.attachments.purge_workspace(workspace_id)
                 await self.store.write("UPDATE workspaces SET status='archived',updated_at=? WHERE workspace_id=?", (now(), workspace_id))

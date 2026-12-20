@@ -5,6 +5,7 @@ import asyncio
 from pathlib import Path
 import uuid
 import hashlib
+import tempfile
 
 from orchestrator.processes import owner_alive, process_group_alive
 
@@ -77,8 +78,14 @@ class WorkspaceService:
         rid = record['repository_id'] if record else uuid.uuid4().hex
         await self.store.write('INSERT INTO repositories VALUES (?,?,?,?,?,?,?) ON CONFLICT(repository_id) DO UPDATE SET available=excluded.available,updated_at=excluded.updated_at',
                                (rid, Path(main).name, main, common, int(Path(main).is_dir()), now(), now()))
+        temp_roots = [Path(tempfile.gettempdir()).resolve(), Path('/tmp').resolve()]
+        main_is_temp = any(Path(main).is_relative_to(r) for r in temp_roots)
         for entry in entries:
             checkout = str(Path(entry['worktree']).resolve())
+            # Throwaway worktrees that tools create in temp folders are not
+            # user workspaces. Skip them unless the whole repository lives there.
+            if checkout != main and not main_is_temp and any(Path(checkout).is_relative_to(r) for r in temp_roots):
+                continue
             await self.store.write('INSERT INTO workspaces VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(path) DO UPDATE SET branch=excluded.branch,updated_at=excluded.updated_at',
                                    (uuid.uuid4().hex, rid, 'main' if checkout == main else 'worktree', checkout,
                                     entry.get('branch', '').removeprefix('refs/heads/'), entry.get('HEAD'), 'active', now(), now()))
