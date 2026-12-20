@@ -174,7 +174,8 @@ async def get_run(request):
     else:
         from orchestrator.workflows.engine import continuation_checkpoint
         try:
-            checkpoint = continuation_checkpoint(workflow, record)
+            # The task page asks for this when the person keeps the workflow after a scope stop.
+            checkpoint = continuation_checkpoint(workflow, record, rerun_scope=request.query.get('rerun_scope') == '1')
         except ValueError as exc:
             reason = str(exc)
     iteration_limit = record.config.get("iteration_limit", workflow.max_iterations if workflow else 20)
@@ -228,8 +229,11 @@ async def _accept_continuation(request):
         workflow = orch.workflows.get(record.workflow_name)
         if workflow is None:
             raise ValueError(f"Unknown workflow: {record.workflow_name}. Start a new task with an available workflow.")
+        rerun_scope = body.get("rerun_scope", False)
+        if type(rerun_scope) is not bool:
+            raise ValueError("rerun_scope must be true or false")
         from orchestrator.workflows.engine import continuation_checkpoint
-        checkpoint = continuation_checkpoint(workflow, record)
+        checkpoint = continuation_checkpoint(workflow, record, rerun_scope=rerun_scope)
         task = await orch.store.one('SELECT * FROM tasks WHERE task_id=(SELECT task_id FROM workflow_runs WHERE run_id=?)', (record.run_id,))
         if not task:
             return web.json_response({'error': 'This legacy workflow has no owning task; start a new workspace task'}, status=409)
@@ -278,6 +282,7 @@ async def _accept_continuation(request):
             "request_id": token, "previous_status": record.status,
             "previous_error": record.state.get("error"),
             "step": checkpoint["next_step"], "at": datetime.now(timezone.utc).isoformat(),
+            **({"rerun_scope": True} if rerun_scope else {}),
             "additional_steps": additional_steps, "iteration_limit": record.config["iteration_limit"],
         }]
         record.state.update(checkpoint=checkpoint, phase="accepted", error=None)

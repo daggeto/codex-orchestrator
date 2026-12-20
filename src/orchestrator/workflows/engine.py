@@ -275,8 +275,32 @@ class Workflow:
         return hashlib.sha256(json.dumps(definition, sort_keys=True).encode()).hexdigest()
 
 
-def continuation_checkpoint(workflow, record):
-    """Validate saved progress against the current workflow, allowing definition changes."""
+SCOPE_STOP_REASON = 'exceeds the selected workflow'
+
+
+def scope_stop(variables):
+    """Saved variables hold a scope stop, which normally needs a workflow choice."""
+    return bool(variables.get('scope_suggestions') or variables.get('scope_suggestions_error')
+                or 'SCOPE_ESCALATION' in str(variables.get('feedback_plan', ''))
+                or SCOPE_STOP_REASON in str(variables.get('checkpoint_reason', '')))
+
+
+def without_scope_stop(variables):
+    """Drop the saved split so the stopped step runs again in this workflow."""
+    cleaned = {key: value for key, value in variables.items() if key not in {'scope_suggestions', 'scope_suggestions_error'}}
+    if 'SCOPE_ESCALATION' in str(cleaned.get('feedback_plan', '')):
+        cleaned.pop('feedback_plan')
+    if SCOPE_STOP_REASON in str(cleaned.get('checkpoint_reason', '')):
+        cleaned.pop('checkpoint_reason')
+    return cleaned
+
+
+def continuation_checkpoint(workflow, record, rerun_scope=False):
+    """Validate saved progress against the current workflow, allowing definition changes.
+
+    A scope stop needs a workflow choice. rerun_scope means the person chose to keep this
+    workflow and retry the stopped step, so the saved split is discarded.
+    """
     checkpoint = record.state.get("checkpoint")
     if checkpoint is None:
         # Old failed runs persisted outputs after each step, but not threads.
@@ -291,10 +315,10 @@ def continuation_checkpoint(workflow, record):
         checkpoint = {"next_step": step, "variables": saved, "threads": {},
                       "iteration": max(0, record.state.get("iteration", 1) - 1)}
     saved_scope = checkpoint.get('variables', {})
-    if (saved_scope.get('scope_suggestions') or saved_scope.get('scope_suggestions_error')
-            or 'SCOPE_ESCALATION' in str(saved_scope.get('feedback_plan', ''))
-            or 'exceeds the selected workflow' in str(saved_scope.get('checkpoint_reason', ''))):
-        raise ValueError('This scope checkpoint requires a workflow choice. Review recovery options on the task dashboard.')
+    if isinstance(saved_scope, dict) and scope_stop(saved_scope):
+        if not rerun_scope:
+            raise ValueError('This scope checkpoint requires a workflow choice. Review recovery options on the task dashboard.')
+        checkpoint = {**checkpoint, 'variables': without_scope_stop(saved_scope)}
     checkpoint = dict(checkpoint)
     if not isinstance(checkpoint.get("variables"), dict):
         raise ValueError("The saved checkpoint has no workflow variables")

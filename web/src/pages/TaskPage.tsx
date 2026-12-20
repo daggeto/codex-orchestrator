@@ -135,6 +135,7 @@ function TaskContent({ taskId }: { taskId: string }) {
       {(canContinue || showScope) && <section>
         <h3 id={showScope ? 'continue-run' : undefined} tabIndex={-1}>{showScope ? 'How to continue' : 'Other recovery options'}</h3>
         {data.failure_recovery && data.scope_split && <ScopeSuggestions actionSlot={portalScope ? scopeSlot : null} taskId={taskId} split={data.scope_split} disabled={!!error || !!pending} onStarted={() => { refresh(); navigation.refresh(); }} />}
+        {showScope && canContinue && workflow && <ContinueRun key={`rerun:${workflow.run_id}`} run={workflow} rerunScope disabled={!!error || !!pending || !!task.archived_at} />}
         {!showScope && canContinue && workflow && <>
           <ValidationRecovery state={workflow.state} />
           <RestartRun key={`restart:${workflow.run_id}`} run={workflow} disabled={!!error || !!pending || !!task.archived_at} select={(_runId, newTaskId) => navigate(newTaskId ? `/tasks/${encodeURIComponent(newTaskId)}` : '/monitor')} />

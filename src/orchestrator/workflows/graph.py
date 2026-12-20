@@ -99,6 +99,13 @@ DEFAULT_REVIEW_ROUNDS = 3
 SAME_FINDINGS_LIMIT = 3
 
 
+def _finding_text(f) -> str:
+    """Readable text for a finding, whether a Finding dataclass, a dict or a plain string."""
+    if isinstance(f, dict):
+        return str(f.get("text") or f.get("summary") or f)
+    return str(getattr(f, "text", None) or f)
+
+
 def blocked_fingerprint(node_id: str, summary: str, head: str | None) -> str:
     """Identity of a blocked result: same node, same reason, same commit.
 
@@ -945,7 +952,7 @@ class GraphNodeStep(Step):
         seen[self.step_id] = (earlier + [fingerprint])[-10:]
         output["_blocked_fingerprints"] = seen
         label = self.node.get("label") or self.step_id
-        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" for f in envelope.findings if f)
+        details = "\n".join(f"- {_finding_text(f)}" for f in envelope.findings if f)
         if self.step_id in ENVIRONMENT_PREP_NODES and self.repairer:
             preps = dict(v.get("_environment_preps") or {})
             if preps.get(self.step_id, 0) < MAX_ENVIRONMENT_PREPS:
@@ -1045,8 +1052,7 @@ class GraphNodeStep(Step):
             reason = f"{label} reports that each fix introduces a new blocking finding in the same area."
         else:
             reason = f"{label} requested changes {count} times, the limit for this review."
-        details = "\n".join(f"- {f.get('text') or f.get('summary') or f}" if isinstance(f, dict) else f"- {f}"
-                            for f in envelope.findings if f)
+        details = "\n".join(f"- {_finding_text(f)}" for f in envelope.findings if f)
         question = (f"{reason}\n\n{envelope.summary}\n{details}\n\nReply continue to allow {self.max_rounds} more "
                     "rounds, or write guidance for the next revision. Reply approve to accept the work as it is, "
                     "or stop to end the run here.")

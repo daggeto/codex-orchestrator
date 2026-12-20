@@ -73,7 +73,7 @@ export function ValidationResult({ state }: { state?: JsonObject }) {
   </section>;
 }
 
-export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: { run: RunIdentity; disabled: boolean; defaultOpen?: boolean; actionSlot?: HTMLElement | null }) {
+export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, rerunScope = false }: { run: RunIdentity; disabled: boolean; defaultOpen?: boolean; actionSlot?: HTMLElement | null; rerunScope?: boolean }) {
   // Resuming from the failed step is the default recovery; starting over is the exception.
   const [open, setOpen] = useState(defaultOpen || ['paused', 'failed', 'interrupted'].includes(run.status));
   const [checkpoint, setCheckpoint] = useState<{
@@ -86,11 +86,13 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: 
   const operation = useOperation<{ additional_steps: 0 | 20 }>(`continue:${run.run_id}`, 'continue');
   const accepted = operation.current?.status === 'accepted' && operation.current.result?.checkpoint === run.updated_at;
   const lock = useRef(false);
+  // After a scope stop, the person may keep this workflow and retry the step that stopped.
+  const runUrl = `/api/workflows/runs/${encodeURIComponent(run.run_id)}${rerunScope ? '?rerun_scope=1' : ''}`;
   useEffect(() => {
     if (!open) return;
     setCheckpoint(undefined); setError('');
     const controller = new AbortController();
-    get<{ continuation: NonNullable<typeof checkpoint>; run: WorkflowRun }>(`/api/workflows/runs/${encodeURIComponent(run.run_id)}`, controller.signal)
+    get<{ continuation: NonNullable<typeof checkpoint>; run: WorkflowRun }>(runUrl, controller.signal)
       .then(result => {
         if (controller.signal.aborted) return;
         if (typeof result.continuation?.available !== 'boolean') {
@@ -103,13 +105,13 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: 
       })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason)); });
     return () => controller.abort();
-  }, [open, run.run_id, run.updated_at]);
+  }, [open, runUrl, run.updated_at]);
   const continueRun = async () => {
     if (lock.current || disabled || !operation.unresolved && !checkpoint?.available) return;
     lock.current = true; setBusy(true); setError('');
     let attempt = operation.unresolved ? operation.current : undefined;
     try {
-      const observation = await get<{ run: WorkflowRun; continuation: NonNullable<typeof checkpoint> }>(`/api/workflows/runs/${encodeURIComponent(run.run_id)}`);
+      const observation = await get<{ run: WorkflowRun; continuation: NonNullable<typeof checkpoint> }>(runUrl);
       if (attempt && operation.unresolved && Array.isArray(observation.run.state?.continuations) && observation.run.state.continuations.some(item => object(item).request_id === attempt!.id)) {
         operation.settle(attempt, 'accepted', { checkpoint: attempt.origin || attempt.result?.checkpoint || run.updated_at }); return;
       }
@@ -123,7 +125,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: 
         attempt = operation.prepare({ additional_steps: checkpoint?.requires_extension ? 20 : 0 }, 0, legacyId, run.updated_at);
       }
       if (!attempt?.request) return;
-      await post(`/api/workflows/runs/${encodeURIComponent(run.run_id)}/continue`, { request_id: attempt.id, ...attempt.request });
+      await post(`/api/workflows/runs/${encodeURIComponent(run.run_id)}/continue`, { request_id: attempt.id, ...attempt.request, ...(rerunScope ? { rerun_scope: true } : {}) });
       operation.settle(attempt, 'accepted', { checkpoint: attempt.origin || run.updated_at });
       try {
         const key = `orchestrator.continue.v1:${run.run_id}:${run.updated_at}`;
@@ -136,14 +138,15 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot }: 
   };
   // The task page hosts this button in its main actions row; the panel keeps the explanation.
   const continueButton = <Button variant={actionSlot ? 'primary' : 'secondary'} disabled={disabled || busy || !operation.unresolved && !checkpoint?.available} onClick={() => { void continueRun(); }}>
-    {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}
+    {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : rerunScope ? 'Rerun from saved step' : 'Continue from saved step'}
   </Button>;
   return <details className="restart-run" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>Continue workflow</summary>
+    <summary>{rerunScope ? 'Keep this workflow and rerun' : 'Continue workflow'}</summary>
     <h4>How to continue</h4>
+    {rerunScope && <p>Use this when the split isn't needed, for example after you added the missing context or the work already exists on the branch. The saved split is discarded and <code>{checkpoint?.step || 'the stopped step'}</code> runs again in this task, so mission links stay intact. It may stop with the same split again.</p>}
     <ol>
       <li>Check Failure details at the top of the page and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
-      <li>Choose <strong>{checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : 'Continue from saved step'}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. Completed steps are skipped.</li>
+      <li>Choose <strong>{checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : rerunScope ? 'Rerun from saved step' : 'Continue from saved step'}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. Completed steps are skipped.</li>
       <li>Follow progress on this page. If the workflow stops again, it returns here with the new cause.</li>
     </ol>
     {checkpoint && !checkpoint.available && <p>Continuing isn't possible for this run. Use Start over as a new task below to run it again from the beginning.</p>}
