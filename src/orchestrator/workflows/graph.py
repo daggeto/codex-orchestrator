@@ -333,6 +333,38 @@ def routes(graph: GraphDef, node: Node) -> dict[str, str]:
     return table
 
 
+def success_loop(graph: GraphDef) -> list[str] | None:
+    """A cycle that follows only done/approved routes, as node ids with the first repeated at the end.
+
+    Such a run never ends even when every step succeeds, and no round limit stops it:
+    max_rounds only counts changes_requested returns. A reversed review edge
+    (reviewer -> author) is the usual cause."""
+    following = {node.id: sorted({target for status, target in routes(graph, node).items()
+                                  if status in SUCCESS and graph.node(target)}) for node in graph.nodes}
+    state: dict[str, int] = {}
+
+    def visit(nid: str, path: list[str]) -> list[str] | None:
+        state[nid] = 1
+        path.append(nid)
+        for target in following.get(nid, []):
+            if state.get(target) == 1:
+                return path[path.index(target):] + [target]
+            if not state.get(target):
+                found = visit(target, path)
+                if found:
+                    return found
+        state[nid] = 2
+        path.pop()
+        return None
+
+    for node in graph.nodes:
+        if not state.get(node.id):
+            found = visit(node.id, [])
+            if found:
+                return found
+    return None
+
+
 def repairer(graph: GraphDef, node: Node) -> str | None:
     """Profile of the agent node this node's requested changes go to, if any."""
     target = routes(graph, node).get("changes_requested")
@@ -528,6 +560,18 @@ def validate_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str]
         if node.id in consult_targets:
             if table or any(e.target == node.id and e.relation != "consult" for e in graph.edges):
                 add(f"node {node.id}", "an advisor (consult target) cannot also hand off, review or be reviewed")
+    loop = success_loop(graph)
+    if loop:
+        message = ("done and approved results loop back forever: " + " → ".join(loop)
+                   + ". Send work back only on changes_requested or blocked, so review rounds stay bounded")
+        for edge in graph.edges:
+            if edge.relation == "review" and edge.source in loop and edge.target in loop:
+                message += (f". The review edge {edge.source} → {edge.target} makes '{edge.target}' the reviewer of "
+                            f"'{edge.source}'; review edges go from the author to the reviewer, so if "
+                            f"'{edge.source}' reviews '{edge.target}', write "
+                            f'{{"from": "{edge.target}", "to": "{edge.source}", "relation": "review"}}')
+                break
+        add("edges", message)
     if graph.entry in consult_targets:
         add("entry", "the first node cannot be an advisor")
     # Reachability over routes; advisors are reached through their callers.

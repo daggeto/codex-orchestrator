@@ -48,6 +48,14 @@ GUIDE = """## How Orch works
 - Each review round on a working change mostly reported minor edge cases; the second and third rounds were nits.
 - A checks agent ran 5 times on one task (about 5M tokens); each run re-prepared dependencies.
 - The implementer itself took about 4 minutes. Everything around it is what makes a task slow.
+
+## What went wrong with design folders (measured, Dec 2026)
+- A build told to "read every screen" in a 33-screen design folder (2.4 MB of HTML) drifted far from the design.
+  To fit the HTML, the implementer stripped every <style> block and tag and read only the visible copy, and the
+  reviewer did the same. Both saw copy and states but no sizes, spacing or layout rules. Reviews approved full-width
+  text buttons, overlapping blocks and a lane under the wrong column. Capture was down, so no check saw it.
+- The follow-up named 3 screen files and their CSS classes for 5 concrete problems, with measurable done checks.
+  Both agents read the CSS rules, the reviewer found 9 real gaps, and it matched in 2 rounds and 7 steps.
 """
 
 
@@ -70,8 +78,10 @@ and the model and effort each uses.
   reviewer is told how to compare them automatically.
 - Cheap visual check: when an item changes what a screen looks like (layout, a new or redesigned screen or
   component, anything built from a design folder), put one capture node between implement and the review:
-  implement -> capture (handoff, done), capture -> review (handoff, *), and the review edge review -> implement
-  unchanged. Keep it cheap: name at most 3 screens or states, 1 or 2 widths (the design's viewport, plus 768 when
+  implement -> capture (handoff, done), capture -> review (handoff, *), and keep the review edge as
+  implement -> review (relation review, with max_rounds), author to reviewer. Never point an edge from the review
+  back to implement: requested changes return on their own, and a done or approved result that leads back upstream
+  loops forever. Keep it cheap: name at most 3 screens or states, 1 or 2 widths (the design's viewport, plus 768 when
   the item has tablet rules), light theme unless the item is about themes. With a design folder, name the matching
   design screen files (design/<slug>/screens/<id>.html, or {{design_file}}/screens/<id>.html for an upstream design
   step) so QA renders them at the same widths for side-by-side comparison.
@@ -80,7 +90,21 @@ and the model and effort each uses.
 - With a design folder, the screens and design.json decisions are the spec. Do not restate layout, control order or
   copy in the prompt in your own words; point to the screen files. When the developer wants something that differs
   from the screens, write it in the prompt as an explicit override ("Override: ... instead of the screen"), and tell
-  the implementer that the screens win everywhere else.- Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
+  the implementer that the screens win everywhere else.
+- Design screens are read as source, never as text. Before writing a prompt, read the folder's design.json and the
+  screens the item touches yourself, and map each part of the work to its screen files and the CSS classes that
+  define it (for example "timing row: screens/lyrics-timing-whole.html, .tmb and .ib.mini"). Never write "read
+  every screen" or "follow the design folder" without that map. In the implement and review node instructions,
+  say: open each named screen's HTML, read its <style> rules and markup, and copy sizes, spacing, type and borders
+  using the design-system tokens. Do not strip CSS or tags, and do not judge a screen from its visible text.
+- Keep each item to a design surface an agent can read in full: about 8 screens. A larger folder becomes several
+  items, one per surface (for example search panel, timing mode, alignment states), chained with depends_on, and
+  each one names its own screens.
+- With a design, acceptance has measurable visual checks taken from the screens' CSS ("at 1440px the lane's left
+  and right edges match the ruler", "the timing row is 44px tall with 32px icon buttons"), not "matches the design".
+- The reviewer of design work compares the named screens' CSS values with the changed CSS and markup, not only
+  copy and states. Without screenshots it reports every size, spacing or layout difference it finds in source.
+- Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
   (implementing, running checks) must be a codex profile. A read-only profile (planning, reviewing, advising)
   must be a claude profile. The profile list marks which profiles follow the rule.
 - Speed first. The usual shape is implement (codex) then one review (claude) with max_rounds 1 or 2. Add a plan
@@ -113,6 +137,10 @@ def design_context(system_path: str | None, designs: list[dict[str, Any]]) -> st
     ready = [d for d in designs if not d.get("error")]
     if ready:
         lines.append("- Design folders: " + "; ".join(f"`{d['label']}` ({d['name']}, {d['screens']} screens)" for d in ready[:10]))
+        large = [d["label"] for d in ready[:10] if (d.get("screens") or 0) > 8]
+        if large:
+            lines.append("- Too many screens for one agent to read with their CSS: " + ", ".join(f"`{x}`" for x in large)
+                         + ". Split work on these into items of about 8 screens each, and name the screens and classes per item.")
     else:
         lines.append(f"- Design folders: none under `{DESIGN_DIR}/`.")
     return "\n".join(lines)

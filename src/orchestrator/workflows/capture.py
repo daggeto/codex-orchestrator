@@ -10,7 +10,8 @@ show them in a gallery. When the node's instructions name design screens
 (``design/<slug>/screens/*.html``), QA also renders those static files at the
 same widths, and ``add_visual_review`` tells the following reviewer to compare
 each pair. The task interviewer adds such a node to visual UI work. When Playwright is missing the node returns ``blocked``
-once with setup instructions; later visits do not ask QA again. Either way the
+once with setup instructions; later visits do not ask QA again until a Playwright
+package appears in the task worktree's node_modules. Either way the
 run continues along the node's route, and reviewers judge from source.
 
 ``insert_capture`` adds a capture node between two nodes. The seeded graphs use
@@ -112,6 +113,24 @@ async def changed_ui_files(root: str | None, baseline: str | None) -> list[str] 
     return None if files is None else [name for name in files if UI_FILE.search(name)]
 
 
+PLAYWRIGHT_PACKAGES = ("playwright", "playwright-core", "@playwright/test")
+
+
+def playwright_installed(root: str | None) -> bool:
+    """Whether a Playwright package now sits in node_modules at the checkout root or one level down.
+
+    A capture node that found Playwright missing asks QA again only after this turns true."""
+    if not root:
+        return False
+    try:
+        base = Path(root)
+        folders = [base, *(p for p in base.iterdir() if p.is_dir() and not p.name.startswith(".")
+                           and p.name != "node_modules")]
+        return any((folder / "node_modules" / name).is_dir() for folder in folders for name in PLAYWRIGHT_PACKAGES)
+    except OSError:
+        return False
+
+
 async def instance_url(ctx, root: str | None) -> str | None:
     """URL of a running test instance for the task worktree, if there is one."""
     orch = getattr(getattr(ctx.registry, "task_service", None), "orch", None)
@@ -146,7 +165,7 @@ async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
     files = await changed_ui_files(root, v.get("task_baseline"))
     if files == []:
         capture = {"status": "skipped", "reason": "the change touches no UI files.", "screenshots": [], "accessibility": []}
-    elif step.step_id in missing:
+    elif step.step_id in missing and not playwright_installed(root):
         capture = {"status": "unavailable", "reason": "Playwright is still not installed. " + missing[step.step_id],
                    "screenshots": [], "accessibility": []}
     else:
