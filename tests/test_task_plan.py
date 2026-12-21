@@ -49,6 +49,16 @@ class SubmissionTests(unittest.TestCase):
                     expected = "## Done when\n" + "\n".join(f"- {line}" for line in plan["brief"]["acceptance"])
                     self.assertIn(expected, prompt)
 
+    def test_assumptions_reach_every_item_and_open_questions_do_not(self):
+        plan = plan_with(workflow_item("backend"), workflow_item("ui"))
+        plan["brief"]["assumptions"] = ["RMVPE stays the pitch tracker"]
+        plan["brief"]["open_questions"] = ["Which songs form the golden set?"]
+        for item in plan["items"]:
+            with self.subTest(item=item["id"]):
+                prompt, _, _ = submission(plan, item)
+                self.assertIn("## Assumptions\n- RMVPE stays the pitch tracker", prompt)
+                self.assertNotIn("golden set", prompt)
+
     def test_legacy_multi_item_gets_no_inherited_criteria(self):
         plan = plan_with(workflow_item("backend"), workflow_item("ui"))
         for item in plan["items"]:

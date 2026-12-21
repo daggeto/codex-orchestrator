@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Eraser, Network, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send } from 'lucide-react';
+import { Eraser, Check, Network, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send } from 'lucide-react';
 import { ApiError, clearSubmissionIdentity, post, submissionIdentity } from '../api';
 import { useResource } from '../useResource';
 import { workspaceLabel } from '../workspaceLabel';
@@ -29,6 +29,14 @@ export function TaskInterviewPage() {
   return <TaskInterview key={workspaceId} workspaceId={workspaceId || ''} />;
 }
 
+/** Change plan on a mission: the interviewer sees the current plan and step statuses and revises it. */
+export function MissionReplanPage() {
+  const { missionId = '' } = useParams();
+  const { data: mission, error } = useResource<Mission>(`/api/missions/${encodeURIComponent(missionId)}`);
+  if (!mission) return <ResourceState error={!!error}>{error || 'Loading mission…'}</ResourceState>;
+  return <TaskInterview key={missionId} workspaceId={mission.workspace_id} mission={mission} />;
+}
+
 /** The prompt a plan item starts with, as the server builds it (workflows/task_plan.py submission). */
 function itemPrompt(plan: TaskPlan, item: TaskPlanItem) {
   const lines = [item.prompt];
@@ -36,12 +44,13 @@ function itemPrompt(plan: TaskPlan, item: TaskPlanItem) {
     : plan.items.filter(entry => entry.kind !== 'human').length === 1 ? plan.brief.acceptance : [];
   if (criteria?.length) lines.push('', '## Done when', ...criteria.map(line => `- ${line}`));
   if (plan.brief.out_of_scope?.length) lines.push('', '## Out of scope', ...plan.brief.out_of_scope.map(line => `- ${line}`));
+  if (plan.brief.assumptions?.length) lines.push('', '## Assumptions', ...plan.brief.assumptions.map(line => `- ${line}`));
   return lines.join('\n');
 }
 
 /** Interview with the task-interviewer profile. It ends in a brief and a proposed plan. */
-function TaskInterview({ workspaceId }: { workspaceId: string }) {
-  const storageKey = `task-interview:${workspaceId}`;
+function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; mission?: Mission }) {
+  const storageKey = target ? `task-interview:mission:${target.mission_id}` : `task-interview:${workspaceId}`;
   const { data, error } = useResource<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`);
   const workspace = data?.workspace;
   const [saved] = useState<Saved>(() => readJson<Saved>(() => localStorage, storageKey) || { messages: [], plan: null });
@@ -88,6 +97,7 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
     try {
       const reply = await post<TaskInterviewReply>(`/api/workspaces/${encodeURIComponent(workspaceId)}/task-interview`, {
         messages: next.map(({ role, content: body, attachments: refs }) => ({ role, content: body, ...(refs ? { attachments: refs } : {}) })),
+        ...(target ? { mission_id: target.mission_id } : {}),
       }, 300_000);
       setMessages(current => [...current, { role: 'assistant', content: reply.reply }]);
       if (reply.plan) { setPlan(reply.plan); setProblems(reply.problems); setStartError(''); setStarted({}); setMission(undefined); }
@@ -113,6 +123,11 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
   }
 
   // Several items, dependencies or your own steps run as a mission of linked tasks.
+  // The chat text kept with the mission, so the request can be compared with the plan later.
+  function transcript() {
+    return messages.filter(message => !message.error).map(message => ({ role: message.role, content: message.content }));
+  }
+
   async function startMission() {
     if (!plan || starting) return;
     const key = `task-mission:${workspaceId}`;
@@ -120,10 +135,21 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
     setStarting('mission'); setStartError('');
     try {
       const idempotency_key = submissionIdentity(key, payload);
-      const result = await post<Mission>(`/api/workspaces/${encodeURIComponent(workspaceId)}/missions`, { ...payload, idempotency_key }, 120_000);
+      const result = await post<Mission>(`/api/workspaces/${encodeURIComponent(workspaceId)}/missions`, { ...payload, idempotency_key, interview: transcript() }, 120_000);
       clearSubmissionIdentity(key, idempotency_key);
       setMission(result.mission_id);
       navigate(`/missions/${encodeURIComponent(result.mission_id)}`);
+    } catch (reason) { failed(reason); } finally { setStarting(null); }
+  }
+
+  // Swap the revised plan into the mission. Done steps keep their results; ready steps start.
+  async function applyToMission() {
+    if (!plan || !target || starting) return;
+    setStarting('mission'); setStartError('');
+    try {
+      await post<Mission>(`/api/missions/${encodeURIComponent(target.mission_id)}/plan`, { plan, interview: transcript() }, 120_000);
+      removeStored(storageKey);
+      navigate(`/missions/${encodeURIComponent(target.mission_id)}`);
     } catch (reason) { failed(reason); } finally { setStarting(null); }
   }
 
@@ -156,18 +182,22 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
   const workspacePath = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const agentItems = plan?.items.filter(item => item.kind !== 'human') || [];
   // A plan that is one task with nothing around it starts as that task; anything else is a mission.
-  const single = plan?.items.length === 1 && agentItems.length === 1 ? agentItems[0] : null;
+  const single = !target && plan?.items.length === 1 && agentItems.length === 1 ? agentItems[0] : null;
+  const missionPath = target && `/missions/${encodeURIComponent(target.mission_id)}`;
   const blocked = busy || !!starting || problems.length > 0;
   return <>
-    <PageHeader eyebrow={<Link to={workspacePath}>{workspaceLabel(workspace)}</Link>} title="Interview me"
-      description="Say what you want done. The interviewer reads the code, asks what it can't find out, then proposes the cheapest plan that gets it done. Say “move on” whenever you want the plan."
+    <PageHeader eyebrow={missionPath ? <Link to={missionPath}>{target.title}</Link> : <Link to={workspacePath}>{workspaceLabel(workspace)}</Link>}
+      title={target ? 'Change the plan' : 'Interview me'}
+      description={target
+        ? 'Say what changed. The interviewer sees the current plan and which steps are done, running or failed, and proposes a revised plan for this mission.'
+        : 'Say what you want done. The interviewer reads the code, asks what it can\'t find out, then proposes the cheapest plan that gets it done. Say “move on” whenever you want the plan.'}
       actions={(messages.length > 0 || plan) && <Button disabled={busy} onClick={startOver}><Eraser size={14} aria-hidden /> Start over</Button>} />
     <div className="task-layout"><div className="task-main">
       <section className="assistant design-interview" aria-label="Task interview">
         <div className="assistant-log" ref={log} aria-live="polite">
           {messages.length === 0 && <div className="assistant-empty">
-            <p>What do you want to get done? A sentence is enough.</p>
-            <div className="assistant-suggestions">{STARTERS.map(item => <button type="button" key={item} disabled={busy} onClick={() => setText(item)}>{item}</button>)}</div>
+            <p>{target ? 'What should change in this mission? New requirements, a step to redo, or why a step failed.' : 'What do you want to get done? A sentence is enough.'}</p>
+            {!target && <div className="assistant-suggestions">{STARTERS.map(item => <button type="button" key={item} disabled={busy} onClick={() => setText(item)}>{item}</button>)}</div>}
           </div>}
           {messages.map((item, index) => <div key={index} className={`assistant-message is-${item.role}${item.error ? ' is-error' : ''}`}>
             {item.role === 'user' ? <>
@@ -211,12 +241,14 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
             ? <Link to={`/tasks/${encodeURIComponent(started[single.id])}`}>Open task</Link>
             : <Button variant="primary" disabled={blocked} onClick={() => void start(single)}>
               {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Play size={14} aria-hidden />} Start</Button>)}
-          {!single && agentItems.length > 0 && (mission
+          {target && <Button variant="primary" disabled={blocked} onClick={() => void applyToMission()}>
+            {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Check size={14} aria-hidden />} Apply to mission</Button>}
+          {!target && !single && agentItems.length > 0 && (mission
             ? <Link to={`/missions/${encodeURIComponent(mission)}`}>Open mission</Link>
             : <Button variant="primary" disabled={blocked} onClick={() => void startMission()}>
               {starting ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Network size={14} aria-hidden />} Start mission</Button>)}
           <Button disabled={busy} onClick={() => input.current?.focus()}><MessageSquare size={14} aria-hidden /> Change something</Button>
-          {plan.items.some(item => item.kind !== 'human') && <Button disabled={busy} onClick={openAdvanced}><SlidersHorizontal size={14} aria-hidden /> Open in Advanced</Button>}
+          {!target && plan.items.some(item => item.kind !== 'human') && <Button disabled={busy} onClick={openAdvanced}><SlidersHorizontal size={14} aria-hidden /> Open in Advanced</Button>}
         </div>
         {!!problems.length && <div role="alert" className="error"><p>The plan has problems. Ask the interviewer to fix them:</p><ul>{problems.map(item => <li key={`${item.path}:${item.message}`}>{item.path && <code>{item.path}</code>} {item.message}</li>)}</ul></div>}
         {startError && !problems.length && <p role="alert" className="error">{startError}</p>}
@@ -224,7 +256,10 @@ function TaskInterview({ workspaceId }: { workspaceId: string }) {
     </div><aside className="task-side">
       <Card>
         <h2>How this works</h2>
-        {!plan ? <p className="muted">The brief and the proposed plan appear under the chat when the interviewer has enough. Say “move on” to get it now.</p> : <>
+        {target ? <>
+          <p>Applying the revised plan keeps done steps as they are. Failed or cancelled steps start again from the new plan, steps you drop are removed, and every agent step that is ready starts.</p>
+          <p className="muted">A running step keeps its task. Use Start over on the mission page to run it from the new plan.</p>
+        </> : !plan ? <p className="muted">The brief and the proposed plan appear under the chat when the interviewer has enough. Say “move on” to get it now.</p> : <>
           <p>A one-step plan starts as a task. A bigger plan starts as a mission: steps that wait for nothing start right away, each in its own worktree, and the rest unlock as their dependencies finish. Ask in the chat to change anything first.</p>
           <p className="muted">Open in Advanced copies the first step into the task composer so you can adjust every setting yourself.</p>
         </>}

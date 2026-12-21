@@ -10,7 +10,8 @@ graph, the agent profiles with the team rule (Codex for mechanical work, Claude
 for thinking), the developer's good and bad rated workflows
 (``interview_workflows.py``) and the design facts of the checkout. The
 interviewer never picks a saved workflow; it builds one per item. When the interviewer is done it appends one fenced
-``task-plan`` JSON block. This module extracts it; ``workflows/task_plan.py``
+``task-plan`` JSON block. With a ``mission_id`` the interviewer revises that
+mission's plan instead (``missions.replan`` applies it). This module extracts it; ``workflows/task_plan.py``
 validates it, and ``api/interview.py`` starts its items.
 """
 from __future__ import annotations
@@ -56,6 +57,15 @@ GUIDE = """## How Orch works
   text buttons, overlapping blocks and a lane under the wrong column. Capture was down, so no check saw it.
 - The follow-up named 3 screen files and their CSS classes for 5 concrete problems, with measurable done checks.
   Both agents read the CSS rules, the reviewer found 9 real gaps, and it matched in 2 rounds and 7 steps.
+
+## What went wrong with a research plan (Dec 2026)
+- A "vocal stem to MIDI" mission planned a tool bake-off, a multi-hour manual run, a UI design and a backend with
+  presets, ratings and suggestions, all fully specified up front. Review found it off the project's own roadmap
+  (the repo's plan said that stage comes later, and a smaller step served the real goal), scored only by proxy
+  metrics with no ground truth, gated by nothing before hours of CPU, duplicating an existing cleanup pipeline,
+  and ending with ratings nobody could give and nothing the developer could try.
+- Read the roadmap first, score research against ground truth, gate expensive runs, leave result-dependent steps
+  to a replan, and end with something visible.
 """
 
 
@@ -165,6 +175,32 @@ async def context(orch, checkout: Path, main_path: str | None) -> tuple[str, dic
     return text, summary
 
 
+REPLAN = """## Revising a mission
+The developer is changing the plan of the mission below, which has already started. Ask what changed if it is not
+clear, then return the whole revised plan as one task-plan block, not only the changes. Rules for the new plan:
+- Keep the id of every step that stays. Steps are matched by id.
+- A done step keeps its result and does not run again. To redo it, give it a new id.
+- A failed or cancelled step restarts from your revised definition, so fix what made it fail when you know.
+- A running step keeps its current task; the developer can start it over to use your new definition. It cannot be
+  removed from the plan while it runs.
+- Steps you leave out are dropped. Every agent step that is ready starts as soon as the developer applies the plan.
+"""
+
+
+async def mission_context(orch, mission_id: str, workspace_id: str) -> str:
+    mission = await orch.missions.get(mission_id)
+    if mission["workspace_id"] != workspace_id:
+        raise ValueError("That mission belongs to another checkout")
+    steps = []
+    for item in mission["items"]:
+        task = item.get("task") or {}
+        steps.append({"id": item["item_id"], "title": item["title"], "status": item["status"],
+                      "task_status": task.get("status"), "task_phase": task.get("phase"), "branch": task.get("branch"),
+                      "error": item.get("error")})
+    return (REPLAN + f"\nMission: {mission['title']}\n\nStep statuses:\n```json\n{json.dumps(steps, indent=1)}\n```\n\n"
+            "Current plan:\n```json\n" + json.dumps(mission["plan"], indent=1) + "\n```")
+
+
 def split_plan(text: str) -> tuple[str, Any, str | None]:
     """Return (visible reply, parsed plan or None, parse error) from the agent's reply."""
     matches = list(_BLOCK.finditer(text))
@@ -211,6 +247,11 @@ async def chat(orch, workspace_id: str, body: dict[str, Any]) -> dict[str, Any]:
     provider = role.backend
     get_provider(provider)
     orch_context, summary = await context(orch, checkout, repository["main_path"] if repository else None)
+    mission_id = body.get("mission_id")
+    if mission_id is not None:
+        if not isinstance(mission_id, str) or not mission_id:
+            raise ValueError("mission_id must be a mission id")
+        orch_context += "\n\n" + await mission_context(orch, mission_id, workspace_id)
     transcript = "\n\n".join(_turn(m, ref, images) for m, ref in zip(messages, refs)) + "\n\nInterviewer:"
     prompt = (f"Working directory: {checkout}\nRepository: {repository['name'] if repository else checkout.name}\n"
               f"Branch: {workspace.get('branch') or 'unknown'} ({workspace.get('kind') or 'checkout'})\n\n"

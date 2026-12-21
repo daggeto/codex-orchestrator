@@ -112,6 +112,8 @@ export function TaskPlanDraft({ plan, statuses, actions }: {
       {plan.brief.goal && <p>{plan.brief.goal}</p>}
       {!!plan.brief.acceptance?.length && <><h3>Done when</h3><ul>{plan.brief.acceptance.map(line => <li key={line}>{line}</li>)}</ul></>}
       {!!plan.brief.out_of_scope?.length && <><h3>Out of scope</h3><ul>{plan.brief.out_of_scope.map(line => <li key={line}>{line}</li>)}</ul></>}
+      {!!plan.brief.assumptions?.length && <><h3>Assumptions</h3><ul>{plan.brief.assumptions.map(line => <li key={line}>{line}</li>)}</ul></>}
+      {!!plan.brief.open_questions?.length && <><h3>Open questions</h3><ul>{plan.brief.open_questions.map(line => <li key={line}>{line}</li>)}</ul></>}
       {!!plan.manual_steps?.length && <><h3>You do</h3><ul>{plan.manual_steps.map(line => <li key={line}>{line}</li>)}</ul></>}
       {plan.rationale && <p className="muted">{plan.rationale}</p>}
     </div>

@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 21
+VERSION = 22
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -341,6 +341,13 @@ MIGRATIONS[21] = [
  chain_json TEXT NOT NULL DEFAULT '[]', vote TEXT CHECK (vote IN ('good','bad')), vote_note TEXT NOT NULL DEFAULT '',
  voted_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
     'CREATE INDEX interview_workflows_vote ON interview_workflows(vote, updated_at DESC)',
+]
+
+
+# The interview chat that produced a mission's plan, and each Change plan chat after it,
+# so the request can be compared with the plan later (see missions.py interview_session).
+MIGRATIONS[22] = [
+    "ALTER TABLE missions ADD COLUMN interview_json TEXT NOT NULL DEFAULT '[]'",
 ]
 
 async def migrate(db):

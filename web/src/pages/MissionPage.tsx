@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { Check, LoaderCircle, Play, RotateCcw } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router';
+import { Check, LoaderCircle, MessageSquare, Play, RotateCcw } from 'lucide-react';
 import { post } from '../api';
 import { useResource } from '../useResource';
 import { Button } from '../components/ui/Button';
@@ -80,6 +80,7 @@ export function MissionPage() {
   const { missionId = '' } = useParams();
   const path = `/api/missions/${encodeURIComponent(missionId)}`;
   const { data: mission, error, refresh } = useResource<Mission>(path);
+  const navigate = useNavigate();
   const [acting, setActing] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ item: string; message: string } | null>(null);
 
@@ -133,11 +134,23 @@ export function MissionPage() {
   return <>
     <PageHeader eyebrow={<Link to={workspacePath}>Mission</Link>} title={mission.title}
       description={mission.status === 'done' ? 'Every step is done. Merge the branches in the order below.'
-        : `${done} of ${mission.items.length} steps done. Steps unlock when everything they wait for is done.`} />
+        : `${done} of ${mission.items.length} steps done. Steps unlock when everything they wait for is done.`}
+      actions={<Button onClick={() => navigate(`/missions/${encodeURIComponent(missionId)}/replan`)}><MessageSquare size={14} aria-hidden /> Change plan</Button>} />
     <div className="task-layout"><div className="task-main">
       <Card className="task-plan-card">
         <TaskPlanDraft plan={mission.plan} statuses={statuses} actions={item => actions(item.id)} />
       </Card>
+      {!!mission.interview?.length && <Card>
+        <Disclosure title="Interview" className="mission-interview">
+          {mission.interview.map(session => <section key={session.at} className="mission-interview-session">
+            <h3>{session.kind === 'create' ? 'Planning chat' : 'Change plan chat'} <span className="muted">· {new Date(session.at).toLocaleString()}</span></h3>
+            {session.messages.map((message, index) => <div key={index} className={`mission-interview-message ${message.role}`}>
+              <strong>{message.role === 'user' ? 'You' : 'Interviewer'}</strong>
+              <p>{message.content}</p>
+            </div>)}
+          </section>)}
+        </Disclosure>
+      </Card>}
     </div><aside className="task-side">
       <Card>
         <h2>Merge order</h2>

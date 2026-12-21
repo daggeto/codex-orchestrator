@@ -109,7 +109,7 @@ export interface InterviewWorkflow {
   voted_at?: string | null; created_at: string; tasks: InterviewWorkflowRun[];
 }
 export interface TaskPlan {
-  brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[] };
+  brief: { title: string; goal?: string; scope?: string[]; out_of_scope?: string[]; acceptance?: string[]; assumptions?: string[]; open_questions?: string[] };
   items: TaskPlanItem[]; rationale?: string; manual_steps?: string[];
 }
 /** Live status of one mission item (missions.py). */
@@ -127,6 +127,8 @@ export interface MissionItem {
 export interface Mission {
   mission_id: string; workspace_id: string; title: string; status: 'active' | 'done'; created_at: string;
   plan: TaskPlan; items: MissionItem[];
+  /** The interview chat that produced the plan, then one entry per Change plan chat. */
+  interview?: { kind: 'create' | 'replan'; at: string; messages: { role: 'user' | 'assistant'; content: string }[] }[];
   merge_order: { item_id: string; title: string; branch: string; workspace_id: string; merged: boolean }[];
 }
 /** One unfinished mission across all workspaces, for the overview (missions.py list_active). */

@@ -23,6 +23,10 @@ later items wait for you to press Start.
 Every agent item runs in its own worktree created from the main checkout. A
 dependent item branches from its upstream item's branch, so it starts with that
 work; independent items branch from the checkout the interview ran in.
+
+Change plan (``replan``) reopens the interviewer on a mission and swaps in its
+revised plan: done steps keep their results, failed or cancelled steps restart
+from the new definition, and running steps keep their task until started over.
 """
 from __future__ import annotations
 
@@ -61,6 +65,29 @@ def topological(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             done.add(item['item_id'])
             pending.remove(item)
     return ordered
+
+
+MAX_INTERVIEW_MESSAGES = 200
+MAX_INTERVIEW_CHARS = 20_000
+
+
+def interview_session(kind: str, raw: Any, stamp: str) -> dict[str, Any] | None:
+    """One interview chat to keep with the mission: user and assistant text only, capped in size.
+
+    Attachments are left out; the chat text says what they were. Returns None when nothing was said.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, list):
+        raise ValueError('interview must be a list of messages')
+    messages = []
+    for entry in raw[-MAX_INTERVIEW_MESSAGES:]:
+        if not isinstance(entry, dict) or entry.get('role') not in ('user', 'assistant') or entry.get('error'):
+            continue
+        content = entry.get('content')
+        if isinstance(content, str) and content.strip():
+            messages.append({'role': entry['role'], 'content': content[:MAX_INTERVIEW_CHARS]})
+    return {'kind': kind, 'at': stamp, 'messages': messages} if messages else None
 
 
 def _key(*parts: str) -> str:
@@ -201,7 +228,7 @@ class MissionService:
                                 'workspace_id': task['workspace_id'], 'merged': bool(merged)})
         return {'mission_id': mission['mission_id'], 'workspace_id': mission['workspace_id'], 'title': mission['title'],
                 'status': mission['status'], 'created_at': mission['created_at'], 'plan': mission['plan'],
-                'items': views, 'merge_order': merge_order}
+                'interview': mission.get('interview') or [], 'items': views, 'merge_order': merge_order}
 
     async def list_active(self) -> list[dict[str, Any]]:
         """Unfinished missions, newest first, with item counts for the overview."""
@@ -232,7 +259,8 @@ class MissionService:
 
     # ── Changing ────────────────────────────────────────────────────────
 
-    async def create(self, workspace_id: str, raw_plan: Any, idempotency_key: str | None = None) -> dict[str, Any]:
+    async def create(self, workspace_id: str, raw_plan: Any, idempotency_key: str | None = None,
+                     interview: Any = None) -> dict[str, Any]:
         """Validate the plan, store the mission and start every agent item that waits for nothing."""
         from orchestrator.workflows.task_plan import validate_plan
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 128):
@@ -254,9 +282,11 @@ class MissionService:
             mission_id = uuid.uuid4().hex
             title = plan['brief']['title'] or 'Mission'
             stamp = now()
+            session = interview_session('create', interview, stamp)
             async with self.store.transaction() as db:
-                await db.execute('INSERT INTO missions (mission_id,workspace_id,title,brief_json,plan_json,status,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-                                 (mission_id, workspace_id, title, json.dumps(plan['brief']), json.dumps(plan), 'active', idempotency_key, stamp, stamp))
+                await db.execute('INSERT INTO missions (mission_id,workspace_id,title,brief_json,plan_json,interview_json,status,idempotency_key,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                                 (mission_id, workspace_id, title, json.dumps(plan['brief']), json.dumps(plan),
+                                  json.dumps([session] if session else []), 'active', idempotency_key, stamp, stamp))
                 for position, item in enumerate(plan['items']):
                     detail: dict[str, Any] = {}
                     if item['kind'] == 'human':
@@ -342,8 +372,11 @@ class MissionService:
             if folder and workflow is not None and workflow.design_input and not workflow.design_stage:
                 settings['variables'][DESIGN_FILE_VARIABLE] = folder
         # A fresh start after "Start over" needs its own key, or submit returns the replaced task.
+        # A replanned step carries a run_key of its own.
         attempt = item['detail'].get('attempt', 0)
         key = _key(mission_id, item_id) if not attempt else _key(mission_id, item_id, str(attempt))
+        if item['detail'].get('run_key'):
+            key = _key(mission_id, item_id, item['detail']['run_key'], str(attempt))
         task = await self.orch.tasks.submit(main['workspace_id'], prompt, kind, settings, isolation='always',
                                             idempotency_key=key)
         await self.store.write('UPDATE mission_items SET task_id=?,status=?,updated_at=? WHERE mission_id=? AND item_id=?',
@@ -449,6 +482,75 @@ class MissionService:
                         await self._start(mission_id, item_id)
                     except (Conflict, ValueError, RuntimeError, LookupError) as exc:
                         await self._note(mission_id, item_id, error=str(exc))
+        return await self.get(mission_id)
+
+    # ── Changing the plan ───────────────────────────────────────────────
+
+    async def replan(self, mission_id: str, raw_plan: Any, interview: Any = None) -> dict[str, Any]:
+        """Swap the mission's plan for a revised one from the interviewer, keeping finished work.
+
+        Steps are matched by id. A done step with the same kind keeps its result. A
+        running step keeps its task (Start over runs it from the new plan). A failed or
+        cancelled step, and every step without a task, takes the new definition, and a
+        blocked task is remembered in the step's history. Steps left out of the new plan
+        are dropped, except running ones, which must be stopped first. Afterwards every
+        agent step that is ready and has no task starts.
+        """
+        from orchestrator.workflows.task_plan import validate_plan
+        plan, problems = await validate_plan(self.orch, raw_plan)
+        if problems or plan is None:
+            raise PlanProblems(problems)
+        async with self.lock:
+            mission, items = await self.refresh(mission_id)
+            old = {item['item_id']: item for item in items}
+            ids = {entry['id'] for entry in plan['items']}
+            running = [item['title'] for item in items if item['item_id'] not in ids and item['status'] == 'running']
+            if running:
+                raise Conflict(f"Still running: {', '.join(running)}. Stop it or keep it in the plan.")
+            stamp = now()
+            rows = []
+            for position, entry in enumerate(plan['items']):
+                previous = old.get(entry['id'])
+                same_kind = previous is not None and previous['kind'] == entry['kind']
+                task_id = None
+                detail: dict[str, Any] = {}
+                if same_kind and previous['status'] in ('done', 'running'):
+                    task_id, detail = previous['task_id'], dict(previous['detail'])
+                elif entry['kind'] == 'human':
+                    detail['done_when'] = entry.get('done_when') or 'manual'
+                    if detail['done_when'] == 'design_folder':
+                        detail['design'] = entry['design']
+                if same_kind and entry['kind'] != 'human' and not task_id:
+                    history = list(previous['detail'].get('replaced', []))
+                    if previous['task_id']:
+                        history.append({'task_id': previous['task_id'], 'at': stamp})
+                    if history:
+                        detail['replaced'] = history
+                if entry['kind'] != 'human' and not task_id:
+                    # A fresh key per plan revision, or submit hands back an earlier task for this id.
+                    detail['run_key'] = uuid.uuid4().hex
+                rows.append((mission_id, entry['id'], task_id, entry['kind'], entry['title'] or entry['id'],
+                             json.dumps(entry['depends_on']), 'running' if task_id and previous['status'] == 'running' else 'waiting',
+                             json.dumps(detail), position, stamp))
+            sessions = list(mission.get('interview') or [])
+            session = interview_session('replan', interview, stamp)
+            if session:
+                sessions.append(session)
+            async with self.store.transaction() as db:
+                await db.execute('UPDATE missions SET title=?,brief_json=?,plan_json=?,interview_json=?,status=?,updated_at=? WHERE mission_id=?',
+                                 (plan['brief']['title'] or 'Mission', json.dumps(plan['brief']), json.dumps(plan),
+                                  json.dumps(sessions), 'active', stamp, mission_id))
+                await db.execute('DELETE FROM mission_items WHERE mission_id=?', (mission_id,))
+                for row in rows:
+                    await db.execute('INSERT INTO mission_items (mission_id,item_id,task_id,kind,title,depends_on_json,status,detail_json,position,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', row)
+            _, items = await self.refresh(mission_id)
+            for item in items:
+                if item['kind'] != 'human' and item['status'] == 'ready' and not item['task_id']:
+                    try:
+                        await self._start(mission_id, item['item_id'])
+                    except (Conflict, ValueError, RuntimeError, LookupError) as exc:
+                        logger.warning('Mission %s item %s did not start after replanning: %s', mission_id, item['item_id'], exc)
+                        await self._note(mission_id, item['item_id'], error=str(exc))
         return await self.get(mission_id)
 
     async def for_repository(self, repository_id: str) -> list[dict[str, Any]]:

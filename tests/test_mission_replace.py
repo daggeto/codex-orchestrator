@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from orchestrator.missions import MissionService, _key
 from orchestrator.state.store import StateStore
@@ -30,7 +30,8 @@ class MissionReplaceTests(unittest.IsolatedAsyncioTestCase):
         await self.store.write("INSERT INTO workspaces VALUES ('main','repo','main','/repo','main','sha','active','now','now')")
         await self.store.write("INSERT INTO workspaces VALUES ('elsewhere','other','main','/other','main','sha','active','now','now')")
         await self.task('failed', 'failed')
-        await self.store.write("INSERT INTO missions VALUES ('m','main','Phase 4','{}',?,'active',NULL,'now','now')", (json.dumps(PLAN),))
+        await self.store.write("INSERT INTO missions (mission_id,workspace_id,title,brief_json,plan_json,status,idempotency_key,created_at,updated_at) "
+                               "VALUES ('m','main','Phase 4','{}',?,'active',NULL,'now','now')", (json.dumps(PLAN),))
         await self.store.write("INSERT INTO mission_items VALUES ('m','grid','failed','workflow','Grid','[]','blocked','{}',0,'now')")
         await self.store.write("INSERT INTO mission_items VALUES ('m','run',NULL,'workflow','Run','[\"grid\"]','waiting','{}',1,'now')")
         self.orch = Mock()
@@ -91,6 +92,46 @@ class MissionReplaceTests(unittest.IsolatedAsyncioTestCase):
             await self.missions.replace('m', 'grid', None)
         with self.assertRaisesRegex(Conflict, 'already runs'):
             await self.missions.replace('m', 'run', 'spare')
+
+    async def test_replan_restarts_blocked_steps_from_the_new_plan_and_keeps_done_ones(self):
+        revised = json.loads(json.dumps(PLAN))
+        revised['brief']['title'] = 'Phase 4b'
+        revised['items'][0]['prompt'] = 'Build the grid with the new requirements'
+        revised['items'].append({'id': 'docs', 'kind': 'workflow', 'title': 'Docs', 'prompt': 'Document it', 'depends_on': [],
+                                 'workflow': 'small-change', 'temp_workflow': None, 'lanes': None, 'roles': None})
+        with patch('orchestrator.workflows.task_plan.validate_plan', AsyncMock(return_value=(revised, []))):
+            mission = await self.missions.replan('m', revised)
+        grid = self.item(mission, 'grid')
+        self.assertEqual(('Phase 4b', 'running', 'fresh-1'), (mission['title'], grid['status'], grid['task_id']))
+        self.assertEqual(['failed'], [entry['task_id'] for entry in grid['replaced']])
+        self.assertEqual('running', self.item(mission, 'docs')['status'])
+        self.assertEqual('waiting', self.item(mission, 'run')['status'])
+        self.assertIn('new requirements', self.orch.tasks.submit.await_args_list[0].args[1])
+        self.assertNotIn(_key('m', 'grid'), self.submitted)
+        # A running step cannot be dropped, and a running step that stays keeps its task.
+        revised['items'] = revised['items'][1:]
+        revised['items'][0]['depends_on'] = []
+        with patch('orchestrator.workflows.task_plan.validate_plan', AsyncMock(return_value=(revised, []))):
+            with self.assertRaisesRegex(Conflict, 'Still running: Grid'):
+                await self.missions.replan('m', revised)
+
+    async def test_replan_keeps_each_interview_chat_with_the_mission(self):
+        self.assertEqual([], (await self.missions.get('m'))['interview'])
+        chat = [{'role': 'user', 'content': 'Score my singing against the vocal stem'},
+                {'role': 'assistant', 'content': 'Failed', 'error': True},
+                {'role': 'assistant', 'content': 'Plan: f0 job first'},
+                {'role': 'system', 'content': 'ignored'}, 'junk']
+        with patch('orchestrator.workflows.task_plan.validate_plan', AsyncMock(return_value=(PLAN, []))):
+            mission = await self.missions.replan('m', PLAN, chat)
+            mission = await self.missions.replan('m', PLAN, [])
+        self.assertEqual(1, len(mission['interview']))
+        session = mission['interview'][0]
+        self.assertEqual('replan', session['kind'])
+        self.assertEqual([('user', 'Score my singing against the vocal stem'), ('assistant', 'Plan: f0 job first')],
+                         [(m['role'], m['content']) for m in session['messages']])
+        with patch('orchestrator.workflows.task_plan.validate_plan', AsyncMock(return_value=(PLAN, []))):
+            with self.assertRaisesRegex(ValueError, 'interview must be a list'):
+                await self.missions.replan('m', PLAN, 'not a list')
 
 
 if __name__ == '__main__':

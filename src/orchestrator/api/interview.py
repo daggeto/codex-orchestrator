@@ -131,7 +131,7 @@ async def create_mission(request):
     """Start a plan with several items as a mission. The plan is validated again here."""
     body = await _body(request)
     mission = await request.app["orch"].missions.create(request.match_info["workspace_id"], body.get("plan"),
-                                                        body.get("idempotency_key"))
+                                                        body.get("idempotency_key"), body.get("interview"))
     return web.json_response(mission, status=201)
 
 
@@ -182,6 +182,14 @@ async def replace_mission_item(request):
                                                                         request.match_info["item_id"], body["task_id"]))
 
 
+@_mission_errors
+async def replan_mission(request):
+    """Apply a revised plan from the interviewer ({"plan": ..., "interview": [messages]}); finished steps keep their results."""
+    body = await _body(request)
+    return web.json_response(await request.app["orch"].missions.replan(request.match_info["mission_id"], body.get("plan"),
+                                                                       body.get("interview")))
+
+
 async def list_interview_workflows(request):
     return web.json_response(await interview_workflows.list_all(request.app["orch"]))
 
@@ -207,6 +215,7 @@ def register(app):
     app.router.add_post("/api/workspaces/{workspace_id}/missions", create_mission)
     app.router.add_get("/api/missions", list_missions)
     app.router.add_get("/api/missions/{mission_id}", get_mission)
+    app.router.add_post("/api/missions/{mission_id}/plan", replan_mission)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/start", start_mission_item)
     app.router.add_post("/api/missions/{mission_id}/items/{item_id}/done", complete_mission_item)
     app.router.add_get("/api/missions/{mission_id}/items/{item_id}/candidates", mission_item_candidates)

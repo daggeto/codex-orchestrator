@@ -600,6 +600,9 @@ class WorkflowEngine:
             if record.state.get(WAITING_FOR_HUMAN) and not (task and task['status'] in {'cancelled', 'stopped'}):
                 # Only a person's answer was pending; startup reopens the request.
                 record.state.update(phase=WAITING_FOR_HUMAN_PHASE, error=None)
+            elif task and task['status'] in {'cancelled', 'stopped'}:
+                # The developer stopped the task; the service is still up.
+                record.state.update(phase="interrupted", error="Stopped by the developer")
             else:
                 record.state.update(phase="interrupted", error="Service stopped during execution")
             record.state["final_variables"] = ctx.variables

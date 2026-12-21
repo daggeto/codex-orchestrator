@@ -17,6 +17,8 @@ Workflow and chat items carry their own ``acceptance`` lines. A plan with
 several agent items must give each one its own, so a task never sees the
 criteria of work another item does (a backend-only item judged against UI
 criteria fails its UX gate). The brief's ``acceptance`` describes the whole plan.
+The brief's ``assumptions`` reach every item's prompt; its ``open_questions`` are
+shown to the developer only.
 
 ``roles`` maps a profile to ``{model, effort}`` overrides for that item only.
 
@@ -290,7 +292,8 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
 
     clean_brief = {"title": str(brief.get("title") or "").strip(), "goal": str(brief.get("goal") or "").strip(),
                    "scope": strings(brief.get("scope")), "out_of_scope": strings(brief.get("out_of_scope")),
-                   "acceptance": strings(brief.get("acceptance"))}
+                   "acceptance": strings(brief.get("acceptance")),
+                   "assumptions": strings(brief.get("assumptions")), "open_questions": strings(brief.get("open_questions"))}
     items = raw.get("items")
     if not isinstance(items, list) or not items:
         return {"brief": clean_brief, "items": [], "rationale": "", "manual_steps": []}, \
@@ -405,6 +408,8 @@ def submission(plan: dict[str, Any], item: dict[str, Any]) -> tuple[str, str, di
         lines += ["", "## Done when", *[f"- {line}" for line in criteria]]
     if brief.get("out_of_scope"):
         lines += ["", "## Out of scope", *[f"- {line}" for line in brief["out_of_scope"]]]
+    if brief.get("assumptions"):
+        lines += ["", "## Assumptions", *[f"- {line}" for line in brief["assumptions"]]]
     prompt = "\n".join(lines)
     plan_ref = {"title": brief["title"], "item": item["id"]}
     if item["kind"] == "chat":
