@@ -506,8 +506,10 @@ or two widths. When the item builds from a design folder, QA also renders the
 matching design screens at the same widths, and the reviewer compares each pair and
 requests changes for material differences. The interviewer skips the check for
 trivial visual changes such as copy, an icon or one colour, and for backend work,
-and says why in the plan's rationale. Without Playwright the node reports setup
-steps once and the run continues.
+and says why in the plan's rationale. When the repository has no Playwright, the
+orchestrator installs its own copy with Chromium once, in `tools/playwright` under
+the data folder, and QA uses that. The target repository is never changed. Only if
+that install fails does the node report the reason once, and the run continues.
 
 The built workflow lives only in that task's settings and stays out of workflow
 lists. Save as workflow on the task makes it permanent, together with any new

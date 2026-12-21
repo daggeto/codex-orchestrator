@@ -9,10 +9,13 @@ The next agent node receives the screenshots as image inputs, and human nodes
 show them in a gallery. When the node's instructions name design screens
 (``design/<slug>/screens/*.html``), QA also renders those static files at the
 same widths, and ``add_visual_review`` tells the following reviewer to compare
-each pair. The task interviewer adds such a node to visual UI work. When Playwright is missing the node returns ``blocked``
-once with setup instructions; later visits do not ask QA again until a Playwright
-package appears in the task worktree's node_modules. Either way the
-run continues along the node's route, and reviewers judge from source.
+each pair. The task interviewer adds such a node to visual UI work. When the
+repository has no Playwright, the orchestrator installs a shared copy with
+Chromium first (``playwright_tools``) and QA loads it by absolute path, so the
+target repository stays untouched. Only when that install fails does the node
+return ``blocked`` with the reason, once; later visits report it without asking
+QA. Either way the run continues along the node's route, and reviewers judge
+from source.
 
 ``insert_capture`` adds a capture node between two nodes. The seeded graphs use
 it, and ``adopt`` uses it once on stored copies of those graphs.
@@ -37,10 +40,7 @@ GRAPH_CAPTURE_MESSAGE = (
     'of the task commit: {capture_checkout}\n'
     'Request: {task_description}\nChanged UI files:\n{capture_files}\n\n'
     'What to capture:\n{capture_focus}\n\n'
-    '1. First check for Playwright (a repository dependency or a global install). If it is '
-    'missing, do not install it and do not start the app: return status playwright_missing '
-    'with short setup instructions for this repository in reason, such as the install command '
-    'and npx playwright install chromium.\n'
+    '1. {capture_playwright}\n'
     '2. {capture_target}\n'
     '3. Capture PNG screenshots of the affected screens (height 900, full page). Use the widths, '
     'themes and states What to capture names; when it names none, use 400px and 1280px wide, each '
@@ -57,6 +57,7 @@ GRAPH_CAPTURE_MESSAGE = (
     'Do not edit or commit tracked files, run tests, typecheck or lint, or push. Spend little '
     'effort on setup: if the app cannot start after one reasonable attempt, stop and report '
     'unavailable.\n'
+    'Return status playwright_missing only when no Playwright loads at all.\n'
     'Return ONLY JSON: status (captured, unavailable or playwright_missing), reason, url, '
     'screenshots (array of {{file, screen, state, viewport, theme}}), accessibility (array of '
     '{{rule, impact, target, summary}}, empty when not run), commands (array of commands run).'
@@ -67,6 +68,13 @@ START_APP = (
     'setup commands into ignored directories inside this copy. Start the app bound to '
     '127.0.0.1, preferring port {capture_port}. Use isolated temporary data; never the '
     'developer\'s live services, data or configuration.'
+)
+SHARED_PLAYWRIGHT = (
+    'Use Playwright from the repository when it declares it and its node_modules has it. '
+    'Otherwise use the copy the orchestrator installed for you, with Chromium already downloaded '
+    'to Playwright\'s default browser cache: write your capture script as a .cjs file next to '
+    'the screenshots (never in tracked files) and load it with require({module!r}). Do not '
+    'install Playwright or browsers yourself, and do not add it to the repository.'
 )
 RUNNING_INSTANCE = (
     'A test instance of this worktree is already running at {url}. Open it instead of starting '
@@ -158,17 +166,23 @@ def _summary(capture: dict) -> str:
 
 async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
     from orchestrator.workflows.graph import render_template
-    from orchestrator.workflows.ux_evidence import UXCaptureStep, _free_port
+    from orchestrator.workflows import playwright_tools
+    from orchestrator.workflows.ux_evidence import UXCaptureStep, _free_port, data_dir
     v = ctx.variables
     root = v.get("task_worktree") or v.get("cwd")
     missing = dict(v.get("_capture_missing") or {})
     files = await changed_ui_files(root, v.get("task_baseline"))
     if files == []:
         capture = {"status": "skipped", "reason": "the change touches no UI files.", "screenshots": [], "accessibility": []}
-    elif step.step_id in missing and not playwright_installed(root):
-        capture = {"status": "unavailable", "reason": "Playwright is still not installed. " + missing[step.step_id],
-                   "screenshots": [], "accessibility": []}
+    elif not playwright_installed(root) and (shared := await playwright_tools.prepare(data_dir(ctx)))[0] is None:
+        # The orchestrator could not install its own copy; QA is not asked to work around it.
+        if step.step_id in missing:
+            capture = {"status": "unavailable", "reason": "Playwright is still not installed. " + shared[1],
+                       "screenshots": [], "accessibility": []}
+        else:
+            capture = {"status": "playwright_missing", "reason": shared[1], "screenshots": [], "accessibility": []}
     else:
+        module = playwright_tools.module_path(data_dir(ctx))
         url = await instance_url(ctx, root)
         start = START_APP.format(capture_port=_free_port())
         capture = await UXCaptureStep(
@@ -177,7 +191,7 @@ async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
         ).capture(ctx, capture_files="\n".join(f"- {name}" for name in files) if files else "(unknown)",
                   capture_focus=render_template(step.node.get("instructions") or DEFAULT_FOCUS, v, results),
                   capture_target=(RUNNING_INSTANCE.format(url=url) if url else "") + start,
-                  capture_limit=CAPTURE_LIMIT)
+                  capture_limit=CAPTURE_LIMIT, capture_playwright=SHARED_PLAYWRIGHT.format(module=str(module)))
         if capture["status"] not in {"captured", "playwright_missing"}:
             capture["status"] = "unavailable"
     status = "blocked" if capture["status"] == "playwright_missing" else "done"

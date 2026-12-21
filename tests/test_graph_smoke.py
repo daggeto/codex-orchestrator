@@ -225,7 +225,7 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, len(implemented))
         self.assertEqual(2, people.asked.count(acceptance))
 
-    async def test_capture_reports_missing_playwright_once(self):
+    def capture_graph(self):
         # Seeds no longer capture; tasks started on an older stored graph still can.
         from orchestrator.workflows.capture import insert_capture
         legacy = copy.deepcopy(FEEDBACK_GRAPH)
@@ -235,18 +235,33 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         implement, review, human = self.labels(graph, "implement", "review", "human-review")
         ui = FakeReply(path="web/src/Greeting.tsx")
         # The capture turn carries no assignment header, so the fake sees it as "unknown".
-        missing = FakeReply(text='{"status": "playwright_missing", "reason": "Run npm i -D @playwright/test."}')
-        script = {implement: [ui, ui], "unknown": [missing],
+        missing = FakeReply(text='{"status": "playwright_missing", "reason": "Chromium would not launch."}')
+        script = {implement: [ui, ui], "unknown": [missing, missing],
                   review: [FakeReply(status="changes_requested", findings=[{**ANALYZED_FINDING, "text": "Label"}])]}
-        graph, result, _ = await self.run_to_end(legacy, script=script)
-        # Two implementation rounds pass the capture step twice; QA is asked only the first time.
-        self.assertEqual(1, [turn.label for turn in self.registry.turns].count("unknown"))
+        return legacy, script, implement, human
+
+    async def test_capture_reports_failed_playwright_setup_once(self):
+        legacy, script, implement, human = self.capture_graph()
+        failed = (None, "npm is not on the orchestrator's PATH.")
+        with patch("orchestrator.workflows.playwright_tools.prepare", return_value=failed) as prepare:
+            graph, result, _ = await self.run_to_end(legacy, script=script)
+        # The orchestrator could not install its own Playwright, so QA is never asked.
+        self.assertEqual(2, prepare.await_count)
+        self.assertEqual(0, [turn.label for turn in self.registry.turns].count("unknown"))
         self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
         capture = result.outputs["_graph"]["capture"]["artifacts"]["capture"]
         self.assertEqual("unavailable", capture["status"])
         self.assertIn("Playwright is still not installed", capture["reason"])
         shown = [o for o in self.people.options[human] if o.get("type") == "screenshots"]
         self.assertEqual(["unavailable"], [o["status"] for o in shown])
+
+    async def test_capture_uses_shared_playwright(self):
+        legacy, script, _, _ = self.capture_graph()
+        ready = (Path("/orch-data/tools/playwright/node_modules/playwright"), "")
+        with patch("orchestrator.workflows.playwright_tools.prepare", return_value=ready):
+            graph, result, _ = await self.run_to_end(legacy, script=script)
+        # With the shared install ready, QA is asked on every visit.
+        self.assertEqual(2, [turn.label for turn in self.registry.turns].count("unknown"))
 
     async def test_seeded_graphs_take_no_screenshots(self):
         # The developer checks screens by hand: no capture step or visual UX review in any seed.
