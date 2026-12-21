@@ -98,7 +98,7 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
       const reply = await post<TaskInterviewReply>(`/api/workspaces/${encodeURIComponent(workspaceId)}/task-interview`, {
         messages: next.map(({ role, content: body, attachments: refs }) => ({ role, content: body, ...(refs ? { attachments: refs } : {}) })),
         ...(target ? { mission_id: target.mission_id } : {}),
-      }, 300_000);
+      }, 660_000);
       setMessages(current => [...current, { role: 'assistant', content: reply.reply }]);
       if (reply.plan) { setPlan(reply.plan); setProblems(reply.problems); setStartError(''); setStarted({}); setMission(undefined); }
       else if (reply.problems.length) setProblems(reply.problems);

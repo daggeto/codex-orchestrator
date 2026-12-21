@@ -30,7 +30,7 @@ from orchestrator.workflows.graph import RELATIONS, parse_graph, validate_graph
 FENCE = "builder-proposal"
 _BLOCK = re.compile(r"```[ \t]*" + FENCE + r"[ \t]*\n(.*?)\n[ \t]*```", re.DOTALL)
 KINDS = ("profile", "workflow")
-TIMEOUT_SECONDS = 240
+TIMEOUT_SECONDS = 600
 MAX_MESSAGES = 40
 MAX_CHARS = 60_000
 
