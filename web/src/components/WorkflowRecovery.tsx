@@ -1,5 +1,6 @@
 import { useOperation } from '../useOperation';
 import { Checkbox } from './ui/primitives/checkbox';
+import { NativeSelect } from './ui/primitives/native-select';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, get, post } from '../api';
@@ -79,15 +80,24 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
   const [checkpoint, setCheckpoint] = useState<{
     available: boolean; reason: string | null; step: string | null;
     requires_extension?: boolean; iteration_limit?: number; next_iteration_limit?: number;
-    review_refresh_required?: boolean;
+    review_refresh_required?: boolean; saved_step?: string | null;
+    steps?: { step_id: string; label: string }[];
   }>();
+  // Empty means the saved step. Any other choice restarts there with the newest saved state.
+  const [fromStep, setFromStep] = useState('');
+  const [steps, setSteps] = useState<{ step_id: string; label: string }[]>([]);
+  const [savedStep, setSavedStep] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const operation = useOperation<{ additional_steps: 0 | 20 }>(`continue:${run.run_id}`, 'continue');
+  const operation = useOperation<{ additional_steps: 0 | 20; from_step?: string }>(`continue:${run.run_id}`, 'continue');
   const accepted = operation.current?.status === 'accepted' && operation.current.result?.checkpoint === run.updated_at;
   const lock = useRef(false);
   // After a scope stop, the person may keep this workflow and retry the step that stopped.
-  const runUrl = `/api/workflows/runs/${encodeURIComponent(run.run_id)}${rerunScope ? '?rerun_scope=1' : ''}`;
+  const query = rerunScope ? '?rerun_scope=1' : fromStep ? `?from_step=${encodeURIComponent(fromStep)}` : '';
+  const runUrl = `/api/workflows/runs/${encodeURIComponent(run.run_id)}${query}`;
+  const stepLabel = (id?: string | null) => steps.find(step => step.step_id === id)?.label || id || '';
+  const actionLabel = checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : rerunScope ? 'Rerun from saved step'
+    : fromStep ? `Restart from ${stepLabel(fromStep)}` : 'Continue from saved step';
   useEffect(() => {
     if (!open) return;
     setCheckpoint(undefined); setError('');
@@ -99,6 +109,8 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
           throw new Error('The running API does not provide checkpoint information. Restart the orchestrator service, then reopen Continue workflow.');
         }
         setCheckpoint(result.continuation); setError('');
+        if (result.continuation.steps) setSteps(result.continuation.steps);
+        if (result.continuation.saved_step !== undefined) setSavedStep(result.continuation.saved_step);
         const saved = operation.current;
         const attempts = result.run.state?.continuations;
         if (saved && operation.unresolved && Array.isArray(attempts) && attempts.some(item => object(item).request_id === saved.id)) operation.settle(saved, 'accepted', { checkpoint: saved.origin || saved.result?.checkpoint || run.updated_at });
@@ -122,7 +134,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
         }
         let legacyId: string | undefined;
         try { legacyId = localStorage.getItem(`orchestrator.continue.v1:${run.run_id}:${run.updated_at}`) || undefined; } catch { /* New identities remain available in memory. */ }
-        attempt = operation.prepare({ additional_steps: checkpoint?.requires_extension ? 20 : 0 }, 0, legacyId, run.updated_at);
+        attempt = operation.prepare({ additional_steps: checkpoint?.requires_extension ? 20 : 0, ...(fromStep && !rerunScope ? { from_step: fromStep } : {}) }, 0, legacyId, run.updated_at);
       }
       if (!attempt?.request) return;
       await post(`/api/workflows/runs/${encodeURIComponent(run.run_id)}/continue`, { request_id: attempt.id, ...attempt.request, ...(rerunScope ? { rerun_scope: true } : {}) });
@@ -138,7 +150,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
   };
   // The task page hosts this button in its main actions row; the panel keeps the explanation.
   const continueButton = <Button variant={actionSlot ? 'primary' : 'secondary'} disabled={disabled || busy || !operation.unresolved && !checkpoint?.available} onClick={() => { void continueRun(); }}>
-    {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : rerunScope ? 'Rerun from saved step' : 'Continue from saved step'}
+    {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : actionLabel}
   </Button>;
   return <details className="restart-run" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{rerunScope ? 'Keep this workflow and rerun' : 'Continue workflow'}</summary>
@@ -146,7 +158,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
     {rerunScope && <p>Use this when the split isn't needed, for example after you added the missing context or the work already exists on the branch. The saved split is discarded and <code>{checkpoint?.step || 'the stopped step'}</code> runs again in this task, so mission links stay intact. It may stop with the same split again.</p>}
     <ol>
       <li>Check Failure details at the top of the page and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
-      <li>Choose <strong>{checkpoint?.requires_extension ? 'Allow 20 more steps and continue' : rerunScope ? 'Rerun from saved step' : 'Continue from saved step'}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. Completed steps are skipped.</li>
+      <li>Choose <strong>{actionLabel}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. {fromStep ? 'Steps before it are skipped.' : 'Completed steps are skipped.'}</li>
       <li>Follow progress on this page. If the workflow stops again, it returns here with the new cause.</li>
     </ol>
     {checkpoint && !checkpoint.available && <p>Continuing isn't possible for this run. Use Start over as a new task below to run it again from the beginning.</p>}
@@ -154,7 +166,14 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
     {checkpoint?.step === 'validate' && <p>Continuing final validation runs fresh automated checks and authorizes up to three repair rounds. Repeated failures stop for your review. Earlier results are retained; resolve environment blockers before continuing.</p>}
     <p>Restore your allowance before continuing after a usage limit. Publication can proceed if it was enabled for this run.</p>
     {!checkpoint && !error && <p role="status">Loading checkpoint…</p>}
-    {checkpoint?.step && <p>Continue from: <code>{checkpoint.step}</code></p>}
+    {!rerunScope && steps.length > 0 ? <label className="restart-step">Start from step{' '}
+      <NativeSelect value={fromStep} disabled={busy || operation.unresolved} onChange={event => setFromStep(event.target.value === savedStep ? '' : event.target.value)}>
+        {!steps.some(step => step.step_id === savedStep) && <option value="">Saved step</option>}
+        {steps.map(step => step.step_id === savedStep ? <option key={step.step_id} value="">{step.label} (saved step)</option>
+          : <option key={step.step_id} value={step.step_id}>{step.label}</option>)}
+      </NativeSelect></label>
+      : checkpoint?.step && <p>Continue from: <code>{checkpoint.step}</code></p>}
+    {fromStep && <p>Restarting from <strong>{stepLabel(fromStep)}</strong> runs it and every step after it again, in this same task. The worktree keeps its latest commits and files, and the step uses the newest saved outputs, agent conversations and current workflow and role definitions. Nothing is rolled back.</p>}
     {checkpoint?.review_refresh_required && <p>Your workspace and implementation are kept. Review rules changed, so completed work needs fresh reviewer approval before finishing. Continue also authorizes fresh final checks and up to three repair rounds.</p>}
     {checkpoint?.requires_extension && <p role="status">The {checkpoint.iteration_limit}-step budget is used up. Allow another 20 steps? The new limit will be {checkpoint.next_iteration_limit}.</p>}
     {checkpoint && !checkpoint.available && <p>{checkpoint.reason}</p>}

@@ -295,11 +295,20 @@ def without_scope_stop(variables):
     return cleaned
 
 
-def continuation_checkpoint(workflow, record, rerun_scope=False):
+def restartable_steps(workflow):
+    """Steps a person may choose to resume from. Worktree preparation never reruns."""
+    return [step for step in workflow.steps if not step.step_id.startswith('prepare')]
+
+
+def continuation_checkpoint(workflow, record, rerun_scope=False, from_step=None):
     """Validate saved progress against the current workflow, allowing definition changes.
 
     A scope stop needs a workflow choice. rerun_scope means the person chose to keep this
     workflow and retry the stopped step, so the saved split is discarded.
+
+    from_step resumes at a step the person picked instead of the saved one. The newest
+    saved outputs, agent conversations and worktree are kept; only the boundary moves.
+    An accepted choice is stored as ``restart_from`` so the engine applies it again.
     """
     checkpoint = record.state.get("checkpoint")
     if checkpoint is None:
@@ -380,6 +389,11 @@ def continuation_checkpoint(workflow, record, rerun_scope=False):
         # Nested validation review/consultation must finish before QA can resume.
         checkpoint['next_step'] = owner
     checkpoint['ux_policy_version'] = workflow.ux_policy_version
+    chosen = from_step or checkpoint.pop('restart_from', None)
+    if chosen:
+        if chosen not in {step.step_id for step in restartable_steps(workflow)}:
+            raise ValueError(f"Step {chosen} can't be restarted in workflow {workflow.name}")
+        checkpoint['next_step'] = chosen
     step = checkpoint.get("next_step")
     if step != "__end__" and not workflow.get_step(step):
         raise ValueError(f"The saved step {checkpoint.get('next_step')} is unavailable in workflow {workflow.name}. Start a new task.")

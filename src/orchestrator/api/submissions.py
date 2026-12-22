@@ -175,7 +175,8 @@ async def get_run(request):
         from orchestrator.workflows.engine import continuation_checkpoint
         try:
             # The task page asks for this when the person keeps the workflow after a scope stop.
-            checkpoint = continuation_checkpoint(workflow, record, rerun_scope=request.query.get('rerun_scope') == '1')
+            checkpoint = continuation_checkpoint(workflow, record, rerun_scope=request.query.get('rerun_scope') == '1',
+                                                 from_step=request.query.get('from_step') or None)
         except ValueError as exc:
             reason = str(exc)
     iteration_limit = record.config.get("iteration_limit", workflow.max_iterations if workflow else 20)
@@ -192,10 +193,17 @@ async def get_run(request):
         "requires_extension": requires_extension,
         "iteration_limit": iteration_limit, "next_iteration_limit": iteration_limit + 20,
         "step": checkpoint.get("next_step", record.state.get("current_step")),
+        "saved_step": record.state.get("checkpoint", {}).get("next_step", record.state.get("current_step")),
+        "steps": restart_choices(workflow) if workflow else [],
         "review_refresh_required": bool(workflow and workflow.review_policy
                                        and record.config.get("review_policy") != workflow.review_policy
                                        and reason is None),
     }})
+
+
+def restart_choices(workflow):
+    from orchestrator.workflows.engine import restartable_steps
+    return [{"step_id": step.step_id, "label": step.name} for step in restartable_steps(workflow)]
 
 
 async def continue_run(request):
@@ -232,8 +240,13 @@ async def _accept_continuation(request):
         rerun_scope = body.get("rerun_scope", False)
         if type(rerun_scope) is not bool:
             raise ValueError("rerun_scope must be true or false")
+        from_step = body.get("from_step")
+        if from_step is not None and (not isinstance(from_step, str) or not from_step):
+            raise ValueError("from_step must be a step id")
         from orchestrator.workflows.engine import continuation_checkpoint
-        checkpoint = continuation_checkpoint(workflow, record, rerun_scope=rerun_scope)
+        checkpoint = continuation_checkpoint(workflow, record, rerun_scope=rerun_scope, from_step=from_step)
+        if from_step:
+            checkpoint["restart_from"] = from_step
         task = await orch.store.one('SELECT * FROM tasks WHERE task_id=(SELECT task_id FROM workflow_runs WHERE run_id=?)', (record.run_id,))
         if not task:
             return web.json_response({'error': 'This legacy workflow has no owning task; start a new workspace task'}, status=409)
@@ -283,6 +296,7 @@ async def _accept_continuation(request):
             "previous_error": record.state.get("error"),
             "step": checkpoint["next_step"], "at": datetime.now(timezone.utc).isoformat(),
             **({"rerun_scope": True} if rerun_scope else {}),
+            **({"from_step": from_step} if from_step else {}),
             "additional_steps": additional_steps, "iteration_limit": record.config["iteration_limit"],
         }]
         record.state.update(checkpoint=checkpoint, phase="accepted", error=None)
