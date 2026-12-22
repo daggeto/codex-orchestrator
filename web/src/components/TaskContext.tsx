@@ -10,12 +10,17 @@ import { Disclosure } from './ui/Disclosure';
 import { MessageContent } from './MessageContent';
 import { problemStatus, taskStatus } from './TaskRow';
 import { TaskPullRequest } from './TaskPullRequest';
+export function TaskBreadcrumb({ task, title }: { task: TaskRecord; title?: string }) {
+  const { data } = useNavigation();
+  const workspace = data?.workspaces.find(w => w.workspace_id === task.workspace_id);
+  const repository = data?.repositories.find(r => r.repository_id === workspace?.repository_id);
+  return <Breadcrumb className="context-breadcrumb"><BreadcrumbList>{repository && <><BreadcrumbItem><BreadcrumbLink render={<Link to={`/repositories/${repository.repository_id}`} />}>{repository.name}</BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator /></>}<BreadcrumbItem><BreadcrumbLink render={<Link to={`/workspaces/${task.workspace_id}`} />}>{workspace ? workspaceLabel(workspace) : 'Worktree'}</BreadcrumbLink></BreadcrumbItem>{title && <><BreadcrumbSeparator /><BreadcrumbItem><BreadcrumbLink render={<Link to={`/tasks/${encodeURIComponent(task.task_id)}`} />}>{task.title.replace(/^#+\s*/, '')}</BreadcrumbLink></BreadcrumbItem></>}</BreadcrumbList></Breadcrumb>;
+}
 export function TaskContext({ task, title, stage, obligation, actions, status = taskStatus(task), next, reason, progress, cause, primary }: { task: TaskRecord; title?: string; stage?: string; obligation?: string; actions?: ReactNode; status?: string; next?: string; reason?: string; progress?: string; cause?: { line: string; full?: string; fix: string }; primary?: ReactNode }) {
   const short = reason && reason.length > 240 ? `${reason.slice(0, 239)}…` : reason;
   const { data } = useNavigation();
   const workspace = data?.workspaces.find(w => w.workspace_id === task.workspace_id);
-  const repository = data?.repositories.find(r => r.repository_id === workspace?.repository_id);
-  return <header className="task-context"><Breadcrumb className="context-breadcrumb"><BreadcrumbList>{repository && <><BreadcrumbItem><BreadcrumbLink render={<Link to={`/repositories/${repository.repository_id}`} />}>{repository.name}</BreadcrumbLink></BreadcrumbItem><BreadcrumbSeparator /></>}<BreadcrumbItem><BreadcrumbLink render={<Link to={`/workspaces/${task.workspace_id}`} />}>{workspace ? workspaceLabel(workspace) : 'Worktree'}</BreadcrumbLink></BreadcrumbItem>{title && <><BreadcrumbSeparator /><BreadcrumbItem><BreadcrumbLink render={<Link to={`/tasks/${encodeURIComponent(task.task_id)}`} />}>{task.title.replace(/^#+\s*/, '')}</BreadcrumbLink></BreadcrumbItem></>}</BreadcrumbList></Breadcrumb><h1>{(title || task.title).replace(/^#+\s*/, '')}</h1><TaskPullRequest task={task} workspace={workspace} />{obligation ? <div className="task-status-block" id="task-status" tabIndex={-1}>
+  return <header className="task-context"><TaskBreadcrumb task={task} title={title} /><h1>{(title || task.title).replace(/^#+\s*/, '')}</h1><TaskPullRequest task={task} workspace={workspace} />{obligation ? <div className="task-status-block" id="task-status" tabIndex={-1}>
     <div className="task-state" role="status" aria-live="polite" aria-atomic="true">
       <Badge variant={problemStatus(status) ? 'danger' : statusVariant(task.status)}>{status}</Badge>
       <span>{stage ?? task.phase}</span>{task.archived_at && <Badge variant="idle">Archived</Badge>}

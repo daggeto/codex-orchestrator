@@ -2,7 +2,6 @@ import { useOperation } from '../useOperation';
 import { Checkbox } from './ui/primitives/checkbox';
 import { NativeSelect } from './ui/primitives/native-select';
 import { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ApiError, get, post } from '../api';
 import type { Attachment, JsonObject, WorkflowDefinition, WorkflowRun } from '../types';
 import { Button } from './ui/Button';
@@ -74,9 +73,11 @@ export function ValidationResult({ state }: { state?: JsonObject }) {
   </section>;
 }
 
-export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, rerunScope = false }: { run: RunIdentity; disabled: boolean; defaultOpen?: boolean; actionSlot?: HTMLElement | null; rerunScope?: boolean }) {
-  // Resuming from the failed step is the default recovery; starting over is the exception.
-  const [open, setOpen] = useState(defaultOpen || ['paused', 'failed', 'interrupted'].includes(run.status));
+/**
+ * Loads the saved checkpoint and submits one continuation. `suggestedStep` preselects a step an
+ * assessment recommended, until the person picks one; unknown suggestions fall back to the saved step.
+ */
+export function useContinueRun({ run, disabled, open = true, rerunScope = false, suggestedStep }: { run: RunIdentity; disabled: boolean; open?: boolean; rerunScope?: boolean; suggestedStep?: string | null }) {
   const [checkpoint, setCheckpoint] = useState<{
     available: boolean; reason: string | null; step: string | null;
     requires_extension?: boolean; iteration_limit?: number; next_iteration_limit?: number;
@@ -84,9 +85,11 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
     steps?: { step_id: string; label: string }[];
   }>();
   // Empty means the saved step. Any other choice restarts there with the newest saved state.
-  const [fromStep, setFromStep] = useState('');
+  const [picked, setFromStep] = useState<string>();
   const [steps, setSteps] = useState<{ step_id: string; label: string }[]>([]);
   const [savedStep, setSavedStep] = useState<string | null>(null);
+  const suggestion = suggestedStep && suggestedStep !== savedStep && steps.some(step => step.step_id === suggestedStep) ? suggestedStep : '';
+  const fromStep = picked ?? suggestion;
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const operation = useOperation<{ additional_steps: 0 | 20; from_step?: string }>(`continue:${run.run_id}`, 'continue');
@@ -148,8 +151,15 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
       setError(`${String(reason)}. Acceptance is unconfirmed. Check the saved request before starting another continuation.`);
     } finally { lock.current = false; setBusy(false); }
   };
-  // The task page hosts this button in its main actions row; the panel keeps the explanation.
-  const continueButton = <Button variant={actionSlot ? 'primary' : 'secondary'} disabled={disabled || busy || !operation.unresolved && !checkpoint?.available} onClick={() => { void continueRun(); }}>
+  return { checkpoint, fromStep, setFromStep, steps, savedStep, stepLabel, actionLabel, error, busy, operation, accepted, continueRun,
+    blocked: disabled || busy || !operation.unresolved && !checkpoint?.available };
+}
+
+export function ContinueRun({ run, disabled, defaultOpen = false, rerunScope = false }: { run: RunIdentity; disabled: boolean; defaultOpen?: boolean; rerunScope?: boolean }) {
+  // Resuming from the failed step is the default recovery; starting over is the exception.
+  const [open, setOpen] = useState(defaultOpen || ['paused', 'failed', 'interrupted'].includes(run.status));
+  const { checkpoint, fromStep, setFromStep, steps, savedStep, stepLabel, actionLabel, error, busy, operation, accepted, continueRun, blocked } = useContinueRun({ run, disabled, open, rerunScope });
+  const continueButton = <Button disabled={blocked} onClick={() => { void continueRun(); }}>
     {busy ? 'Submitting…' : operation.unresolved ? 'Check saved continuation' : actionLabel}
   </Button>;
   return <details className="restart-run" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
@@ -157,7 +167,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
     <h4>How to continue</h4>
     {rerunScope && <p>Use this when the split isn't needed, for example after you added the missing context or the work already exists on the branch. The saved split is discarded and <code>{checkpoint?.step || 'the stopped step'}</code> runs again in this task, so mission links stay intact. It may stop with the same split again.</p>}
     <ol>
-      <li>Check Failure details at the top of the page and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
+      <li>Check why it stopped and fix anything outside the workflow first, such as a usage limit, missing credentials or a broken local environment.</li>
       <li>Choose <strong>{actionLabel}</strong>{checkpoint?.step ? <> to resume at <code>{checkpoint.step}</code></> : null}. {fromStep ? 'Steps before it are skipped.' : 'Completed steps are skipped.'}</li>
       <li>Follow progress on this page. If the workflow stops again, it returns here with the new cause.</li>
     </ol>
@@ -181,8 +191,7 @@ export function ContinueRun({ run, disabled, defaultOpen = false, actionSlot, re
     {operation.unresolved && operation.current?.warning && <p role="alert" className="error">{operation.current.warning}. Acceptance is unconfirmed. Check the saved continuation.</p>}
     {!operation.durable && <p role="alert">Request identity is held only in memory. Keep this page open.</p>}
     {accepted && <p role="status">Continuation accepted. This run will update as it progresses.</p>}
-    {!accepted && !actionSlot && continueButton}
-    {!accepted && actionSlot && createPortal(continueButton, actionSlot)}
+    {!accepted && continueButton}
   </details>;
 }
 

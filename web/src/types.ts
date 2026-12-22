@@ -227,12 +227,17 @@ export interface WorkflowProgress {
   history: { id: string; started_at: string; stopped_at: string | null; status: string | null; reason: string; agent_ids: string[] }[];
 }
 
+/** The short account of a stopped step (failure_brief.py). Older incidents have none. */
+export interface RecoveryBrief {
+  headline?: string; causes: { title: string; detail?: string }[];
+  steps?: { title: string; detail?: string; action?: 'terminal' | 'assistant' | 'continue' | null }[]; restart_from?: string | null;
+}
 export interface RecoveryIncident {
   current?: boolean; retry_eligible?: boolean; retry_blocked_reason?: string | null; run_id?: string | null; updated_at?: string;
   operation_id?: string | null;
   incident_id: string; step_id: string; status: string; issue: string;
   attempts: number; created_at: string; agent_id: string | null;
-  result: { decision: string; summary: string; next_action: string; report?: string };
+  result: { decision: string; summary: string; next_action: string; report?: string; brief?: RecoveryBrief };
   attempt_history?: { attempt: number; status: string; action: string; report: string; agent_id?: string | null }[];
 }
 

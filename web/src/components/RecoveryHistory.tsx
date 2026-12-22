@@ -6,7 +6,7 @@ import { clearSubmissionIdentity, get, post, submissionIdentity } from '../api';
 import { Button } from './ui/Button';
 import type { RecoveryIncident } from '../types';
 
-function RetryRecovery({ endpoint, eligible, blocked = false, refresh }: { endpoint: string; eligible: boolean; blocked?: boolean; refresh?: () => void }) {
+export function RetryRecovery({ endpoint, eligible, blocked = false, refresh }: { endpoint: string; eligible: boolean; blocked?: boolean; refresh?: () => void }) {
   const lock = useRef(false);
   const [busy, setBusy] = useState(false);
   const operation = useOperation<{ endpoint: string }>(`recovery:${endpoint}`, 'recovery-retry');

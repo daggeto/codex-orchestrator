@@ -101,6 +101,17 @@ export function requiredAction(view: TaskView, { stale = false } = {}): Required
     : 'Next: the workflow picks the next stage when this one finishes.';
   return result(`${role} is working on this stage.`, next);
 }
+/** The newest thing that happened, named the way the workflow names its steps. */
+export function latestUpdate(view: TaskView): { summary: string; time: string } | undefined {
+  const words: Record<string, string> = { completed: 'finished', failed: 'failed', interrupted: 'was interrupted', cancelled: 'was cancelled' };
+  const label = (id: string) => view.workflow_progress?.steps.find(step => step.step_id === id)?.label || workflowLabel(id);
+  const rows = view.steps.flatMap(step => [
+    ...(step.created_at ? [{ summary: `${label(step.step_id)} started`, time: step.created_at }] : []),
+    ...(step.updated_at && words[step.status] ? [{ summary: `${label(step.step_id)} ${words[step.status]}`, time: step.updated_at }] : []),
+  ]).filter(row => Number.isFinite(Date.parse(row.time)));
+  // A later row wins a tie, so a step's own outcome beats its start.
+  return rows.reduce<typeof rows[number] | undefined>((best, row) => !best || Date.parse(row.time) >= Date.parse(best.time) ? row : best, undefined);
+}
 export interface TaskActivity { id: string; time: string; summary: string; agent_id?: string | null; step_id?: string; outcome?: string }
 export function taskActivity(view: TaskView): TaskActivity[] {
   const rows: TaskActivity[] = [];
