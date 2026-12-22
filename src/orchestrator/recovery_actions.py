@@ -380,6 +380,8 @@ async def recover_step(service, ctx, workflow, step, failure):
         raise
     except (ValueError, OSError, RuntimeError, TimeoutError, KeyError, TypeError) as exc:
         result = failure
+        # The brief described the first diagnosis. The attempt that followed failed for its own reason.
+        decision.pop('brief', None)
         decision.update(decision='input', summary=str(exc), next_action='Inspect the saved attempts and retained checkout changes, then retry recovery or Continue.')
     finally:
         decision.update(incident_id=incident)

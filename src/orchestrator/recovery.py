@@ -12,6 +12,8 @@ from pathlib import Path
 from copy import deepcopy
 from datetime import datetime, timezone
 
+from orchestrator.failure_brief import INSTRUCTIONS, normalize_brief
+
 
 OPEN_INCIDENT = {'working', 'assessed', 'needs_input', 'repair_applied', 'replanning', 'awaiting_approval'}
 STOPPED_RUN = {'paused', 'failed', 'interrupted'}
@@ -522,6 +524,13 @@ class WorkflowRecovery:
             await ctx.store.write("UPDATE workflow_recoveries SET status='awaiting_approval',result_json=?,updated_at=? WHERE incident_id=?",
                 (json.dumps(result), datetime.now(timezone.utc).isoformat(), row['incident_id']))
 
+    async def restart_step_ids(self, ctx):
+        """Steps the assistant may suggest continuing from; empty when the run is unknown."""
+        from orchestrator.workflows.engine import restartable_steps
+        run = await self.orch.store.get_workflow_run(ctx.run_id) if ctx.run_id else None
+        workflow = self.orch.workflows.get(run.workflow_name) if run else None
+        return [step.step_id for step in restartable_steps(workflow)] if workflow else []
+
     async def assess(self, ctx, step_id, issue, evidence, *, allow_continue=False, allow_repair=False):
         """Runs under the caller's workspace lease, never reacquiring its lock."""
         store = self.orch.store
@@ -584,6 +593,7 @@ class WorkflowRecovery:
                 await store.write('UPDATE recovery_attempts SET agent_id=?,thread_id=? WHERE incident_id=? AND attempt=1', (agent.agent_id, thread.thread_id, incident))
                 from orchestrator.agents.base import AgentInput
                 from orchestrator.transcripts import PRIVATE_ASSESSMENT
+                step_ids = await self.restart_step_ids(ctx)
                 response = await agent.send_message(thread.thread_id, AgentInput(
                     'Inspect relevant current source and assess this blocker. Return only JSON with decision '
                     + ('(retry, review, repair, install, replan, or input), summary, and next_action. '
@@ -597,8 +607,9 @@ class WorkflowRecovery:
                     + 'Continue is permitted only when the complete saved plan remains valid without changes. '
                     'Replan means refresh technical planning while preserving scope; it never grants implementation approval. '
                     'If historical evidence is incomplete, do not claim an exact old-to-new diff. '
-                    'Diagnose from authoritative evidence; do not claim a repair before service verification.\n'
-                    + json.dumps({'issue': issue, 'evidence': evidence, 'request': ctx.variables.get('task_description'),
+                    'Diagnose from authoritative evidence; do not claim a repair before service verification. '
+                    + INSTRUCTIONS + '\n'
+                    + json.dumps({'issue': issue, 'evidence': evidence, 'stopped_step': step_id, 'step_ids': step_ids, 'request': ctx.variables.get('task_description'),
                                   'plan': (ctx.variables.get('plan_approval') or {}).get('markdown') or ctx.variables.get('plan')})
                     + self.skill_instructions(role.name, {'cwd': ctx.variables.get('cwd'), 'bug_description': issue}),
                     public_text=PRIVATE_ASSESSMENT))
@@ -611,7 +622,8 @@ class WorkflowRecovery:
                     raise ValueError('Assistant returned an invalid decision')
                 if not allow_continue and not allow_repair:
                     candidate['decision'] = 'input'
-                result = candidate
+                brief = normalize_brief(candidate.pop('brief', None), step_ids)
+                result = {**candidate, **({'brief': brief} if brief else {})}
         except asyncio.CancelledError:
             result['summary'] = 'Recovery interrupted; no automatic action was replayed.'
             raise
