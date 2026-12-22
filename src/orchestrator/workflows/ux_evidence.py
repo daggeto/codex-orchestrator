@@ -210,9 +210,25 @@ class UXCaptureStep(Step):
                         'repository\'s dev server command bound to 127.0.0.1 on the port you chose>", "url": '
                         '"http://127.0.0.1:<port>/"}, "shots": [{"file": "<screen>-<state>-<width>-<theme>.png", '
                         '"url": "http://127.0.0.1:<port>/... or file:///...", "width": 1280, "height": 900, '
-                        '"theme": "light", "full_page": true, "steps": [{"click": "<css>"}, {"press": "N"}, '
-                        '{"fill": ["<css>", "text"]}, {"wait_for": "<css>"}, {"wait": 500}, '
-                        '{"evaluate": "<js run in the page>"}]}]}. Leave out "server" when every shot is a '
+                        '"theme": "light", "full_page": true, "selector": "<optional css: screenshot only this '
+                        'element>", "expect": ["<css of an element this shot must show whole>"], "steps": '
+                        '[{"click": "<css>"}, {"focus": "<css>"}, {"press": "n"}, {"fill": ["<css>", "text"]}, '
+                        '{"wait_for": "<css>"}, {"wait_for_idle": true}, {"scroll_into_view": "<css>"}, '
+                        '{"drag": ["<from css>", "<to css>"]}, {"wait": 500}, '
+                        '{"evaluate": "<js expression run in the page>"}]}]}. Steps run in order before the '
+                        'screenshot. Keys go to the focused element, so before a press that a component handles '
+                        'itself, click or focus that component, and after each step that changes the screen, '
+                        'wait_for an element of the new state. Use the lowercase key unless the shortcut needs '
+                        'Shift. An evaluate step\'s return value (keep it JSON-serialisable) comes back in that '
+                        'shot\'s "values", which is how you measure sizes, bounding boxes and selections. When the '
+                        'page scrolls inside a container, full_page never shows what is below that container\'s '
+                        'fold: give the shot a "selector" for the part to show (the runner scrolls to it and '
+                        'screenshots just that element). List the main element of each state in "expect"; the '
+                        'runner reports any that are cut off as "clipped", and a clipped shot does not count. '
+                        'The runner waits for network requests to settle after loading; add wait_for_idle after '
+                        'steps that load data. drag moves the mouse from one element to another with the button '
+                        'held (give the same selector twice to drag across one element), for selection checks such '
+                        'as an evaluate step returning window.getSelection().toString(). Leave out "server" when every shot is a '
                         'file:// design screen or a running test instance. Then run this exact command with '
                         f'your shell command tool and wait for it to exit, up to 4 minutes (with exec_command pass yield_time_ms 240000): {command}\n'
                         'The runner starts the server, waits up to 2 minutes for its url to answer, takes every '
@@ -226,6 +242,14 @@ class UXCaptureStep(Step):
                         + (' The command blocks every non-GET request from the page and lists them as blocked_writes; '
                            'keep that prefix.' if read_only else ''))
                 result = await agent.send_message(thread, AgentInput(message, effort='medium'))
+                report = _report(result.full_text) or {}
+                if (browser_module and result.ok and report.get('status') not in {'captured', 'playwright_missing'}
+                        and not any(shots.glob('*.png'))):
+                    # QA sometimes ends its turn before running the runner; one nudge in the same thread.
+                    result = await agent.send_message(thread, AgentInput(
+                        'You returned without any screenshots, and the capture runner has not produced any. '
+                        f'Write {spec} with every shot the assignment asks for, run this exact command now and '
+                        f'wait for it to exit: {command}\nThen return the JSON report.', effort='medium'))
             report = _report(result.full_text) or {}
             if not result.ok or report.get('status') != 'captured':
                 status = str(report.get('status') or 'unavailable') if result.ok else 'unavailable'
@@ -234,6 +258,12 @@ class UXCaptureStep(Step):
             target.mkdir(parents=True, mode=0o700)
             described = {Path(str(s.get('file', ''))).name: s for s in report.get('screenshots') or []
                          if isinstance(s, dict)}
+            # The runner's own record of each shot: evaluate values and elements cut off by a scroll box.
+            try:
+                runner_rows = {str(r.get('file')): r for r in json.loads((shots / 'results.json').read_text())
+                               if isinstance(r, dict)}
+            except (OSError, ValueError, TypeError, AttributeError):
+                runner_rows = {}
             evidence = []
             for path in sorted(shots.glob('*.png'))[:self.limit]:
                 if path.is_symlink() or not path.is_file():
@@ -251,13 +281,17 @@ class UXCaptureStep(Step):
                 evidence.append({'file': path.name, 'path': str(stored), 'media_type': media, 'width': width,
                                  'bytes': stored.stat().st_size, 'screen': info.get('screen'),
                                  'state': info.get('state'), 'viewport': info.get('viewport'),
-                                 'theme': info.get('theme')})
+                                 'theme': info.get('theme'),
+                                 **({'clipped': [str(c) for c in runner_rows[path.name]['clipped']][:10]}
+                                    if (runner_rows.get(path.name) or {}).get('clipped') else {})})
             if not evidence:
                 return unavailable('Capture reported success but produced no valid PNG screenshots.')
             return {'status': 'captured', 'reason': report.get('reason', ''), 'url': report.get('url'),
                     'commit': await _run(root, 'git', 'rev-parse', 'HEAD'),
                     'directory': str(target), 'screenshots': evidence,
-                    'accessibility': [a for a in report.get('accessibility') or [] if isinstance(a, dict)][:30]}
+                    'accessibility': [a for a in report.get('accessibility') or [] if isinstance(a, dict)][:30],
+                    'measurements': ([m for m in report.get('measurements') or [] if isinstance(m, dict)]
+                                     or measured(runner_rows))[:60]}
         except (OSError, RuntimeError, ValueError) as exc:
             return unavailable(f'Visual capture failed: {exc}')
         finally:
@@ -266,6 +300,12 @@ class UXCaptureStep(Step):
             except (OSError, RuntimeError):
                 pass
             shutil.rmtree(scratch, ignore_errors=True)
+
+
+def measured(rows: dict) -> list[dict]:
+    """Evaluate values from the runner's results.json, for when the agent's report has none."""
+    return [{'name': f'{name} evaluate {index}', 'value': value}
+            for name, row in rows.items() for index, value in enumerate(row.get('values') or [], 1)]
 
 
 def capture_summary(variables) -> str:
@@ -280,6 +320,12 @@ def capture_summary(variables) -> str:
         theme = f", {shot['theme']} theme" if shot.get('theme') else ''
         lines.append(f"- {shot['file']}: {shot.get('screen') or 'screen'}, {shot.get('state') or 'default'}, "
                      f"{shot.get('viewport') or str(shot['width']) + 'px'}{theme}")
+    if capture.get('measurements'):
+        lines.append('Measured in the app:')
+        lines += [f"- {m.get('name', '?')}: {str(m.get('value', ''))[:300]}" for m in capture['measurements']]
+    if capture.get('problems'):
+        lines.append('Capture problems (what these screenshots do not show):')
+        lines += [f'- {p}' for p in capture['problems']]
     if capture.get('accessibility'):
         lines.append('Automated accessibility scan (axe):')
         lines += [f"- {a.get('impact', '?')} {a.get('rule', '')}: {a.get('target', '')} {a.get('summary', '')}"

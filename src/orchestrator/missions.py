@@ -361,6 +361,7 @@ class MissionService:
             base = workspace['branch']
         if base:
             settings['base_branch'] = base
+        workflow = None
         if kind == 'workflow' and (settings.get('workflow') or settings.get('graph')):
             folder = next((by_id[dep]['detail'].get('design_folder') for dep in item['depends_on']
                            if by_id[dep]['detail'].get('design_folder')), None)
@@ -371,6 +372,9 @@ class MissionService:
                 workflow = self.orch.workflows.get(settings['workflow'])
             if folder and workflow is not None and workflow.design_input and not workflow.design_stage:
                 settings['variables'][DESIGN_FILE_VARIABLE] = folder
+        # Stale backend code or a lost login would fail this step hours later; refuse now instead.
+        from orchestrator.preflight import before_start
+        await before_start(self.orch, workflow, settings)
         # A fresh start after "Start over" needs its own key, or submit returns the replaced task.
         # A replanned step carries a run_key of its own.
         attempt = item['detail'].get('attempt', 0)

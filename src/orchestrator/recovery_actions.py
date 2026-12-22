@@ -12,8 +12,20 @@ from orchestrator.state.models import now
 from orchestrator.state.store import ThreadRecord
 from orchestrator.roles.loader import RoleConfig
 from orchestrator.workflows.merge_request import _run
+from orchestrator.workflows.capture import RECAPTURE_LIMIT, capture_upstream, request_recapture
 from orchestrator.workflows.graph import GraphNodeStep, blocked_fingerprint
 from orchestrator.workflows.steps import AssignStep, ReviewStep, StepResult, task_snapshot
+
+
+def evidence_blocked(step, ctx) -> bool:
+    """True when a graph step after a capture stopped as blocked on that capture's result."""
+    own = ((ctx.variables.get('_graph') or {}).get(getattr(step, 'step_id', '')) or {})
+    return isinstance(step, GraphNodeStep) and own.get('status') == 'blocked' and bool(capture_upstream(step, ctx.variables))
+
+
+def playwright_request(request) -> bool:
+    text = json.dumps(request or {}).lower()
+    return 'playwright' in text or 'chromium' in text
 
 
 def review_route(workflow):
@@ -218,6 +230,10 @@ async def recover_step(service, ctx, workflow, step, failure):
         # A usage limit is not a blocker an assistant can fix, and its turn would hit the same limit.
         # A person who chose to stop a blocked node has already decided.
         return failure
+    if failure.output.get('_setup_stop'):
+        # A failed environment check (screenshot capture can't run here) states its own fix.
+        # An assessment turn can't install or reconfigure anything, so the person gets it directly.
+        return failure
     if failure.output.get('ux_gate_failure') or ctx.variables.get('ux_gate_failure'):
         # This is an explicit planning/protocol boundary, never a repairable source defect.
         return failure
@@ -286,8 +302,12 @@ async def recover_step(service, ctx, workflow, step, failure):
                 if await task_snapshot(ctx, require_clean=False) != snapshot:
                     raise ValueError('Checkout is still changing after recovery assessment; stop other writers before retrying recovery')
                 kind = decision['decision']
-                if kind not in {'repair', 'review', 'retry', 'install', 'replan'}:
+                if kind not in {'repair', 'review', 'retry', 'install', 'replan', 'recapture'}:
                     break
+                if kind in {'retry', 'review'} and evidence_blocked(step, ctx):
+                    # The step already judged this capture and blocked on it; judging the same
+                    # screenshots again cannot change the answer. Retake them instead.
+                    kind = decision['decision'] = 'recapture'
                 if kind == 'replan':
                     gate = next((s for s in workflow.steps if s.__class__.__name__ == 'PlanApprovalStep'), None)
                     if not gate or 'plan' not in gate.targets:
@@ -315,13 +335,37 @@ async def recover_step(service, ctx, workflow, step, failure):
                 await ctx.store.write("UPDATE workflow_recoveries SET attempts=?,status='working',updated_at=? WHERE incident_id=?", (attempt, now(), incident))
                 report = ''
                 try:
-                    if kind == 'install':
+                    if kind == 'install' and playwright_request(decision.get('install_request')):
+                        # The service owns the shared Playwright; an isolated agent install can't reach it.
+                        from orchestrator.workflows import playwright_tools
+                        from orchestrator.workflows.ux_evidence import data_dir
+                        module, reason = await playwright_tools.prepare(data_dir(ctx))
+                        if module is None:
+                            raise ValueError(reason)
+                        report = 'Shared Playwright is ready at ' + str(module)
+                        decision['decision'] = 'recapture' if capture_upstream(step, ctx.variables) else 'retry'
+                    elif kind == 'install':
                         ready, report = await service.install_capability(incident, decision.get('install_request'), attempt)
                         if not ready:
                             raise ValueError(report)
                         ctx.variables['_recovery_capabilities'] = report
                         service.activate_capabilities(report)
                         decision['decision'] = 'retry'
+                    elif kind == 'recapture':
+                        captures = capture_upstream(step, ctx.variables)
+                        if not captures:
+                            raise ValueError('This step has no capture step before it to run again')
+                        named = (((ctx.variables.get('_graph') or {}).get(step.step_id) or {}).get('next') or '').strip()
+                        target, capture = next(((nid, c) for nid, c in captures if nid == named), captures[0])
+                        update = request_recapture(ctx.variables, step.step_id, target,
+                                                   decision['summary'] + '\n' + decision['next_action'],
+                                                   capture.get('commit'), extra=1)
+                        if update is None:
+                            raise ValueError(f'Capture already ran {RECAPTURE_LIMIT + 1} times on this commit without '
+                                             'usable screenshots. Check the capture problems in its result, take the '
+                                             'missing screenshots yourself or fix the capture setup, then Continue.')
+                        report = f'Capture {target} runs again on the same commit'
+                        result = StepResult(True, output=update, next_step=target)
                     elif kind == 'repair':
                         report, commit, stopped = await source_repair(service, ctx, decision, incident, attempt, snapshot)
                         decision['repair_commit'] = commit

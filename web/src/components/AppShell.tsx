@@ -8,6 +8,7 @@ import { FeedbackWidget } from './FeedbackWidget';
 import { UsageWidget } from './UsageWidget';
 import { ShellMenu } from './ShellMenu';
 import { RepositorySidebar } from './RepositorySidebar';
+import { StaleBackendNotice } from './StaleBackendNotice';
 import { Button } from './ui/Button';
 import { TerminalPanel, TerminalToggle } from '../terminal/TerminalPanel';
 import { useTerminalTabs } from '../terminal/terminalTabs';
@@ -39,7 +40,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <ShellMenu />
           <TerminalToggle /><AssistantToggle />
         </div>
-        <main id="page-content" className="repository-content" tabIndex={-1}>{children}</main>
+        <main id="page-content" className="repository-content" tabIndex={-1}><StaleBackendNotice />{children}</main>
       </div>
       <TerminalPanel />
     </Sheet>

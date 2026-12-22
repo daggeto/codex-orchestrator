@@ -96,6 +96,8 @@ class Orchestrator:
 
     async def start(self, restore: bool = True) -> None:
         """Initialize store, audit log, load roles, skills, optionally restore agents."""
+        from orchestrator import preflight
+        preflight.record_start()
         await self.store.init()
         await self.store.register_project(str(self.config.effective_project_dir.resolve()))
 
@@ -131,14 +133,36 @@ class Orchestrator:
         """Graceful shutdown."""
         self._running = False
         self._shutdown_event.set()
-        await self.recovery.stop()
-        await self.tasks.shutdown()
-        await self.registry.shutdown()
-        await self.attachments.stop()
+        # The restart script waits 30 seconds for the process to exit. A phase that hangs (a
+        # cancelled job awaiting something that never ends) once kept the process alive with its
+        # port closed, so each phase is bounded and a stuck one is logged with its stack.
+        deadline = asyncio.get_running_loop().time() + 25
+        for name, phase in (("recovery", self.recovery.stop), ("tasks", self.tasks.shutdown),
+                            ("agents", self.registry.shutdown), ("attachments", self.attachments.stop)):
+            await self._bounded_phase(name, phase(), deadline)
         # Don't auto-cleanup worktrees — they have uncommitted work
         # User should explicitly merge or abandon via CLI/API
         await self.store.close()
         logger.info("Orchestrator stopped")
+
+    @staticmethod
+    async def _bounded_phase(name: str, work, deadline: float) -> None:
+        task = asyncio.ensure_future(work)
+        remaining = max(1.0, deadline - asyncio.get_running_loop().time())
+        done, _ = await asyncio.wait({task}, timeout=remaining)
+        if done:
+            if not task.cancelled() and task.exception():
+                logger.error("Shutdown: %s failed", name, exc_info=task.exception())
+            return
+        import io
+        stack = io.StringIO()
+        task.print_stack(file=stack)
+        for other in asyncio.all_tasks():
+            if other is not task and other is not asyncio.current_task() and not other.done():
+                other.print_stack(limit=8, file=stack)
+        logger.error("Shutdown: %s did not finish in %.0f seconds; continuing. Stacks:\n%s",
+                     name, remaining, stack.getvalue()[-12000:])
+        task.cancel()
 
     def _load_roles(self):
         # Load from configured roles dir

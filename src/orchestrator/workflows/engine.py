@@ -561,6 +561,10 @@ class WorkflowEngine:
                                 logger.exception('Could not persist recovery diagnosis for %s', step.step_id)
                 record = await self._store.get_workflow_run(rid) or record
                 step_results.append((step.step_id, result))
+                # Bounded evidence loops (a review sending capture back) don't spend the step budget.
+                if result.output.pop("_budget_exempt", False) and result.success:
+                    iterations -= 1
+                ctx.variables.pop("_budget_exempt", None)
                 ctx.variables.update(result.output)
                 recovery = getattr(ctx.registry, 'workflow_recovery', None)
                 if recovery:

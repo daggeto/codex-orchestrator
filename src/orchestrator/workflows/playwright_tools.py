@@ -207,18 +207,58 @@ async function startServer(config) {
           await page.waitForTimeout(1000);
         }
       }
+      // Data the page loads after 'load' (an API call, a decoded file) must be there before the shot.
+      await page.waitForLoadState('networkidle', { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(shot.settle_ms ?? 800);
+      // Values returned by evaluate steps come back with the shot, so measurements reach the report.
+      const values = [];
       for (const step of shot.steps || []) {
         if (step.click) await page.click(step.click, { timeout: 10000 });
+        else if (step.focus) await page.focus(step.focus, { timeout: 10000 });
         else if (step.fill) await page.fill(step.fill[0], String(step.fill[1]), { timeout: 10000 });
         else if (step.press) await page.keyboard.press(step.press);
         else if (step.wait_for) await page.waitForSelector(step.wait_for, { timeout: 15000 });
         else if (step.wait) await page.waitForTimeout(Math.min(Number(step.wait) || 0, 10000));
-        else if (step.evaluate) await page.evaluate(step.evaluate);
+        else if (step.wait_for_idle) await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+        else if (step.scroll_into_view) await page.locator(step.scroll_into_view).first().scrollIntoViewIfNeeded({ timeout: 10000 });
+        else if (step.drag) {
+          // A mouse drag from the centre of one element to the centre of another (or the same one).
+          const [from, to] = Array.isArray(step.drag) ? step.drag : [step.drag, step.drag];
+          const a = await page.locator(from).first().boundingBox(), b = await page.locator(to).first().boundingBox();
+          if (!a || !b) throw new Error('drag target not visible: ' + (a ? to : from));
+          const startX = a.x + Math.min(20, a.width / 4), endX = to === from ? b.x + b.width * 0.75 : b.x + b.width / 2;
+          await page.mouse.move(startX, a.y + a.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(endX, b.y + b.height / 2, { steps: 12 });
+          await page.mouse.up();
+        }
+        else if (step.evaluate) {
+          const value = await page.evaluate(step.evaluate);
+          if (value !== undefined) values.push(JSON.stringify(value).slice(0, 4000));
+        }
         else throw new Error('unknown step ' + JSON.stringify(step));
       }
-      await page.screenshot({ path: path.join(outDir, file), fullPage: shot.full_page !== false });
-      results.push({ file, ok: true, console_errors: errors, ...(blocked.length ? { blocked_writes: blocked } : {}) });
+      // "selector" screenshots one element. Playwright scrolls inner scroll boxes to it, which a
+      // full-page shot never does. "expect" lists elements that must be wholly visible in the shot.
+      const target = shot.selector ? page.locator(shot.selector).first() : null;
+      if (target) await target.scrollIntoViewIfNeeded({ timeout: 10000 });
+      const clipped = await page.evaluate(sels => sels.filter(sel => {
+        const el = document.querySelector(sel);
+        if (!el) return true;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) return true;
+        for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+          const s = getComputedStyle(p);
+          if (!/(auto|scroll|hidden|clip)/.test(s.overflowX + s.overflowY)) continue;
+          const b = p.getBoundingClientRect();
+          if (r.top < b.top - 1 || r.bottom > b.bottom + 1 || r.left < b.left - 1 || r.right > b.right + 1) return true;
+        }
+        return false;
+      }), [].concat(shot.expect || []));
+      if (target) await target.screenshot({ path: path.join(outDir, file) });
+      else await page.screenshot({ path: path.join(outDir, file), fullPage: shot.full_page !== false });
+      results.push({ file, ok: true, console_errors: errors, ...(values.length ? { values } : {}),
+                     ...(clipped.length ? { clipped } : {}), ...(blocked.length ? { blocked_writes: blocked } : {}) });
     } catch (e) {
       results.push({ file, ok: false, error: first(e), console_errors: errors, ...(blocked.length ? { blocked_writes: blocked } : {}) });
     }
@@ -226,6 +266,9 @@ async function startServer(config) {
   }
   await browser.close();
   stopServer();
+  // The orchestrator reads this file itself, so values and cut-off checks reach the reviewer
+  // even when the agent's report leaves them out.
+  try { fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(results)); } catch {}
   const failed = results.some(r => !r.ok);
   console.log(JSON.stringify({ results, ...(failed && spec.server ? { server_log: logTail() } : {}) }, null, 1));
   process.exit(results.length && results.every(r => r.ok) ? 0 : 1);

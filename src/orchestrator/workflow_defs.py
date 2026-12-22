@@ -413,7 +413,7 @@ class WorkflowDefService:
                 continue
             graph.name = row["name"]
             try:
-                self.orch.workflows[row["name"]] = compile_graph(graph, self.orch.roles, reserved,
+                self.orch.workflows[row["name"]] = compile_graph(graph, self.orch.roles, reserved, capture_check=True,
                                                                  preamble=_preamble(row["name"]))
                 self._compiled.add(row["name"])
             except GraphError as exc:

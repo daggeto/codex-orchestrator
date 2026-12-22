@@ -828,6 +828,9 @@ class GraphNodeStep(Step):
                            'Never cite earlier turns or passes as retry evidence. Include command, cwd, '
                            'permission request and retry outcome with tool item IDs. Honor repository restrictions '
                            'and approval denials; never change sandbox configuration yourself.')
+        from orchestrator.workflows.capture import RECAPTURE_HINT, _captures
+        for nid, _ in _captures(self.upstream, results):
+            assignment += RECAPTURE_HINT.format(node=nid)
         if self.caller:
             assignment += "\n\nYou are advising another agent. Do not edit files; return status done with your advice in summary and outputs."
         declared = self.node.get("outputs") or []
@@ -966,6 +969,9 @@ class GraphNodeStep(Step):
             output['qa_permission_stop'] = qa_stop
             return StepResult(False, output=output, error=qa_stop['reason'] + ' ' + qa_stop['action'])
         if envelope.status == "blocked":
+            handled = self._recapture(ctx, envelope, output, results)
+            if handled:
+                return handled
             handled = await self._blocked(ctx, envelope, output, (data.get("artifacts") or {}).get("commit"))
             if handled:
                 return handled
@@ -983,6 +989,25 @@ class GraphNodeStep(Step):
         if envelope.status in SUCCESS:
             return StepResult(True, output=output, next_step="__end__")
         return StepResult(False, output=output, error=f"{self.node.get('label') or self.step_id} {envelope.status}: {envelope.summary}")
+
+    def _recapture(self, ctx, envelope, output: dict, results: dict) -> StepResult | None:
+        """Send a reviewer's blocked result back to the capture it names in ``next``.
+
+        A reviewer blocked on bad screenshots cannot be helped by the implementer, so the
+        capture runs again with the reviewer's reason, at most RECAPTURE_LIMIT times per
+        commit. None means route as usual."""
+        from orchestrator.workflows.capture import _captures, request_recapture
+        target = (envelope.next or "").strip()
+        captures = dict(_captures(self.upstream, results))
+        if target not in captures:
+            return None
+        details = "\n".join(f"- {_finding_text(f)}" for f in envelope.findings if f)
+        update = request_recapture(ctx.variables, self.step_id, target, (envelope.summary + "\n" + details).strip(),
+                                   captures[target].get("commit"))
+        if update is None:
+            return None
+        output.update(update)
+        return StepResult(True, output=output, next_step=target)
 
     async def _blocked(self, ctx, envelope, output: dict, head: str | None) -> StepResult | None:
         """Handle a blocked result before normal routing. None means route as usual.
@@ -1362,8 +1387,11 @@ class GraphNodeStep(Step):
 
 
 def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] = frozenset(),
-                  preamble: list[Step] | None = None) -> Workflow:
-    """``preamble`` steps run first, before the worktree is prepared (for example, feedback guards)."""
+                  preamble: list[Step] | None = None, capture_check: bool = False) -> Workflow:
+    """``preamble`` steps run first, before the worktree is prepared (for example, feedback guards).
+
+    ``capture_check`` adds a step after worktree preparation that proves screenshot capture works
+    in the repository before any agent node runs, when the graph has a capture node."""
     errors = validate_graph(graph, profiles, reserved)
     if errors:
         raise GraphError(errors)
@@ -1413,6 +1441,10 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
     if graph.prepare_worktree:
         from orchestrator.workflows.merge_request import PrepareWorktreeStep
         steps.append(PrepareWorktreeStep(step_id="prepare-worktree", name="Prepare Task Worktree"))
+        capture = next((n for n in graph.nodes if n.kind == "capture"), None)
+        if capture_check and capture and not graph.node("capture-check"):
+            from orchestrator.workflows.capture import CAPTURE_PROFILE, CaptureCheckStep
+            steps.append(CaptureCheckStep(capture.profile or CAPTURE_PROFILE))
     steps += [build(graph.node(nid)) for nid in order]
     from orchestrator.design_files import DESIGN_FILE_VARIABLE, NO_DESIGN_FILE, references_design_file
     design_roles = sorted({n.profile for n in graph.nodes if n.profile and references_design_file([n.instructions])})

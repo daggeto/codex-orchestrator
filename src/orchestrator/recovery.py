@@ -596,8 +596,12 @@ class WorkflowRecovery:
                 step_ids = await self.restart_step_ids(ctx)
                 response = await agent.send_message(thread.thread_id, AgentInput(
                     'Inspect relevant current source and assess this blocker. Return only JSON with decision '
-                    + ('(retry, review, repair, install, replan, or input), summary, and next_action. '
+                    + ('(retry, review, recapture, repair, install, replan, or input), summary, and next_action. '
                        'Choose review when existing committed work only needs fresh reviewer approval; do not request unnecessary source edits. '
+                       'Choose recapture when a step after a capture step stopped because the screenshots or measurements are '
+                       'missing, wrong or incomplete: the capture runs again on the same commit with your summary and next_action '
+                       'as instructions. Never choose retry or review for that: they judge the same screenshots again. '
+                       'The service installs the shared Playwright and Chromium itself; for those, choose recapture, not install. '
                        'For repair include repair_paths: explicit repository-relative files; service code requires a clean selected checkout and fresh reviewer approval. '
                        'For install include install_request: {name, source, reason}; installation is isolated and consumes this incident budget. '
                        'Retry is only for an operation with read-only or explicitly retry-safe semantics. '
@@ -616,7 +620,7 @@ class WorkflowRecovery:
                 if not response.ok:
                     raise ValueError(response.error or 'Assistant turn failed')
                 candidate = json.loads(response.full_text)
-                allowed = {'repair', 'review', 'retry', 'install', 'replan', 'input'} if allow_repair else {'continue', 'replan', 'input'}
+                allowed = {'repair', 'review', 'retry', 'recapture', 'install', 'replan', 'input'} if allow_repair else {'continue', 'replan', 'input'}
                 if (not isinstance(candidate, dict) or candidate.get('decision') not in allowed or
                     not all(isinstance(candidate.get(k), str) and candidate[k].strip() for k in ('summary', 'next_action'))):
                     raise ValueError('Assistant returned an invalid decision')

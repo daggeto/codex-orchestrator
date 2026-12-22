@@ -172,6 +172,7 @@ def _error(msg: str, status: int = 400) -> web.Response:
 # ── Health ──────────────────────────────────────────────────────────────
 
 async def health(request: web.Request) -> web.Response:
+    from orchestrator import preflight
     orch: Orchestrator = request.app["orch"]
     agents = orch.registry.get_running_agents()
     return _json({
@@ -179,6 +180,7 @@ async def health(request: web.Request) -> web.Response:
         "agents_running": len(agents),
         "roles_loaded": len(orch.roles),
         "workflows_available": len(orch.workflows),
+        "code": preflight.code_status(),
     })
 
 

@@ -73,6 +73,13 @@ def _team_rule(graph: dict[str, Any], profiles: dict[str, Any], path: str, probl
                                          if isinstance(e, dict)):
             _problem(problems, f"{where}", "a capture node must hand its screenshots to the review "
                                            "or human node that judges them")
+        if kind == "capture":
+            # The first round with real screenshots finds layout problems; two rounds stopped a task for the developer.
+            for j, edge in enumerate(graph.get("edges") or []):
+                rounds = edge.get("max_rounds") if isinstance(edge, dict) and edge.get("relation") == "review" else None
+                if isinstance(rounds, int) and rounds < 3:
+                    _problem(problems, f"{path}.edges[{j}].max_rounds",
+                             "a workflow with screenshot review needs at least 3 review rounds")
         profile = profiles.get(node.get("profile")) if kind in ("agent", "capture") else None
         if profile is None:
             continue
@@ -123,7 +130,7 @@ def register_temp(orch, graph_data: Any, temp_profiles: Any = None):
         raise ValueError("Temporary workflow: " + "; ".join(f"{e['path']}: {e['message']}" for e in errors))
     reserved = set(orch.workflows) - {name}
     try:
-        workflow = compile_graph(graph, known_profiles(orch, profiles), reserved)
+        workflow = compile_graph(graph, known_profiles(orch, profiles), reserved, capture_check=True)
     except GraphError as exc:
         raise ValueError("Temporary workflow: " + "; ".join(f"{e['path']}: {e['message']}" for e in exc.errors)) from None
     workflow.internal = True

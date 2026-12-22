@@ -114,6 +114,24 @@ and the model and effort each uses.
   and right edges match the ruler", "the timing row is 44px tall with 32px icon buttons"), not "matches the design".
 - The reviewer of design work compares the named screens' CSS values with the changed CSS and markup, not only
   copy and states. Without screenshots it reports every size, spacing or layout difference it finds in source.
+- Capture runs the app in a throwaway checkout inside the agent sandbox, never against the developer's own data.
+  Before a task with a capture node starts, Orch checks once that the app starts there and lists the data it
+  shows (a mock or demo mode). So in capture instructions:
+  - Name screens and states by route and action, and only data that exists in that mode (read the repository's
+    mock or demo data yourself). Never name a record that only exists in the developer's library; when the item
+    needs one, say "the demo song" and put the real-data check in a human step or acceptance.
+  - Never use design class names as selectors or measurement targets: the app's classes differ (CSS modules rename
+    them). Tell the implementer to add a data-testid to every element a done check measures (the lane, its label,
+    the chip, the editor's left column) and list those test ids in the capture instructions.
+  - Content inside a scrolling panel (a lane list, a timeline) needs an element screenshot of that element, not a
+    full-page shot; say which element.
+- A visual item's review needs 3 or more rounds (max_rounds 3): the first round with real screenshots usually
+  finds layout problems the source review missed. Two rounds paused a real task for the developer.
+- Every done check must be decidable by an agent from screenshots, measurements or source. "Drops to a plausible
+  number" is not: give the number or range, or make it a human step. A count that went from 88 to 0 under the
+  item's own rule stopped a review because nobody could say whether 0 was plausible.
+- Never put "restart the Orch backend first" or similar setup in prose. Orch refuses to start an item while the
+  backend runs older code or an agent login is missing, and says why on the item.
 - Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
   (implementing, running checks) must be a codex profile. A read-only profile (planning, reviewing, advising)
   must be a claude profile. The profile list marks which profiles follow the rule.

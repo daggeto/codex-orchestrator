@@ -24,11 +24,13 @@ it, and ``adopt`` uses it once on stored copies of those graphs.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+import time
 from pathlib import Path
 from typing import Any
 
-from orchestrator.workflows.steps import StepResult
+from orchestrator.workflows.steps import Step, StepResult
 
 CAPTURE_STATUSES = ["done", "blocked"]
 CAPTURE_LIMIT = 12
@@ -55,11 +57,21 @@ GRAPH_CAPTURE_MESSAGE = (
     'the same pages.\n'
     '4. When What to capture names design screens (static HTML files under a design/<slug>/screens/ '
     'folder), open each one directly as a file:// URL without starting anything, at the same width '
-    'and theme as its app screenshot, and save it as design-<screen>-<state>-<width>-<theme>.png so '
+    'and theme as its app screenshot, and save it as design-<design file name without .html>-<width>-<theme>.png so '
     'the reviewer can compare the two side by side.\n'
     '5. Save at most {capture_limit} PNG files in {capture_dir}, named '
     '<screen>-<state>-<width>-<theme>.png.\n'
-    '6. Stop every process you started before you finish.\n'
+    'When a named song, record or data set is not available, capture the same screens and states '
+    'with the closest available data and say what differs in reason. Never return without running '
+    'the capture runner.\n'
+    'Take click, focus and wait_for selectors from the app\'s own source ([data-testid] first, then roles, '
+    'aria-labels, text and other data attributes), never from the design HTML: design class names usually do not exist in the app, '
+    'and CSS modules rename classes (use [class*="name"] for those). When unsure, add a shot whose '
+    'evaluate step returns a short outline of the DOM, and write the selectors from that.\n'
+    '6. When What to capture asks for measured values, take each with an evaluate step and report it '
+    'in measurements. Before you finish, check the runner output: shots of different states must '
+    'differ, and every state, design screen and measurement asked for must be there.\n'
+    '7. Stop every process you started before you finish.\n'
     'Do not edit or commit tracked files, run tests, typecheck or lint, or push. Spend little '
     'effort on setup, but judge the app as not starting only after the capture runner failed to '
     'reach it, and then report unavailable with the exact command, the runner error and the end '
@@ -67,7 +79,8 @@ GRAPH_CAPTURE_MESSAGE = (
     'Return status playwright_missing only when no Playwright loads at all.\n'
     'Return ONLY JSON: status (captured, unavailable or playwright_missing), reason, url, '
     'screenshots (array of {{file, screen, state, viewport, theme}}), accessibility (array of '
-    '{{rule, impact, target, summary}}, empty when not run), commands (array of commands run).'
+    '{{rule, impact, target, summary}}, empty when not run), measurements (array of {{name, value}}, '
+    'empty when none were asked for), commands (array of commands run).'
 )
 START_APP = (
     'Find how to run the UI locally from repository instructions and command definitions (use '
@@ -219,6 +232,68 @@ async def main_servers(root: str | None) -> tuple[Path | None, list[dict]]:
     return main, sorted(servers, key=lambda s: s["port"])
 
 
+DESIGN_SCREEN = re.compile(r"design/[\w.-]+/screens/([\w.-]+)\.html")
+MEASURE_WORDS = re.compile(r"\b(measure|measured|measurements?|bounding box(es)?)\b", re.I)
+RECAPTURE_LIMIT = 2
+# Told to every agent node that receives a capture, so bad screenshots go back to capture.
+RECAPTURE_HINT = (
+    '\n\nIf the screenshots from {node} are missing, show the wrong state, or lack a design '
+    'reference or measurement you need, and the code itself needs no change, return status blocked '
+    'with "next": "{node}" in the result block and say exactly what to retake. That capture then runs '
+    'again on the same commit; the implementer is not involved.'
+)
+
+
+def request_recapture(variables: dict, source: str, target: str, reason: str, commit: str | None,
+                      *, extra: int = 0) -> dict | None:
+    """Variable updates that send the run back to capture node ``target``, or None past the limit.
+
+    Counted per capture node and commit. Recovery passes extra=1 so it gets one try of its own
+    after the graph's loops are spent. Recapture steps don't use the run's step budget."""
+    key = f"{target}:{commit or ''}"
+    counts = dict(variables.get("_recaptures") or {})
+    if counts.get(key, 0) >= RECAPTURE_LIMIT + extra:
+        return None
+    counts[key] = counts.get(key, 0) + 1
+    return {"_recaptures": counts, "_budget_exempt": True,
+            "_recapture": {**(variables.get("_recapture") or {}), target: {"from": source, "reason": reason}}}
+
+
+def capture_upstream(step, variables: dict) -> list[tuple[str, dict]]:
+    """Capture nodes that feed a graph step, with their latest capture result."""
+    return list(_captures(getattr(step, "upstream", None) or [], variables.get("_graph") or {}))
+
+
+def problems(capture: dict, focus: str) -> list[str]:
+    """What a captured result is missing compared with what the node asked for."""
+    if capture.get("status") != "captured":
+        return []
+    found = []
+    shots = capture.get("screenshots") or []
+    seen: dict[bytes, str] = {}
+    for shot in shots:
+        try:
+            data = Path(shot["path"]).read_bytes()
+        except OSError:
+            continue
+        if data in seen and str(shot["file"]).startswith("design-") == seen[data].startswith("design-"):
+            found.append(f"{shot['file']} is byte-identical to {seen[data]}, so its state was not reached "
+                         "(focus the component before pressing keys and wait_for the new state).")
+        seen.setdefault(data, str(shot["file"]))
+        if shot.get("clipped"):
+            found.append(f"{shot['file']} cuts off {', '.join(shot['clipped'])} (a scroll box hides part of it): "
+                         "take that shot with \"selector\" set to the element so the runner scrolls to it.")
+    files =" ".join(str(shot.get("file") or "") for shot in shots)
+    missing = sorted({name for name in DESIGN_SCREEN.findall(focus) if f"design-{name}" not in files})
+    if missing:
+        found.append("No design reference screenshot for " + ", ".join(missing)
+                     + " (save each as design-<design file name without .html>-<width>-<theme>.png).")
+    if MEASURE_WORDS.search(focus) and not capture.get("measurements"):
+        found.append("The requested measured values are missing (take them with evaluate steps and report "
+                     "them in measurements).")
+    return found
+
+
 def _design_only(capture: dict) -> bool:
     shots = capture.get("screenshots") or []
     return bool(shots) and all(str(shot.get("file") or "").startswith("design-") for shot in shots)
@@ -233,13 +308,32 @@ def _summary(capture: dict) -> str:
     return capture_summary({"ux_capture": capture})
 
 
+async def _capture_turn(ctx, step_id: str, name: str, role: str, root: str | None, files: list[str] | None,
+                        focus: str, module: Path) -> dict:
+    """One QA capture turn in a throwaway checkout of the task commit, with the shared Playwright."""
+    from orchestrator.workflows.ux_evidence import UXCaptureStep, _free_port
+    url = await instance_url(ctx, root)
+    main, servers = (None, []) if url else await main_servers(root)
+    if servers:
+        listed = "\n".join(f"- {s['url']} ({s['command']}, started in {s['folder']}/)" for s in servers)
+        start = LIVE_BACKEND.format(main=main, servers=listed, capture_port=_free_port())
+    else:
+        start = START_APP.format(capture_port=_free_port())
+    return await UXCaptureStep(step_id, name=name, message=GRAPH_CAPTURE_MESSAGE, limit=CAPTURE_LIMIT, role=role).capture(
+        ctx, capture_files="\n".join(f"- {item}" for item in files) if files else "(unknown)",
+        capture_focus=focus, capture_target=(RUNNING_INSTANCE.format(url=url) if url else "") + start,
+        capture_limit=CAPTURE_LIMIT, capture_playwright=SHARED_PLAYWRIGHT.format(module=str(module)),
+        browser_module=module, read_only=bool(servers))
+
+
 async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
     from orchestrator.workflows.graph import render_template
     from orchestrator.workflows import playwright_tools
-    from orchestrator.workflows.ux_evidence import UXCaptureStep, _free_port, data_dir
+    from orchestrator.workflows.ux_evidence import data_dir
     v = ctx.variables
     root = v.get("task_worktree") or v.get("cwd")
     missing = dict(v.get("_capture_missing") or {})
+    request = (v.get("_recapture") or {}).get(step.step_id)
     files = await changed_ui_files(root, v.get("task_baseline"))
     if files == []:
         capture = {"status": "skipped", "reason": "the change touches no UI files.", "screenshots": [], "accessibility": []}
@@ -254,21 +348,33 @@ async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
             capture = {"status": "playwright_missing", "reason": shared[1], "screenshots": [], "accessibility": []}
     else:
         module = playwright_tools.module_path(data_dir(ctx))
-        url = await instance_url(ctx, root)
-        main, servers = (None, []) if url else await main_servers(root)
-        if servers:
-            listed = "\n".join(f"- {s['url']} ({s['command']}, started in {s['folder']}/)" for s in servers)
-            start = LIVE_BACKEND.format(main=main, servers=listed, capture_port=_free_port())
-        else:
-            start = START_APP.format(capture_port=_free_port())
-        capture = await UXCaptureStep(
-            step.step_id, name=step.name, message=GRAPH_CAPTURE_MESSAGE, limit=CAPTURE_LIMIT,
-            role=step.role or CAPTURE_PROFILE,
-        ).capture(ctx, capture_files="\n".join(f"- {name}" for name in files) if files else "(unknown)",
-                  capture_focus=render_template(step.node.get("instructions") or DEFAULT_FOCUS, v, results),
-                  capture_target=(RUNNING_INSTANCE.format(url=url) if url else "") + start,
-                  capture_limit=CAPTURE_LIMIT, capture_playwright=SHARED_PLAYWRIGHT.format(module=str(module)),
-                  browser_module=module, read_only=bool(servers))
+        focus = render_template(step.node.get("instructions") or DEFAULT_FOCUS, v, results)
+        known = (v.get("capture_check") or {}).get("data")
+        if known:
+            focus += "\n\nThe capture check before this task found this data in the app:\n" + str(known)
+        if request:
+            focus += ("\n\nThe reviewer rejected the previous screenshots and asked for this capture again:\n"
+                      + request["reason"])
+        attempt_focus, best = focus, None
+        # One automatic retry when the result visibly misses what was asked for.
+        for attempt in range(2):
+            capture = await _capture_turn(ctx, step.step_id, step.name, step.role or CAPTURE_PROFILE, root,
+                                          files, attempt_focus, module)
+            if best and capture["status"] != "captured":
+                # A failed retry never replaces screenshots the first attempt did take.
+                capture = best
+                break
+            found = problems(capture, focus)
+            if capture["status"] == "unavailable" and capture.get("reason"):
+                # The app may have started and only the steps failed; one corrected try is cheap.
+                found = ["The previous attempt returned no usable result: " + str(capture["reason"])]
+            if not found or capture["status"] == "playwright_missing":
+                break
+            capture["problems"] = found
+            if capture["status"] == "captured":
+                best = capture
+            attempt_focus = (focus + "\n\nA previous attempt at this capture was incomplete. Fix these:\n"
+                             + "\n".join(f"- {item}" for item in found))
         if capture["status"] not in {"captured", "playwright_missing"}:
             capture["status"] = "unavailable"
         elif capture["status"] == "captured" and _design_only(capture):
@@ -284,10 +390,90 @@ async def run_capture_node(step, ctx, results: dict[str, Any]) -> StepResult:
                              "next": None, "legacy": False}
     visits = dict(v.get("_graph_visits") or {})
     visits[step.step_id] = visits.get(step.step_id, 0) + 1
-    output = {"_graph": results, "_graph_visits": visits, "_capture_missing": missing,
+    pending = {k: r for k, r in (v.get("_recapture") or {}).items() if k != step.step_id}
+    output = {"_graph": results, "_graph_visits": visits, "_capture_missing": missing, "_recapture": pending,
               f"{step.step_id}_summary": summary}
+    if request:
+        output["_budget_exempt"] = True  # bounded by RECAPTURE_LIMIT, not by the step budget
     # A missing Playwright is reported, not fatal: the run continues and reviewers judge from source.
     return StepResult(True, output=output, next_step=step.table.get(status) or step.table.get("done") or "__end__")
+
+
+CHECK_STEP = "capture-check"
+CHECK_FILE = "capture-check.json"
+CHECK_DAYS = 7
+CHECK_FOCUS = (
+    'This is a short check, before the task starts, that screenshots work in this repository. Start the '
+    'app as described below and capture one screenshot of its start page, 1280px wide, light theme. In '
+    'reason, list the data the app shows in this mode with the URL to open each (for example song, record '
+    'or account names), so later captures in this task can name data that exists. Nothing in the app '
+    'changed yet; do not judge the design.'
+)
+
+
+def _check_key(root: str | None) -> str:
+    """Repository and backend code version: a check that passed for both is reused."""
+    from orchestrator.preflight import code_fingerprint
+    common = Path(root or ".").resolve()
+    code = code_fingerprint() or {}
+    return f"{common}|{code.get('head', '')}|{code.get('edits', '')}"
+
+
+def _check_cache(folder: Path) -> dict:
+    try:
+        return json.loads((folder / CHECK_FILE).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+class CaptureCheckStep(Step):
+    """Prove that capture works in this repository before any agent spends time on the task.
+
+    Runs one short capture turn in the real agent sandbox, the way the task's capture node will.
+    A pass is remembered per repository and backend code version for CHECK_DAYS days. A failure
+    stops the run at once with the reason, instead of after implementation and review."""
+
+    def __init__(self, role: str = CAPTURE_PROFILE):
+        super().__init__(CHECK_STEP, name="Check screenshot capture")
+        self.role = role
+
+    async def execute(self, ctx) -> StepResult:
+        from orchestrator.workflows import playwright_tools
+        from orchestrator.workflows.merge_request import _run
+        from orchestrator.workflows.ux_evidence import data_dir
+        root = ctx.variables.get("task_worktree") or ctx.variables.get("cwd")
+        try:
+            main = (await _run(root, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")).strip()
+        except (OSError, RuntimeError, TypeError):
+            main = root
+        key = _check_key(str(Path(main).parent) if main and main.endswith(".git") else main)
+        folder = data_dir(ctx) / "tools"
+        cache = _check_cache(folder)
+        saved = cache.get(key) or {}
+        if saved.get("at", 0) > time.time() - CHECK_DAYS * 86400:
+            return StepResult(True, output={"capture_check": saved})
+        module, why = await playwright_tools.prepare(data_dir(ctx))
+        if module is None:
+            return self._stop("The orchestrator could not prepare Playwright: " + why)
+        capture = await _capture_turn(ctx, self.step_id, self.name, self.role, root, None, CHECK_FOCUS, module)
+        if capture["status"] != "captured" or _design_only(capture):
+            return self._stop(str(capture.get("reason") or "The check took no screenshot."))
+        saved = {"at": time.time(), "url": capture.get("url"), "data": str(capture.get("reason") or "")[:2000],
+                 "screenshot": (capture.get("screenshots") or [{}])[0].get("path")}
+        cache = {k: v for k, v in cache.items() if v.get("at", 0) > time.time() - CHECK_DAYS * 86400}
+        cache[key] = saved
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / CHECK_FILE).write_text(json.dumps(cache, indent=1))
+        except OSError:
+            pass
+        return StepResult(True, output={"capture_check": saved})
+
+    def _stop(self, reason: str) -> StepResult:
+        return StepResult(False, output={"_setup_stop": True, "capture_check": {"error": reason}}, error=(
+            "Screenshot capture does not work in this repository, so the task stopped before any agent "
+            "work. " + reason + " Fix the cause (for example a mock or demo mode the app can start "
+            "in, or the dev server command), then Continue to check again."))
 
 
 def _captures(upstream: list[str], results: dict[str, Any]):
