@@ -83,7 +83,8 @@ class WorkflowContext:
         self._persist_revision = timestamp
         self._persist_generation = record.state.get('_operation_generation')
 
-    async def acquire_thread(self, agent, step_id, cwd=None, model=None, fresh=False):
+    async def acquire_thread(self, agent, step_id, cwd=None, model=None, fresh=False, thread_config=None):
+        # thread_config: backend config overrides for a newly started thread only (Codex).
         # Role identity survives replacement of a stopped backend process.
         key = f"{agent.role.name}:{agent.role.backend}:{step_id}"
         if fresh:
@@ -110,7 +111,10 @@ class WorkflowContext:
                 info = await agent.resume_thread(thread)
                 info.cwd = cwd
         elif not thread:
-            info = await agent.start_thread(cwd=cwd, model=model)
+            import inspect
+            accepts = 'config' in inspect.signature(agent.start_thread).parameters
+            extra = {'config': thread_config} if thread_config and accepts else {}
+            info = await agent.start_thread(cwd=cwd, model=model, **extra)
             thread = info.thread_id
             self._threads[key] = thread
         self._attached.add(key)
@@ -394,6 +398,8 @@ def continuation_checkpoint(workflow, record, rerun_scope=False, from_step=None)
         if chosen not in {step.step_id for step in restartable_steps(workflow)}:
             raise ValueError(f"Step {chosen} can't be restarted in workflow {workflow.name}")
         checkpoint['next_step'] = chosen
+        # A restart is a deliberate retry: forget "report once" memos so capture asks again.
+        checkpoint.get('variables', {}).pop('_capture_missing', None)
     step = checkpoint.get("next_step")
     if step != "__end__" and not workflow.get_step(step):
         raise ValueError(f"The saved step {checkpoint.get('next_step')} is unavailable in workflow {workflow.name}. Start a new task.")

@@ -506,9 +506,22 @@ or two widths. When the item builds from a design folder, QA also renders the
 matching design screens at the same widths, and the reviewer compares each pair and
 requests changes for material differences. The interviewer skips the check for
 trivial visual changes such as copy, an icon or one colour, and for backend work,
-and says why in the plan's rationale. When the repository has no Playwright, the
-orchestrator installs its own copy with Chromium once, in `tools/playwright` under
-the data folder, and QA uses that. The target repository is never changed. Only if
+and says why in the plan's rationale. The orchestrator installs its own copy of
+Playwright with Chromium once, in `tools/playwright` under the data folder, and QA
+always uses that, because QA works in a fresh checkout without `node_modules`. The
+task worktree's installed `node_modules` folders are cloned into that checkout, the
+capture thread may use local ports and has no desktop tools (MCP servers, plugins,
+computer use), and Chromium runs outside the agent sandbox, because it cannot start
+inside the Codex macOS sandbox. QA does not write Playwright code: it writes a JSON
+list of shots with the dev server command, and the orchestrator's capture runner
+starts the server, waits for it, takes the shots and stops it. QA prefers a mock or
+demo mode the repository documents, because it needs no backend. When there is none
+and the repository's
+main checkout already runs local servers (for example its API with your real data),
+QA starts only the task commit's UI and points it at that backend, so screens that
+need real records can render. The runner then blocks every non-GET request the page
+sends, so your live data is only read. Design screenshots alone don't count as a
+capture. The target repository is never changed. Only if
 that install fails does the node report the reason once, and the run continues.
 
 The built workflow lives only in that task's settings and stays out of workflow

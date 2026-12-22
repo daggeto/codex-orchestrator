@@ -1,16 +1,22 @@
 """Visual UX evidence for the advisory final report.
 
 QA captures screenshots and an accessibility scan from a disposable detached
-worktree, so the task checkout never gains untracked files. The UX designer
+worktree, so the task checkout never gains untracked files. That copy has no
+ignored files, so the installed dependencies of the task worktree (every
+``node_modules`` near its root) are cloned into it first, and QA can start the
+app without installing anything. The UX designer
 receives the images as native image inputs. Capture is best effort: when the
 app cannot run, the report proceeds from source and says so.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import shutil
 import socket
+import subprocess
+import sys
 import tempfile
 import uuid
 from pathlib import Path
@@ -18,6 +24,9 @@ from pathlib import Path
 from orchestrator.workflows.steps import ReviewStep, Step, StepResult
 
 MAX_SCREENSHOTS = 8
+DEPENDENCY_DIRS = ('node_modules',)
+DEPENDENCY_DEPTH = 2
+COPY_SECONDS = 300
 # Screenshots live under <data_dir>/ux-evidence/<run_id>/<capture id>/.
 EVIDENCE_DIR = 'ux-evidence'
 
@@ -26,6 +35,56 @@ def data_dir(ctx) -> Path:
     from orchestrator.config import DEFAULT_DATA_DIR
     orch = getattr(getattr(ctx.registry, 'task_service', None), 'orch', None)
     return orch.config.data_dir if orch else DEFAULT_DATA_DIR
+
+def dependency_folders(root) -> list[Path]:
+    """Installed dependency folders at the worktree root or up to two levels down, relative to it."""
+    base = Path(root)
+    found, level = [], [base]
+    for _ in range(DEPENDENCY_DEPTH + 1):
+        nxt = []
+        for folder in level:
+            try:
+                children = [c for c in folder.iterdir() if c.is_dir() and not c.is_symlink()]
+            except OSError:
+                continue
+            for child in children:
+                if child.name in DEPENDENCY_DIRS:
+                    found.append(child.relative_to(base))
+                elif not child.name.startswith('.'):
+                    nxt.append(child)
+        level = nxt
+    return found
+
+
+def _clone(source: Path, target: Path) -> None:
+    # Copy-on-write where the filesystem supports it, keeping symlinks such as node_modules/.bin.
+    flags = ['-cR'] if sys.platform == 'darwin' else ['-a', '--reflink=auto']
+    try:
+        subprocess.run(['cp', *flags, str(source), str(target)], check=True, timeout=COPY_SECONDS,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    except (OSError, subprocess.SubprocessError):
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(source, target, symlinks=True)
+
+
+async def seed_dependencies(root, checkout: Path) -> list[str]:
+    """Clone the task worktree's installed dependencies into the fresh capture checkout.
+
+    A detached ``git worktree add`` has no ignored files, so without this QA must reinstall
+    every package before the app can start. Returns the copied folders; failures are skipped
+    and QA may still install them itself."""
+    copied = []
+    for rel in dependency_folders(root):
+        target = checkout / rel
+        if target.exists() or not target.parent.is_dir():
+            continue
+        try:
+            await asyncio.to_thread(_clone, Path(root) / rel, target)
+            copied.append(str(rel))
+        except (OSError, shutil.Error):
+            shutil.rmtree(target, ignore_errors=True)
+    return copied
+
 
 CAPTURE_MESSAGE = (
     'Capture visual UX evidence for an advisory UX report. You work in a disposable '
@@ -96,11 +155,14 @@ class UXCaptureStep(Step):
             capture = {**capture, 'status': 'unavailable'}
         return StepResult(True, output={'ux_capture': capture}, next_step=self.next_step)
 
-    async def capture(self, ctx, **fields):
+    async def capture(self, ctx, browser_module=None, read_only=False, **fields):
         """Run the QA capture turn and return the ux_capture record.
 
         Status is captured, unavailable, or whatever other status the agent
-        reported (such as playwright_missing). ``fields`` fill extra message placeholders."""
+        reported (such as playwright_missing). ``fields`` fill extra message placeholders.
+        ``browser_module`` is the shared Playwright; with it, Chromium runs outside the agent
+        sandbox during the turn and QA connects to it. ``read_only`` makes the runner block
+        every non-GET request the page sends, for captures that use the developer's live backend."""
         from orchestrator.agents.base import AgentInput
         from orchestrator.attachments import AttachmentService
         from orchestrator.workflows.merge_request import _run
@@ -112,18 +174,58 @@ class UXCaptureStep(Step):
         agent = ctx.get_agent_for_role(self.role)
         if not agent or not root:
             return unavailable('No QA agent or checkout is available for visual capture.')
-        scratch = Path(tempfile.mkdtemp(prefix='orch-ux-capture-'))
+        # Real path: on macOS /var is a symlink to /private/var, and QA stopped when the
+        # checkout it saw differed from the paths in its instructions.
+        scratch = Path(tempfile.mkdtemp(prefix='orch-ux-capture-')).resolve()
         checkout = scratch / 'checkout'
         shots = checkout / '.orch-ux-evidence'
         try:
             await _run(root, 'git', 'worktree', 'add', '--detach', str(checkout), 'HEAD')
             shots.mkdir()
+            copied = await seed_dependencies(root, checkout)
             message = self.message.format(**{
                 **ctx.variables, 'capture_checkout': checkout, 'capture_dir': shots,
                 'capture_port': _free_port(), 'ux_criteria': _criteria(ctx.variables), **fields})
-            thread = await ctx.acquire_thread(agent, self.step_id, cwd=str(checkout), fresh=True)
+            message += ('\nInstalled dependencies were copied into this checkout from the task worktree: '
+                        + ', '.join(copied) + '. Use them as they are.') if copied else ''
+            # Capture must use the shell and local ports: the user's desktop MCP tools (a JS REPL
+            # without require, computer use) are switched off and sandboxed network is allowed.
+            from orchestrator.agents.codex import capture_thread_config
+            from orchestrator.workflows import playwright_tools
+            config = capture_thread_config() if agent.role.backend == 'codex' else None
+            thread = await ctx.acquire_thread(agent, self.step_id, cwd=str(checkout), fresh=True,
+                                              **({'thread_config': config} if config else {}))
             await ctx.persist_step_thread(agent, thread)
-            result = await agent.send_message(thread, AgentInput(message, effort='medium'))
+            async with playwright_tools.browser_server(browser_module) as (endpoint, why):
+                if browser_module:
+                    runner = playwright_tools.write_runner(scratch, browser_module)
+                    spec = shots / 'shots.json'
+                    command = (('CAPTURE_READ_ONLY=1 ' if read_only else '') + f'node {runner} {spec}'
+                               + (f' {endpoint}' if endpoint else ''))
+                    message += (
+                        '\nHow to take the screenshots: do not write Playwright code and do not start the app '
+                        'server yourself (a server started in one shell call is killed when that call returns). '
+                        f'Write the JSON file {spec} shaped as {{"out_dir": "{shots}", '
+                        '"server": {"cwd": "<folder to run in, relative to the checkout>", "command": "<the '
+                        'repository\'s dev server command bound to 127.0.0.1 on the port you chose>", "url": '
+                        '"http://127.0.0.1:<port>/"}, "shots": [{"file": "<screen>-<state>-<width>-<theme>.png", '
+                        '"url": "http://127.0.0.1:<port>/... or file:///...", "width": 1280, "height": 900, '
+                        '"theme": "light", "full_page": true, "steps": [{"click": "<css>"}, {"press": "N"}, '
+                        '{"fill": ["<css>", "text"]}, {"wait_for": "<css>"}, {"wait": 500}, '
+                        '{"evaluate": "<js run in the page>"}]}]}. Leave out "server" when every shot is a '
+                        'file:// design screen or a running test instance. Then run this exact command with '
+                        f'your shell command tool and wait for it to exit, up to 4 minutes (with exec_command pass yield_time_ms 240000): {command}\n'
+                        'The runner starts the server, waits up to 2 minutes for its url to answer, takes every '
+                        'shot, stops the server and prints one result per shot, with the end of server.log when '
+                        'something failed. When it fails, fix the server command, url or steps and run it again, '
+                        'at most three times in total. Never run it in a JavaScript REPL or browser tool, and '
+                        'never launch a browser yourself. These paths and the browser address were made for this '
+                        'turn by the orchestrator; use them as given.'
+                        + (' A Chromium browser already runs outside your sandbox for this command.' if endpoint
+                           else f' The orchestrator could not start a browser ({why}), so the command launches one.')
+                        + (' The command blocks every non-GET request from the page and lists them as blocked_writes; '
+                           'keep that prefix.' if read_only else ''))
+                result = await agent.send_message(thread, AgentInput(message, effort='medium'))
             report = _report(result.full_text) or {}
             if not result.ok or report.get('status') != 'captured':
                 status = str(report.get('status') or 'unavailable') if result.ok else 'unavailable'

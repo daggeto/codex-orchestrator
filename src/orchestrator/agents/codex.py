@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import shutil
 import time
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 import websockets
@@ -540,10 +542,13 @@ class CodexAgent(Agent):
         cwd: str | None = None,
         model: str | None = None,
         thread_id: str | None = None,
+        config: dict[str, Any] | None = None,
     ) -> ThreadInfo:
         params: dict[str, Any] = {}
         if cwd:
             params["cwd"] = cwd
+        if config:
+            params["config"] = config
         if model or self.role.model:
             params["model"] = model or self.role.model
         params["approvalPolicy"] = (
@@ -821,3 +826,34 @@ class CodexAgent(Agent):
             except asyncio.QueueEmpty:
                 break
         return events
+
+
+def capture_thread_config() -> dict[str, Any]:
+    """Thread config for a browser capture turn: shell only, local sockets allowed.
+
+    Codex's workspace-write sandbox denies every socket, so `vite --host 127.0.0.1` fails
+    with listen EPERM and the runner cannot reach the browser. A per-turn sandboxPolicy is
+    ignored by codex 0.179, so network access is set when the thread starts."""
+    return {**without_mcp_servers(), "sandbox_workspace_write.network_access": True}
+
+
+DESKTOP_FEATURES = ("computer_use", "browser_use", "browser_use_external", "in_app_browser", "js_repl")
+
+
+def without_mcp_servers() -> dict[str, Any]:
+    """Thread config that turns off the user's MCP servers, plugins and desktop tools.
+
+    Desktop integrations such as node_repl, cua_repl and computer use are inherited by
+    orchestrator threads. A capture turn picked a JavaScript REPL without require() instead
+    of the shell, so turns that must use the shell start without them."""
+    import tomllib
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        user = tomllib.loads((home / "config.toml").read_text())
+    except (OSError, ValueError):
+        user = {}
+    config: dict[str, Any] = {f"features.{name}": False for name in DESKTOP_FEATURES}
+    config.update({f"mcp_servers.{name}.enabled": False for name in user.get("mcp_servers") or {}})
+    # Dotted override keys cannot address names that contain dots.
+    config.update({f"plugins.{name}.enabled": False for name in user.get("plugins") or {} if "." not in name})
+    return config
