@@ -80,6 +80,10 @@ and the model and effort each uses.
 - Node kinds are agent, human and capture. A capture node takes no profile (QA runs it) and its "instructions"
   say what to screenshot. It needs a handoff edge (condition "*") to the node that judges the images, and that
   reviewer is told how to compare them automatically.
+- Orch runs the repository's Playwright tests itself after every step that changes UI files, sends failures back to
+  that step and gives the reviewer new and changed screenshots. Never plan a node for that. Name the screens and
+  states the tests must cover in the implement instructions. Use the capture node below only when the item builds
+  from a design folder, because only it renders the design next to the app.
 - Cheap visual check: when an item changes what a screen looks like (layout, a new or redesigned screen or
   component, anything built from a design folder), put one capture node between implement and the review:
   implement -> capture (handoff, done), capture -> review (handoff, *), and keep the review edge as

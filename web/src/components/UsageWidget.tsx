@@ -59,7 +59,7 @@ export function UsageWidget() {
   const short = (u?: ProviderUsage) => u?.available && u.five_hour ? `${Math.round(u.five_hour.used_percent)}%` : '–';
   return <div className="usage-widget">
     <button type="button" className="usage-float" aria-describedby="usage-panel">
-      Claude {short(usage?.claude)} · Codex {short(usage?.codex)}
+      <span>Claude {short(usage?.claude)}</span><span className="usage-separator"> · </span><span>Codex {short(usage?.codex)}</span>
     </button>
     <div id="usage-panel" role="tooltip" className="usage-panel">
       {error && !usage ? <small role="alert">{error}</small> : <>

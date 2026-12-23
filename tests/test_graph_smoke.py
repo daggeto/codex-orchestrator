@@ -253,7 +253,8 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         # The orchestrator could not install its own Playwright, so QA is never asked.
         self.assertEqual(2, prepare.await_count)
         self.assertEqual(0, [turn.label for turn in self.registry.turns].count("unknown"))
-        self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
+        # Each UI change without a Playwright test also gets one request for a test (workflows/ui_tests.py).
+        self.assertEqual(4, [turn.label for turn in self.registry.turns].count(implement))
         capture = result.outputs["_graph"]["capture"]["artifacts"]["capture"]
         self.assertEqual("unavailable", capture["status"])
         self.assertIn("Playwright is still not installed", capture["reason"])
@@ -279,6 +280,16 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         implement, = self.labels(graph, "implement")
         await self.run_to_end(FEATURE_LITE_GRAPH, script={implement: [ui]})
         self.assertNotIn("unknown", [turn.label for turn in self.registry.turns])
+
+    async def test_ui_tests_never_stop_a_run(self):
+        # The fake repository has no Playwright: the implementer is asked once, then review goes ahead.
+        graph, _ = compile_seed(FEATURE_LITE_GRAPH)
+        implement, = self.labels(graph, "implement")
+        _, result, _ = await self.run_to_end(FEATURE_LITE_GRAPH, script={implement: [FakeReply(path="web/src/Greeting.tsx")]})
+        self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
+        record = result.outputs["_ui_tests"]
+        self.assertEqual("not_run", record["status"])
+        self.assertEqual(["web/src/Greeting.tsx"], record["untested"])
 
     async def test_invalid_reply_is_repaired(self):
         graph, _ = compile_seed(FEATURE_LITE_GRAPH)

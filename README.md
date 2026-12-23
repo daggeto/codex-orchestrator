@@ -516,7 +516,11 @@ the usual shape is a Codex implementer and one Claude review. One rule is enforc
 profiles that write to the checkout run on Codex (mechanical work), read-only
 profiles run on Claude (thinking).
 
-Items that change how a screen looks also get one cheap visual check: a capture
+Orch runs the repository's own Playwright tests after every workflow step that
+changes UI files, before review. Agents write the tests and never plan a step for
+them; see [UI tests](docs/ui-tests.md).
+
+Items built from a design folder also get one cheap visual check: a capture
 node between implement and review. QA screenshots up to three named screens at one
 or two widths. When the item builds from a design folder, QA also renders the
 matching design screens at the same widths, and the reviewer compares each pair and

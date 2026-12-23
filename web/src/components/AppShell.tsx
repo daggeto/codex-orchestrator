@@ -37,6 +37,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="app-body">
         <div className="shell-toolbar"><SheetTrigger ref={trigger} render={<Button className="mobile-menu" />} onClick={() => { destination.current = false; }}>Open navigation</SheetTrigger>
           <span className="shell-context">Workspace / <strong>{location.pathname === '/monitor' ? 'Service monitor' : 'Orchestrator'}</strong></span>
+          {mobile && <UsageWidget />}
           <ShellMenu />
           <TerminalToggle /><AssistantToggle />
         </div>
@@ -46,7 +47,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     </Sheet>
     <OrchGeneralChat />
     <AssistantPanel terminalOpen={terminals.open && terminals.tabs.length > 0} />
-    <UsageWidget />
+    {!mobile && <UsageWidget />}
     <FeedbackWidget />
   </SidebarProvider>;
 }
