@@ -30,7 +30,7 @@ export function topicsFor(path: string): string[] | null {
   if (root === 'tasks' && !id) return ['table:tasks'];
   if (root === 'tasks' && id && !child) return [`task:${id}`];
   if (root === 'workspaces' && id === 'archived') return ['table:workspaces', 'table:archives'];
-  if (root === 'workspaces' && id && (!child || ['tasks', 'archive', 'merges'].includes(child))) return [`workspace:${id}`];
+  if (root === 'workspaces' && id && (!child || ['tasks', 'archive', 'merges', 'interview'].includes(child))) return [`workspace:${id}`];
   if (root === 'agents' && id && child === 'events') return [`agent:${id}`];
   if (root === 'feedback') return ['table:feedback', 'table:tasks'];
   if (root === 'interview-workflows') return ['table:tasks'];

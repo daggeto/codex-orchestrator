@@ -28,7 +28,7 @@ export function MissionList({ repositoryId }: { repositoryId: string }) {
   return <section className="mission-list"><h2>Missions</h2>
     {error && <p role="alert" className="error">{error}</p>}
     {!data && !error && <p className="muted">Loading missions…</p>}
-    {data && !data.length && <p className="muted">No missions. Start one with Interview me.</p>}
+    {data && !data.length && <p className="muted">No missions. Start one from the Interviewer chat.</p>}
     {active.map(row)}
     {!!done.length && <details><summary className="muted">{done.length} done</summary>{done.map(row)}</details>}
   </section>;

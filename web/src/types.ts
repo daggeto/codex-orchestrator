@@ -145,9 +145,14 @@ export interface MissionSummary {
 export interface MissionCandidate {
   task_id: string; title: string; status: string; phase: string; created_at: string; branch: string | null; from_item: boolean;
 }
-export interface TaskInterviewReply {
-  reply: string; plan: TaskPlan | null; problems: { path: string; message: string }[];
-  context: { workflows: string[]; design_system: string | null; designs: string[] };
+export interface InterviewMessage extends DesignMessage { id: string; at?: string; changed_files?: string[] }
+/** One interviewer conversation, kept on the server (interviews.py). A turn runs on while no page is open. */
+export interface Interview {
+  workspace_id: string; mission_id: string | null; status: 'idle' | 'running'; full_access: boolean;
+  messages: InterviewMessage[]; plan: TaskPlan | null; problems: { path: string; message: string }[];
+  /** Tasks and the mission the current plan started. */
+  started: Record<string, string>; mission: string | null;
+  turn_started_at: string | null; activity: string | null;
 }
 export interface DesignToken { name: string; value?: string | Record<string, string>; usage?: string }
 export interface DesignTypeStyle { name: string; fontSize?: string; lineHeight?: string; fontWeight?: string | number; family?: string; group?: string; usage?: string }

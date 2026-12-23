@@ -1,4 +1,4 @@
-"""Task interview: the "Interview me" chat, starting its plan as a task or a mission, and saving temporary workflows."""
+"""The interviewer: its conversations, starting its plan as a task or a mission, and saving temporary workflows."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from aiohttp import web
 from orchestrator import interview_workflows
 from orchestrator.builder_assistant import AssistantError
 from orchestrator.missions import PlanProblems
-from orchestrator.task_interview import chat
 from orchestrator.tasks import Conflict as TaskConflict
 from orchestrator.workflow_defs import Conflict as WorkflowConflict
 from orchestrator.profiles import Conflict as ProfileConflict
@@ -25,16 +24,24 @@ async def _body(request):
     return body
 
 
-async def interview(request):
-    try:
-        body = await _body(request)
-        return web.json_response(await chat(request.app["orch"], request.match_info["workspace_id"], body))
-    except LookupError as exc:
-        return web.json_response({"error": str(exc)}, status=404)
-    except ValueError as exc:
-        return web.json_response({"error": str(exc)}, status=400)
-    except AssistantError as exc:
-        return web.json_response({"error": str(exc)}, status=502)
+def _conversation(change):
+    """A handler for one conversation action. ``mission_id`` selects a mission's Change plan chat."""
+    async def handler(request):
+        service = request.app["orch"].interviews
+        try:
+            body = await _body(request) if request.can_read_body else {}
+            mission_id = request.query.get("mission_id") or None
+            result = await change(service, request.match_info["workspace_id"], mission_id, body)
+            return web.json_response(result, status=202 if result["status"] == "running" and request.method == "POST" else 200)
+        except TaskConflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except LookupError as exc:
+            return web.json_response({"error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except AssistantError as exc:
+            return web.json_response({"error": str(exc)}, status=502)
+    return handler
 
 
 async def start_item(request):
@@ -59,6 +66,7 @@ async def start_item(request):
         task = await orch.tasks.submit(request.match_info["workspace_id"], prompt, kind, settings,
                                        idempotency_key=body.get("idempotency_key"))
         await interview_workflows.record(orch, plan, item, task)
+        await orch.interviews.mark_started(request.match_info["workspace_id"], body.get("plan"), item["id"], task["task_id"])
         return web.json_response({"task_id": task["task_id"]}, status=202)
     except TaskConflict as exc:
         return web.json_response({"error": str(exc)}, status=409)
@@ -132,6 +140,8 @@ async def create_mission(request):
     body = await _body(request)
     mission = await request.app["orch"].missions.create(request.match_info["workspace_id"], body.get("plan"),
                                                         body.get("idempotency_key"), body.get("interview"))
+    await request.app["orch"].interviews.mark_started(request.match_info["workspace_id"], body.get("plan"),
+                                                      mission_id=mission["mission_id"])
     return web.json_response(mission, status=201)
 
 
@@ -209,7 +219,13 @@ async def vote_interview_workflow(request):
 
 
 def register(app):
-    app.router.add_post("/api/workspaces/{workspace_id}/task-interview", interview)
+    base = "/api/workspaces/{workspace_id}/interview"
+    app.router.add_get(base, _conversation(lambda chat, workspace, mission, _: chat.get(workspace, mission)))
+    app.router.add_delete(base, _conversation(lambda chat, workspace, mission, _: chat.reset(workspace, mission)))
+    app.router.add_post(base + "/messages", _conversation(lambda chat, workspace, mission, body: chat.send(workspace, mission, body)))
+    app.router.add_post(base + "/retry", _conversation(lambda chat, workspace, mission, _: chat.retry(workspace, mission)))
+    app.router.add_post(base + "/stop", _conversation(lambda chat, workspace, mission, _: chat.stop_turn(workspace, mission)))
+    app.router.add_post(base + "/import", _conversation(lambda chat, workspace, mission, body: chat.adopt(workspace, mission, body)))
     app.router.add_post("/api/workspaces/{workspace_id}/task-plan/start", start_item)
     app.router.add_post("/api/tasks/{task_id}/save-workflow", save_workflow)
     app.router.add_post("/api/workspaces/{workspace_id}/missions", create_mission)

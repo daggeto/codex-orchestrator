@@ -487,13 +487,27 @@ Main-folder execution can be selected explicitly. All workflow roles share the
 resolved checkout. Workspace leases serialize workflows and conversational turns
 in the same checkout. Different workspaces can execute concurrently.
 
-### Interview me and missions
+### Interviewer and missions
 
-Start new task opens Interview me by default. The task interviewer reads the
-checkout, asks one question at a time and stops when you say "move on". It ends
-with a task plan that the server validates: dependencies, model and effort
-choices and human `done_when` signals. The page shows the plan as a diagram with
-Start, Change something and Open in Advanced.
+Start new task opens the Interviewer by default. It is one ongoing chat per
+checkout: ask a question, think an idea through, have something changed, or plan
+bigger work and start it. The server keeps the conversation and runs each answer,
+so you can leave the page. When you come back it shows what the interviewer is
+doing, or the finished answer. Stop ends an answer early. If the backend stops in
+the middle, the chat says so and offers Try again. Chats from older versions move
+over from the browser the first time you open the page.
+
+The interviewer has full access. It edits files in the checkout, runs commands as
+your user without a sandbox, and uses the network. It is told to commit only when
+asked and to ask before pushing, merging or deleting; those are instructions, not
+technical limits. While another agent works in the same checkout, it only gets
+reading tools. To make it read-only for good, set the `task-interviewer` profile's
+sandbox to read-only on the Agents page.
+
+Ask for a plan, or for work to be started, and it writes a task plan that the
+server validates: dependencies, model and effort choices and human `done_when`
+signals. The page shows the plan as a diagram with Start, Change something and
+Open in Advanced. Telling the interviewer to start it does the same as Start.
 
 The interviewer never uses saved workflows. For every workflow item it builds the
 graph itself from agent, human and capture nodes: which steps run, in what order,

@@ -90,7 +90,7 @@ export function InterviewWorkflowsPage() {
     {error && <ResourceState error>{error}</ResourceState>}
     {loading && <ResourceState>Loading workflows…</ResourceState>}
     {data && !shown.length && <EmptyState title={data.length ? 'Nothing here' : 'No interviewer workflows yet'}>
-      {data.length ? 'No workflow matches this filter.' : 'Start a plan from Interview me; each workflow item it runs shows up here.'}
+      {data.length ? 'No workflow matches this filter.' : 'Start a plan from the Interviewer chat; each workflow item it runs shows up here.'}
     </EmptyState>}
     {shown.map(workflow => <WorkflowCard key={`${workflow.workflow_name}-${workflow.vote_note}`} workflow={workflow} onChanged={refresh} />)}
   </section>;

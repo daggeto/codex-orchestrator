@@ -1,4 +1,4 @@
-"""Task plans from the "Interview me" chat: validation, temporary workflows, starting items.
+"""Task plans from the interviewer chat: validation, temporary workflows, starting items.
 
 A plan is ``{brief, items, rationale, manual_steps}``. Each item is one of:
 

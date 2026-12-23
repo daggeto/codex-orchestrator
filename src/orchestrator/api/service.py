@@ -46,6 +46,10 @@ async def drain_status(orch) -> dict:
             continue
         entry = await describe(task_id)
         (waiting if await asks_person(task_id) else active).append(entry)
+    for turn in await orch.interviews.running():
+        workspace = await store.workspace_record(turn["workspace_id"]) or {}
+        active.append({"task_id": None, "title": f"Interviewer chat ({workspace.get('branch') or 'checkout'})",
+                       "workflow": "interviewer", "step": "chat turn", "started_at": turn["turn_started_at"]})
     return {"draining": engine.draining, "active": active, "waiting_for_you": waiting}
 
 

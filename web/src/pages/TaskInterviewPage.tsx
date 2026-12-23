@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { Eraser, Check, Network, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send } from 'lucide-react';
-import { ApiError, clearSubmissionIdentity, post, submissionIdentity } from '../api';
+import { Eraser, Check, Network, LoaderCircle, MessageSquare, Play, SlidersHorizontal, Send, Square } from 'lucide-react';
+import { ApiError, clearSubmissionIdentity, post, send as request, submissionIdentity } from '../api';
 import { useResource } from '../useResource';
 import { workspaceLabel } from '../workspaceLabel';
 import { readJson, removeStored, writeJson } from '../assistant/storage';
+import { queryClient } from '../liveData';
 import { MessageContent } from '../components/MessageContent';
 import { AttachmentPicker, LocalPreview } from '../components/AttachmentPicker';
 import { useAttachments } from '../useAttachments';
@@ -14,15 +15,16 @@ import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { ResourceState } from '../components/ui/ResourceState';
 import { TaskPlanDraft } from '../components/TaskPlanDraft';
-import type { DesignMessage, Mission, TaskInterviewReply, TaskPlan, TaskPlanItem, WorkspaceRecord } from '../types';
+import type { DesignMessage, Interview, Mission, TaskPlan, TaskPlanItem, WorkspaceRecord } from '../types';
 
 const STARTERS = [
-  'Fix a bug I keep hitting',
-  'Add a backend endpoint and a screen that uses it',
-  'Clean up a part of the code that is hard to change',
+  'I have an idea and want to think it through',
+  'Find out why something is broken and fix it',
+  'Plan a feature and start the work',
 ];
 
-interface Saved { messages: DesignMessage[]; plan: TaskPlan | null; problems?: TaskInterviewReply['problems']; started?: Record<string, string>; mission?: string }
+/** A chat an older version of this page kept in the browser. */
+interface Saved { messages?: DesignMessage[]; plan?: TaskPlan | null; started?: Record<string, string>; mission?: string }
 
 export function TaskInterviewPage() {
   const { workspaceId } = useParams();
@@ -48,19 +50,30 @@ function itemPrompt(plan: TaskPlan, item: TaskPlanItem) {
   return lines.join('\n');
 }
 
-/** Interview with the task-interviewer profile. It ends in a brief and a proposed plan. */
+/** "3 min" once an answer has taken a while; nothing in the first minute. */
+export function elapsed(since: string | null, now = Date.now()) {
+  const minutes = since ? Math.floor((now - Date.parse(since)) / 60_000) : 0;
+  return minutes > 0 ? `${minutes} min` : '';
+}
+
+/** The open conversation with the interviewer. The server owns it, so it goes on when this page closes. */
 function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; mission?: Mission }) {
   const storageKey = target ? `task-interview:mission:${target.mission_id}` : `task-interview:${workspaceId}`;
   const { data, error } = useResource<{ workspace: WorkspaceRecord }>(`/api/workspaces/${encodeURIComponent(workspaceId)}`);
   const workspace = data?.workspace;
-  const [saved] = useState<Saved>(() => readJson<Saved>(() => localStorage, storageKey) || { messages: [], plan: null });
-  const [messages, setMessages] = useState<DesignMessage[]>(saved.messages);
-  const [plan, setPlan] = useState<TaskPlan | null>(saved.plan);
-  const [problems, setProblems] = useState<TaskInterviewReply['problems']>(saved.problems || []);
-  const [started, setStarted] = useState<Record<string, string>>(saved.started || {});
-  const [mission, setMission] = useState<string | undefined>(saved.mission);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
+  const base = `/api/workspaces/${encodeURIComponent(workspaceId)}/interview`;
+  const query = target ? `?mission_id=${encodeURIComponent(target.mission_id)}` : '';
+  const chat = useResource<Interview>(base + query, 2000);
+  const { messages = [], plan = null, problems: savedProblems = [], started = {}, mission } = chat.data || {};
+  const [startProblems, setProblems] = useState<Interview['problems']>([]);
+  const problems = savedProblems.length ? savedProblems : startProblems;
+  const answering = chat.data?.status === 'running';
+  const draftKey = `${storageKey}:draft`;
+  const [text, setText] = useState(() => readJson<string>(() => localStorage, draftKey) || '');
+  useEffect(() => { if (text) writeJson(() => localStorage, draftKey, text); else removeStored(draftKey); }, [text, draftKey]);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState('');
+  const busy = sending || answering || !chat.data;
   const [starting, setStarting] = useState<string | null>(null);
   const [startError, setStartError] = useState('');
   const navigate = useNavigate();
@@ -70,41 +83,49 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
   const attachments = useAttachments(`${storageKey}:attachments`, attachmentContext);
   const localFiles = useRef(new Map<string, File>());
 
-  useEffect(() => {
-    if (messages.length || plan) writeJson(() => localStorage, storageKey, { messages, plan, problems, started, mission });
-    else removeStored(storageKey);
-  }, [messages, plan, problems, started, mission, storageKey]);
-  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' }); }, [messages.length, busy]);
+  function show(next: Interview) { queryClient.setQueryData(['resource', base + query], next); }
 
+  // Chats from before the server kept them move over once, then the browser copy goes.
+  const imported = useRef(false);
+  useEffect(() => {
+    if (!chat.data || imported.current) return;
+    imported.current = true;
+    const old = readJson<Saved>(() => localStorage, storageKey);
+    if (!old) return;
+    if (chat.data.messages.length || !old.messages?.length) { removeStored(storageKey); return; }
+    post<Interview>(`${base}/import${query}`, old).then(next => { show(next); removeStored(storageKey); })
+      .catch(reason => setSendError(reason instanceof Error ? reason.message : String(reason)));
+  }, [chat.data]);
+  useEffect(() => { setProblems([]); setStartError(''); }, [messages.length]);
+  // What the interviewer is doing changes in memory, not in the database, so ask for it while it works.
+  useEffect(() => {
+    if (!answering) return;
+    const timer = setInterval(() => { if (document.visibilityState !== 'hidden') chat.refresh(); }, 2000);
+    return () => clearInterval(timer);
+  }, [answering]);
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }); }, [messages.length, answering]);
+
+  async function act(change: () => Promise<Interview>) {
+    setSending(true); setSendError('');
+    try { show(await change()); return true; }
+    catch (reason) { setSendError(reason instanceof Error ? reason.message : String(reason)); chat.refresh(); return false; }
+    finally { setSending(false); }
+  }
+
+  // The same id is reused when sending the same text again, so a lost response never runs it twice.
+  const attempt = useRef<{ id: string; content: string } | null>(null);
   async function ask(content: string) {
     const trimmed = content.trim();
     const files = attachments.files;
     if (!(trimmed || files.length) || busy || !attachments.ready) return;
-    const message: DesignMessage = { role: 'user', content: trimmed };
-    if (files.length) {
-      message.attachments = attachments.payload;
-      message.files = files.map(({ attachment_id, filename }) => ({ attachment_id, filename }));
-      for (const file of files) if (file.local) localFiles.current.set(file.attachment_id, file.local);
-      attachments.clear();
-    }
-    setText('');
-    await send([...messages.filter(item => !item.error), message]);
-  }
-
-  // Messages are saved before the reply arrives, so a reload mid-request leaves a trailing user message.
-  async function send(next: DesignMessage[]) {
-    setMessages(next); setBusy(true);
-    try {
-      const reply = await post<TaskInterviewReply>(`/api/workspaces/${encodeURIComponent(workspaceId)}/task-interview`, {
-        messages: next.map(({ role, content: body, attachments: refs }) => ({ role, content: body, ...(refs ? { attachments: refs } : {}) })),
-        ...(target ? { mission_id: target.mission_id } : {}),
-      }, 660_000);
-      setMessages(current => [...current, { role: 'assistant', content: reply.reply }]);
-      if (reply.plan) { setPlan(reply.plan); setProblems(reply.problems); setStartError(''); setStarted({}); setMission(undefined); }
-      else if (reply.problems.length) setProblems(reply.problems);
-    } catch (reason) {
-      setMessages(current => [...current, { role: 'assistant', content: reason instanceof Error ? reason.message : String(reason), error: true }]);
-    } finally { setBusy(false); }
+    if (attempt.current?.content !== trimmed) attempt.current = { id: crypto.randomUUID(), content: trimmed };
+    for (const file of files) if (file.local) localFiles.current.set(file.attachment_id, file.local);
+    const sent = await act(() => post<Interview>(`${base}/messages${query}`, {
+      message_id: attempt.current!.id, content: trimmed, ...(files.length ? { attachments: attachments.payload } : {}),
+    }));
+    if (!sent) return;
+    attempt.current = null;
+    setText(''); attachments.clear();
   }
 
   // The server validates the plan again and starts the item as a task; a retry reuses the same key.
@@ -117,7 +138,7 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
       const idempotency_key = submissionIdentity(key, payload);
       const result = await post<{ task_id: string }>(`/api/workspaces/${encodeURIComponent(workspaceId)}/task-plan/start`, { ...payload, idempotency_key });
       clearSubmissionIdentity(key, idempotency_key);
-      setStarted(current => ({ ...current, [item.id]: result.task_id }));
+      chat.refresh();
       navigate(`/tasks/${encodeURIComponent(result.task_id)}`);
     } catch (reason) { failed(reason); } finally { setStarting(null); }
   }
@@ -137,7 +158,7 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
       const idempotency_key = submissionIdentity(key, payload);
       const result = await post<Mission>(`/api/workspaces/${encodeURIComponent(workspaceId)}/missions`, { ...payload, idempotency_key, interview: transcript() }, 120_000);
       clearSubmissionIdentity(key, idempotency_key);
-      setMission(result.mission_id);
+      chat.refresh();
       navigate(`/missions/${encodeURIComponent(result.mission_id)}`);
     } catch (reason) { failed(reason); } finally { setStarting(null); }
   }
@@ -148,13 +169,13 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
     setStarting('mission'); setStartError('');
     try {
       await post<Mission>(`/api/missions/${encodeURIComponent(target.mission_id)}/plan`, { plan, interview: transcript() }, 120_000);
-      removeStored(storageKey);
+      show(await request<Interview>('DELETE', base + query));
       navigate(`/missions/${encodeURIComponent(target.mission_id)}`);
     } catch (reason) { failed(reason); } finally { setStarting(null); }
   }
 
   function failed(reason: unknown) {
-    const details = reason instanceof ApiError ? (reason.details as { problems?: TaskInterviewReply['problems'] } | undefined) : undefined;
+    const details = reason instanceof ApiError ? (reason.details as { problems?: Interview['problems'] } | undefined) : undefined;
     if (details?.problems?.length) setProblems(details.problems);
     setStartError(reason instanceof Error ? reason.message : String(reason));
   }
@@ -170,14 +191,17 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
     navigate(`/workspaces/${encodeURIComponent(workspaceId)}`, { state: { preset: item.kind === 'workflow' && item.workflow ? { workflow: item.workflow } : {} } });
   }
 
-  function startOver() {
-    if (!window.confirm('Start over? This clears the interview and the plan.')) return;
-    setMessages([]); setPlan(null); setProblems([]); setText(''); setStarted({}); setMission(undefined); setStartError('');
-    attachments.clear(); localFiles.current.clear();
+  async function startOver() {
+    if (!window.confirm('Start over? This clears the conversation and the plan. Changed files and started work stay.')) return;
+    if (await act(() => request<Interview>('DELETE', base + query))) {
+      setText(''); setStartError(''); attachments.clear(); localFiles.current.clear();
+    }
   }
 
   if (!workspace) return <ResourceState error={!!error}>{error || (data ? 'Workspace not found' : 'Loading workspace…')}</ResourceState>;
-  const interrupted = !busy && messages.at(-1)?.role === 'user';
+  if (!chat.data) return <ResourceState error={!!chat.error}>{chat.error || 'Loading the conversation…'}</ResourceState>;
+  const unanswered = !busy && messages.length > 0 && (messages.at(-1)!.error || messages.at(-1)!.role === 'user');
+  const waited = elapsed(chat.data.turn_started_at);
   const sendDisabled = busy || !attachments.ready || !(text.trim() || attachments.files.length);
   const workspacePath = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const agentItems = plan?.items.filter(item => item.kind !== 'human') || [];
@@ -187,38 +211,40 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
   const blocked = busy || !!starting || problems.length > 0;
   return <>
     <PageHeader eyebrow={missionPath ? <Link to={missionPath}>{target.title}</Link> : <Link to={workspacePath}>{workspaceLabel(workspace)}</Link>}
-      title={target ? 'Change the plan' : 'Interview me'}
+      title={target ? 'Change the plan' : 'Interviewer'}
       description={target
         ? 'Say what changed. The interviewer sees the current plan and which steps are done, running or failed, and proposes a revised plan for this mission.'
-        : 'Say what you want done. The interviewer reads the code, asks what it can\'t find out, then proposes the cheapest plan that gets it done. Say “move on” whenever you want the plan.'}
-      actions={(messages.length > 0 || plan) && <Button disabled={busy} onClick={startOver}><Eraser size={14} aria-hidden /> Start over</Button>} />
+        : 'Work on anything in this checkout together: ask, think an idea through, have something changed, or plan bigger work and start it.'}
+      actions={(messages.length > 0 || plan) && <Button disabled={busy} onClick={() => void startOver()}><Eraser size={14} aria-hidden /> Start over</Button>} />
     <div className="task-layout"><div className="task-main">
-      <section className="assistant design-interview" aria-label="Task interview">
+      <section className="assistant design-interview" aria-label="Interviewer conversation">
         <div className="assistant-log" ref={log} aria-live="polite">
           {messages.length === 0 && <div className="assistant-empty">
-            <p>{target ? 'What should change in this mission? New requirements, a step to redo, or why a step failed.' : 'What do you want to get done? A sentence is enough.'}</p>
+            <p>{target ? 'What should change in this mission? New requirements, a step to redo, or why a step failed.' : 'What are you working on? A question or a rough idea is enough.'}</p>
             {!target && <div className="assistant-suggestions">{STARTERS.map(item => <button type="button" key={item} disabled={busy} onClick={() => setText(item)}>{item}</button>)}</div>}
           </div>}
-          {messages.map((item, index) => <div key={index} className={`assistant-message is-${item.role}${item.error ? ' is-error' : ''}`}>
+          {messages.map(item => <div key={item.id} className={`assistant-message is-${item.role}${item.error ? ' is-error' : ''}`}>
             {item.role === 'user' ? <>
               {item.content && <p>{item.content}</p>}
               {!!item.files?.length && <ul className="attachment-list">{item.files.map(file => <li key={file.attachment_id}>
                 <LocalPreview file={{ ...file, local: localFiles.current.get(file.attachment_id) } as Selection} />
                 <span className="attachment-name">{file.filename}</span>
               </li>)}</ul>}
-            </> : <MessageContent text={item.content} />}
+            </> : <>
+              <MessageContent text={item.content} />
+              {!!item.changed_files?.length && <details className="interview-files"><summary>{item.changed_files.length === 1 ? '1 file changed' : `${item.changed_files.length} files changed`}</summary>
+                <ul>{item.changed_files.map(file => <li key={file}><code>{file}</code></li>)}</ul></details>}
+            </>}
           </div>)}
-          {interrupted && <div className="assistant-message is-assistant is-error" role="status">
-            <p>The reply to your last message was lost because the page reloaded before it arrived.</p>
-            <Button onClick={() => void send(messages)}>Resend</Button>
-          </div>}
-          {busy && <div className="assistant-message is-assistant is-thinking"><LoaderCircle size={14} className="spin" aria-hidden /> Reading the code and thinking…</div>}
+          {unanswered && <div><Button onClick={() => void act(() => post<Interview>(`${base}/retry${query}`, {}))}>Try again</Button></div>}
+          {answering && <div className="assistant-message is-assistant is-thinking" role="status"><LoaderCircle size={14} className="spin" aria-hidden />
+            <span>{chat.data.activity || 'Thinking…'}{waited && ` (${waited})`}</span></div>}
         </div>
         <form className="assistant-composer" onSubmit={event => { event.preventDefault(); void ask(text); }}
           onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault(); }}
           onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); if (!busy) void attachments.select(event.dataTransfer.files); } }}>
-          <textarea ref={input} aria-label="Answer the interviewer" rows={2} value={text}
-            placeholder={plan ? 'Ask for changes to the plan' : 'Describe the task or answer the question'}
+          <textarea ref={input} aria-label="Message the interviewer" rows={2} value={text}
+            placeholder={target ? 'Say what should change' : 'Message the interviewer'}
             onChange={event => setText(event.target.value)}
             onPaste={event => {
               if (!attachments.limits?.enabled) return;
@@ -229,9 +255,12 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
               if (!busy) void attachments.select(files);
             }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void ask(text); } }} />
-          <Button type="submit" variant="primary" aria-label="Send" disabled={sendDisabled}>{busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Send size={16} aria-hidden />}</Button>
+          {answering
+            ? <Button type="button" aria-label="Stop answering" disabled={sending} onClick={() => void act(() => post<Interview>(`${base}/stop${query}`, {}))}><Square size={16} aria-hidden /></Button>
+            : <Button type="submit" variant="primary" aria-label="Send" disabled={sendDisabled}>{busy ? <LoaderCircle size={16} className="spin" aria-hidden /> : <Send size={16} aria-hidden />}</Button>}
         </form>
         <AttachmentPicker controller={attachments} disabled={busy} />
+        {sendError && <p role="alert" className="error">{sendError}</p>}
       </section>
       {plan && <Card className="task-plan-card">
         <h2>{plan.brief.title || 'Plan'}</h2>
@@ -259,10 +288,14 @@ function TaskInterview({ workspaceId, mission: target }: { workspaceId: string; 
         {target ? <>
           <p>Applying the revised plan keeps done steps as they are. Failed or cancelled steps start again from the new plan, steps you drop are removed, and every agent step that is ready starts.</p>
           <p className="muted">A running step keeps its task. Use Start over on the mission page to run it from the new plan.</p>
-        </> : !plan ? <p className="muted">The brief and the proposed plan appear under the chat when the interviewer has enough. Say “move on” to get it now.</p> : <>
+        </> : !plan ? <p className="muted">Ask for a plan whenever you want one. It appears under the chat with a Start button, or tell the interviewer to start it.</p> : <>
           <p>A one-step plan starts as a task. A bigger plan starts as a mission: steps that wait for nothing start right away, each in its own worktree, and the rest unlock as their dependencies finish. Ask in the chat to change anything first.</p>
           <p className="muted">Open in Advanced copies the first step into the task composer so you can adjust every setting yourself.</p>
         </>}
+        <p>You can leave this page. The interviewer keeps working, and its answer is here when you come back.</p>
+        <p className="muted">{chat.data.full_access
+          ? 'It has full access: it can edit files in this checkout, run any command as you, and use the network. It asks before pushing, merging or deleting. While another agent works in this checkout it only reads.'
+          : 'It can only read, because the task-interviewer profile is set to read-only on the Agents page.'}</p>
       </Card>
     </aside></div>
   </>;

@@ -138,6 +138,12 @@ def _clean_messages(raw: Any) -> list[dict[str, str]]:
     return messages
 
 
+def image_read_settings(paths: list[str]) -> str:
+    """Claude settings that allow reading exactly these files outside the checkout."""
+    return json.dumps({"permissions": {"allow": [
+        "Read(/" + "".join(("\\" + char) if char in "\\*?[]!" else char for char in path) + ")" for path in paths]}})
+
+
 def _command(provider: str, model: str | None, effort: str | None, system: str, prompt: str, out: Path,
              tools: str = "", images: list[str] | None = None) -> list[str]:
     """One headless CLI turn. ``tools`` lists Claude's read tools; empty means none.
@@ -161,9 +167,7 @@ def _command(provider: str, model: str | None, effort: str | None, system: str, 
             cmd += ["--effort", effort]
         if images:
             # Same exact-file rule format the Claude agent uses for task attachments.
-            cmd += ["--settings", json.dumps({"permissions": {"allow": [
-                "Read(/" + "".join(("\\" + char) if char in "\\*?[]!" else char for char in path) + ")"
-                for path in images]}})]
+            cmd += ["--settings", image_read_settings(images)]
         return cmd + [prompt]
     if provider == "codex":
         binary = shutil.which("codex") or "codex"

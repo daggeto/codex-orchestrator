@@ -1,7 +1,7 @@
 """Ordered, additive migrations. Historical records without evidence stay unowned."""
 from __future__ import annotations
 
-VERSION = 22
+VERSION = 23
 MIGRATIONS = {2: """
 CREATE TABLE repositories (
  repository_id TEXT PRIMARY KEY, name TEXT NOT NULL, main_path TEXT NOT NULL UNIQUE,
@@ -349,6 +349,21 @@ MIGRATIONS[21] = [
 MIGRATIONS[22] = [
     "ALTER TABLE missions ADD COLUMN interview_json TEXT NOT NULL DEFAULT '[]'",
 ]
+
+
+# Interviewer conversations (see interviews.py): one per workspace, one per mission for
+# Change plan. session_json names the provider's CLI session the next turn resumes.
+MIGRATIONS[23] = [
+    """CREATE TABLE interviews (
+ interview_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id),
+ mission_id TEXT REFERENCES missions(mission_id),
+ status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','running')),
+ messages_json TEXT NOT NULL DEFAULT '[]', plan_json TEXT, problems_json TEXT NOT NULL DEFAULT '[]',
+ started_json TEXT NOT NULL DEFAULT '{}', started_mission_id TEXT, session_json TEXT,
+ turn_started_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    *_change_feed_statements((('interviews', None, 'workspace_id', None, None),))[1:],
+]
+
 
 async def migrate(db):
     row = await (await db.execute("SELECT value FROM meta WHERE key='schema_version'")).fetchone()

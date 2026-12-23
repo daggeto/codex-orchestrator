@@ -69,6 +69,8 @@ class Orchestrator:
         self.tasks = TaskService(self)
         from orchestrator.missions import MissionService
         self.missions = MissionService(self)
+        from orchestrator.interviews import InterviewService
+        self.interviews = InterviewService(self)
         from orchestrator.api.feedback import FeedbackService
         self.feedback = FeedbackService(self)
         from orchestrator.attachments import AttachmentService
@@ -124,6 +126,7 @@ class Orchestrator:
         await self.registry.start_health_monitor()
         self._running = True
         await self.recovery.start()
+        await self.interviews.start()
         logger.info(
             "Orchestrator started (roles=%d, workflows=%d, agents=%d)",
             len(self.roles), len(self.workflows), len(self.registry.agents),
@@ -137,7 +140,7 @@ class Orchestrator:
         # cancelled job awaiting something that never ends) once kept the process alive with its
         # port closed, so each phase is bounded and a stuck one is logged with its stack.
         deadline = asyncio.get_running_loop().time() + 25
-        for name, phase in (("recovery", self.recovery.stop), ("tasks", self.tasks.shutdown),
+        for name, phase in (("interviewer", self.interviews.stop), ("recovery", self.recovery.stop), ("tasks", self.tasks.shutdown),
                             ("agents", self.registry.shutdown), ("attachments", self.attachments.stop)):
             await self._bounded_phase(name, phase(), deadline)
         # Don't auto-cleanup worktrees — they have uncommitted work
