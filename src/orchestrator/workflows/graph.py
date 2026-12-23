@@ -842,8 +842,14 @@ class GraphNodeStep(Step):
                                  outputs=requested, relations=self.relations)
         full_message = message
         edits = agent.role.sandbox != "read-only" and not self.caller
+        from orchestrator.workflows import ui_tests
+        writes_code = edits and not qa_checks and bool(ctx.variables.get("task_worktree"))
         if edits:
             message += checkout_instructions(ctx)
+        if writes_code:
+            message += ui_tests.skill_text(ui_tests.orch_of(ctx))
+        elif not edits and not self.caller:
+            message += ui_tests.review_note(ctx.variables)
         cwd = ctx.variables.get("cwd")
         thread_key = f"{self.thread_key}:fallback" if using_fallback else self.thread_key
         fresh = qa_checks or bool(self.node.get("fresh_thread"))
@@ -855,7 +861,10 @@ class GraphNodeStep(Step):
         pending, repairs, rounds = message, 0, 0
         from orchestrator.workflows.capture import capture_attachments
         # Screenshots from an upstream capture go with the first turn as image inputs.
-        images = capture_attachments(self.upstream, results) or None
+        images = capture_attachments(self.upstream, results)
+        if not edits and not self.caller:
+            images += ui_tests.attachments(ctx.variables)
+        images = images or None
         label = self.node.get("label") or self.step_id
         spent: list[dict] = []
         entries: list[dict] = []
@@ -920,6 +929,23 @@ class GraphNodeStep(Step):
             break
         if error:
             return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=error)
+
+        if writes_code and envelope.status in SUCCESS:
+            async def fix(request: str) -> str | None:
+                nonlocal envelope, text
+                turn = await agent.send_message(thread, self._turn(request))
+                spent.append(turn.token_usage or {})
+                if not turn.ok:
+                    return None
+                try:
+                    reply = parse_envelope(turn.full_text, allowed_statuses=self.allowed, outputs=declared)
+                except EnvelopeError:
+                    # The first result still stands; what the agent committed is tested again either way.
+                    return turn.full_text[-1500:]
+                if reply.status in SUCCESS:
+                    envelope, text = reply, turn.full_text
+                return reply.summary
+            await ui_tests.check(ctx, fix)
 
         if self.summarize:
             summaries = dict(ctx.variables.get("_graph_summaries") or {})
@@ -1227,6 +1253,10 @@ class GraphNodeStep(Step):
         from orchestrator.workflows.capture import screenshot_options
         # The run's latest screenshots, even when a reviewer sits between capture and this person.
         screenshots = screenshot_options(list(results), results, ctx.run_id)
+        from orchestrator.workflows import ui_tests
+        screenshots += ui_tests.gallery(ctx.variables, ctx.run_id)
+        if ui_tests.summary(ctx.variables):
+            prompt += "\n\n" + ui_tests.summary(ctx.variables)
         if screenshots:
             options = [*(options or []), *screenshots]
         if reviewing:

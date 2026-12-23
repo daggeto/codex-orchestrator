@@ -232,6 +232,9 @@ class AssignStep(Step):
             message += "\nThe approved plan below supersedes historical planning outputs. Preserve the original request:\n" + ctx.variables["approved_plan"]
         if self.role == "implementer":
             message += checkout_instructions(ctx)
+            if ctx.variables.get("task_worktree"):
+                from orchestrator.workflows import ui_tests
+                message += ui_tests.skill_text(ui_tests.orch_of(ctx))
         if self.role in {"implementer", "reviewer"}:
             from orchestrator.workflows.decisions import scope_note
             message += scope_note(ctx.variables)
@@ -257,6 +260,14 @@ class AssignStep(Step):
                                backends=[agent.role.backend, used.role.backend])
         if not result.ok:
             return StepResult(success=False, output={self.output_key: result.full_text}, error=result.error or "Agent turn did not complete")
+
+        if self.role == "implementer":
+            from orchestrator.workflows import ui_tests
+
+            async def fix(request: str) -> str | None:
+                reply = await used.send_message(result.thread_id, turn_input(request, self))
+                return reply.full_text[-1500:] if reply.ok else None
+            await ui_tests.check(ctx, fix)
 
         identity = {"consultation_commit": before, self.step_id + "_commit": before} if self.stable_snapshot else {}
         if (self.role == "implementer" or self.stable_snapshot) and ctx.variables.get("task_worktree"):
@@ -355,7 +366,8 @@ class ReviewStep(Step):
 
     def evidence(self, ctx: WorkflowContext) -> list[dict[str, Any]]:
         """Step-owned image evidence delivered with the review turn."""
-        return []
+        from orchestrator.workflows import ui_tests
+        return ui_tests.attachments(ctx.variables) if self.role == "reviewer" else []
 
     async def _execute(self, ctx: WorkflowContext) -> StepResult:
         agent = ctx.get_agent_for_role(self.role)
@@ -372,6 +384,8 @@ class ReviewStep(Step):
             message += "\n" + COMPLETE_FINDINGS
         if self.role == "reviewer":
             message += reviewer_criteria(ctx.variables)
+            from orchestrator.workflows import ui_tests
+            message += ui_tests.review_note(ctx.variables)
             from orchestrator.workflows.decisions import scope_note
             message += scope_note(ctx.variables)
             from orchestrator.workflows.ux_contract import VERSION, protocol, handoff

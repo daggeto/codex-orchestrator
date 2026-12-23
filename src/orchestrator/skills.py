@@ -171,6 +171,33 @@ BUILTIN_SKILLS = [
         input_schema={"cwd": "Working directory"},
         output_expectations=["change summary", "file list"],
     ),
+    SkillConfig(
+        name="playwright-tests",
+        description="Cover UI changes with Playwright tests that Orch runs before review",
+        roles=[],
+        tags=["ui", "testing"],
+        prompt_template=(
+            "## Playwright tests for UI changes\n"
+            "This applies only when your change alters what people see or do in a browser UI. Orch runs the "
+            "repository's Playwright tests itself after you hand off, before review, and sends failures back to you. "
+            "Your job is to write them, and this assignment authorizes that. Do not run them or launch a browser: browsers cannot start in your sandbox.\n"
+            "1. Every changed screen, component or flow needs a test that covers it. Update the existing test before "
+            "adding a new one. When none is needed, say why in your summary.\n"
+            "2. A test opens the real app on fake data, checks the content and the main action with role or label "
+            "locators, and calls toHaveScreenshot for the states you changed at 400px and 1280px wide, in light and "
+            "dark. Switch themes the way the app does: many apps save their own setting and ignore the system's. Fake the API with page.route; never depend on a running backend, real data or the internet. Fix "
+            "the clock with page.clock.setFixedTime and mask anything that still varies.\n"
+            "3. Orch takes missing screenshots and commits them. To replace one because the look changed on purpose, "
+            "delete its PNG file, commit, and say why. Never delete or loosen one just to get a pass.\n"
+            "4. If the repository has no Playwright, add @playwright/test to the package that owns the UI, with its "
+            "lockfile, a playwright.config and tests in an e2e folder. Use chromium only. The config's webServer "
+            "starts the app on 127.0.0.1 at Number(process.env.ORCH_UI_PORT ?? 4319) with reuseExistingServer "
+            "false. Keep the unit test runner from picking up the e2e folder. Leave dependencies installed in this "
+            "checkout, because Orch uses them.\n"
+            "5. Keep the tests few and fast: the suite must finish within 10 minutes."
+        ),
+        output_expectations=["Playwright tests for the changed UI, or the reason none is needed"],
+    ),
 ]
 
 

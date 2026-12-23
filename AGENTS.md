@@ -43,5 +43,7 @@ be clear, specific, conversational, and use normal punctuation without em dashes
 - Exception: backend start and restart run the startup checks (`make lint-python`
   and `make smoke`) on their own, and a failure blocks the start. That gate is
   expected. It does not permit agents to run test loops during implementation.
+- Exception: a change to what people see in `web/` comes with a Playwright test in `web/e2e/`. Agents write it but
+  do not run it. Orch runs `make web-e2e` itself between implementation and review (`workflows/ui_tests.py`).
 - When workflow engine, graph, role or envelope behavior changes, keep
   `tests/test_graph_smoke.py` passing, because a failing smoke run blocks restarts.

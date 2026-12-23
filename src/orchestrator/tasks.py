@@ -215,6 +215,9 @@ class TaskService:
                 isolate = isolation == 'always' or isolation == 'auto' and any(r['sandbox'] != 'read-only' for r in settings['roles'].values())
             else:
                 settings['effective_role'] = self.role(settings)
+                if settings['effective_role']['sandbox'] != 'read-only':
+                    from orchestrator.workflows.ui_tests import CHAT_NOTE, skill_text
+                    settings['effective_role']['system_prompt'] += skill_text(self.orch) + CHAT_NOTE
                 isolate = isolation == 'always' or isolation == 'auto' and settings['effective_role']['sandbox'] != 'read-only'
             target_workspace_id = workspace_id
             base_branch, checkout = settings.get('base_branch'), settings.get('checkout', 'new')

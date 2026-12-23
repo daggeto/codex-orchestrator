@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock
 
+from orchestrator.skills import create_default_registry
 from orchestrator.state.store import AgentRecord, ThreadRecord, StateStore, SCHEMA_VERSION
 from orchestrator.tasks import Conflict, TaskService
 from orchestrator.roles.loader import RoleConfig
@@ -26,6 +27,7 @@ class OwnershipTests(unittest.IsolatedAsyncioTestCase):
         self.orch.config.default_approval_policy = 'on-failure'
         self.orch.config.default_sandbox = 'workspace-write'
         self.orch.roles = {'writer': RoleConfig(name='writer')}
+        self.orch.skills = create_default_registry()
         self.service = TaskService(self.orch)
         self.service.execute = AsyncMock()
 

@@ -318,6 +318,14 @@ COMMANDS = (
             "then copy changed values into web/src/styles/tokens.css; make lint-css reports any value that disagrees. "
             "Needs only Node, not installed dependencies.",
             ("make tokens",)),
+    Command("web-e2e", "Run the dashboard's Playwright tests on fake data.", "npm", ("run", "e2e", "--"),
+            "Starts Vite on ORCH_UI_PORT (default 4319) and opens the dashboard at 400px and 1280px wide in light and dark. "
+            "Every API call is faked (web/e2e/orch.ts), so no backend, project or agent is used. The tests check content and "
+            "actions and compare screenshots under web/e2e/*-snapshots/. A missing screenshot is written and fails that first "
+            "run; delete a file to have it taken again, or pass ARGS='--update-snapshots' to replace every changed one. Screenshots belong to macOS, "
+            "so take them there. First run make web-install, then npx playwright install chromium in web/. "
+            "During workflow tasks Orch runs these tests itself between implementation and review (docs/ui-tests.md).",
+            ("make web-e2e", "make web-e2e ARGS='task.e2e.ts'", "make web-e2e ARGS='--update-snapshots'")),
     Command("lint-css", "Check that app CSS uses design tokens and the token files agree.", "npm", ("run", "lint:css"),
             "Fails when design-system/css/tokens.css is stale, when a color, shadow, spacing, radius or size in "
             "web/src/styles/tokens.css differs from tokens.json, or when any other stylesheet in web/src uses a raw color "

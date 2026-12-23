@@ -9,6 +9,7 @@
     "typecheck": "\"$npm_node_execpath\" node_modules/typescript/bin/tsc --noEmit",
     "build": "\"$npm_node_execpath\" node_modules/typescript/bin/tsc --noEmit && \"$npm_node_execpath\" node_modules/vite/bin/vite.js build",
     "test": "\"$npm_node_execpath\" node_modules/vitest/vitest.mjs run",
+    "e2e": "\"$npm_node_execpath\" node_modules/@playwright/test/cli.js test",
     "tokens": "\"$npm_node_execpath\" scripts/design-tokens.mjs generate",
     "lint:css": "\"$npm_node_execpath\" scripts/design-tokens.mjs check"
   },
@@ -35,6 +36,7 @@
     "tw-animate-css": "1.4.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.3.3",
     "@types/node": "^24.19.2",
     "@types/react": "^19.2.0",
