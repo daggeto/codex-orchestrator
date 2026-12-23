@@ -86,7 +86,7 @@ orch workflow show YOUR_SAVED_RUN_ID
 | --- | --- | --- |
 | `required_checks` | empty | Exact comma-separated check/job names that must succeed; include the preview check when preview readiness is required |
 | `max_ci_repairs` | `3` | Maximum CI repair attempts, preserved on resume |
-| `max_review_revisions` | `3` | Maximum review revision attempts, preserved on resume |
+| `max_review_revisions` | `1` | Fixes after a review before the task asks you to continue or stop, preserved on resume |
 | `poll_interval` | `30` | Seconds between queries; minimum 20 |
 | `monitor_timeout` | `0` | Seconds of monitoring per publication; zero waits until green, failure or interruption |
 | `checks_grace_seconds` | `120` | Registration grace for missing checks before reporting unavailable CI evidence |

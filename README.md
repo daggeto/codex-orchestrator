@@ -204,14 +204,16 @@ continues. The web conversation view shows the block as a result card.
 
 Built-in pipelines:
 
-- **small-change** (task and web default): prepare checkout → implement → combined review → up to 10 revision rounds with verification → recorded summary. No publication.
+- **small-change** (task and web default): prepare checkout → implement → combined review (skipped for small, low-risk changes) → one fix with verification → asks you if findings remain → recorded summary. No publication.
 - **feature** (editable graph, seeded on first start): Claude UX brief → Codex technical plan → developer plan approval → Codex implementation ⇄ Claude code review (with an optional architect escalation) → automated checks (failures return to implementation) → advisory Claude UX review → developer acceptance. Local only; run `pr-completion` afterwards to publish. Each author's work is checked by the other model family.
 - **pr-completion**: review committed branch changes, push to an existing/new
   PR/MR, poll CI, repair failures, review and push again until green
 
 Use `small-change` for routine changes to existing behavior. Implementer and
-reviewer use medium reasoning effort and reuse their conversations across up to 10 source
-revision rounds. There is no separate UX assessment, architecture plan, or model
+reviewer use medium reasoning effort and reuse their conversations across revisions. A review gets one fix round; if it still requests
+changes, the task asks you to continue, guide, approve or stop. The review is skipped when
+the committed change is small and low-risk: at most 3 files and 50 lines, no deletions, and
+nothing touching auth, secrets, data, dependencies or deployment (`workflows/review_skip.py`). There is no separate UX assessment, architecture plan, or model
 summary. The full task diff is still reviewed after a revision.
 
 Small tasks have one clear outcome, straightforward acceptance criteria, a localized

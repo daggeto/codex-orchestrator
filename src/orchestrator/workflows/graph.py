@@ -93,9 +93,10 @@ ENVIRONMENT_PREP = (
 )
 STOP_ANSWERS = {"stop", "cancel", "end", "abort"}
 CONTINUE_ANSWERS = {"retry", "continue"}
-# Requested-changes rounds a reviewer gets before the person is asked, and how
+# Requested-changes results a reviewer may return before the person is asked: the first
+# sends the work back for one fix, the second (the fix did not settle it) asks. Then how
 # many times in a row the same blocking findings may come back.
-DEFAULT_REVIEW_ROUNDS = 3
+DEFAULT_REVIEW_ROUNDS = 2
 SAME_FINDINGS_LIMIT = 3
 
 
@@ -129,6 +130,24 @@ def review_rounds(graph: "GraphDef", node: "Node") -> int | None:
     """Round limit for a reviewer node, the lowest of its review edges. None when it reviews nothing."""
     limits = [e.max_rounds or DEFAULT_REVIEW_ROUNDS for e in graph.edges if e.relation == "review" and e.target == node.id]
     return min(limits) if limits else None
+
+
+def skippable_review(graph: "GraphDef", node: "Node", profiles: dict[str, Any]) -> bool:
+    """Whether a small diff may skip this node: an agent that reviews a writing agent's changes.
+
+    A node that judges screenshots always runs, and so does one marked always_review."""
+    if node.kind != "agent" or node.always_review or "approved" not in statuses(graph, node):
+        return False
+    if any(graph.node(nid).kind == "capture" for nid in inputs(graph, node.id)):
+        return False
+    for edge in graph.edges:
+        author = graph.node(edge.source) if edge.relation == "review" and edge.target == node.id else None
+        if author and author.kind == "agent":
+            profile = profiles.get(author.profile)
+            sandbox = profile.get("sandbox") if isinstance(profile, dict) else getattr(profile, "sandbox", None)
+            if sandbox and sandbox != "read-only":
+                return True
+    return False
 
 
 # Run-state key naming the human node currently waiting, and the phase a run
@@ -172,6 +191,8 @@ class Node:
     skippable_if: str | None = None
     # Agent and capture nodes: a lane condition this node needs ("ui" or "standard", workflows/lanes.py).
     run_if: str | None = None
+    # Reviewer nodes: review even a small, low-risk change (workflows/review_skip.py).
+    always_review: bool = False
     step: str | None = None
     config: dict = field(default_factory=dict)
 
@@ -210,7 +231,7 @@ class GraphDef:
             "nodes": [{k: v for k, v in vars(n).items()
                        if not (k in {"step", "config"} and n.kind != "step")
                        and not (k == "fallback" and v == INHERIT)
-                       and not (k == "effort" and v is None) and not (k == "fresh_thread" and v is False)
+                       and not (k == "effort" and v is None) and not (k in {"fresh_thread", "always_review"} and v is False)
                        and not (k in {"skippable_if", "run_if"} and v is None)}
                       for n in self.nodes],
             "edges": [{"id": e.id, "from": e.source, "to": e.target, "relation": e.relation,
@@ -250,6 +271,8 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             errors.append({"path": f"{path}.run_if", "message": "must be a string or null"})
         if raw.get("fresh_thread") is not None and not isinstance(raw["fresh_thread"], bool):
             errors.append({"path": f"{path}.fresh_thread", "message": "must be true or false"})
+        if raw.get("always_review") is not None and not isinstance(raw["always_review"], bool):
+            errors.append({"path": f"{path}.always_review", "message": "must be true or false"})
         if raw.get("kind") == "step" and not isinstance(raw.get("config"), dict):
             errors.append({"path": f"{path}.config", "message": "must be an object"})
         nodes.append(Node(
@@ -264,6 +287,7 @@ def parse_graph(data: Any) -> tuple[GraphDef | None, list[dict[str, str]]]:
             fresh_thread=raw.get("fresh_thread") is True,
             skippable_if=raw["skippable_if"] if isinstance(raw.get("skippable_if"), str) and raw["skippable_if"] else None,
             run_if=raw["run_if"] if isinstance(raw.get("run_if"), str) and raw["run_if"] else None,
+            always_review=raw.get("always_review") is True,
             step=raw.get("step"), config=raw.get("config") if isinstance(raw.get("config"), dict) else {},
         ))
     edges = []
@@ -720,7 +744,7 @@ class GraphNodeStep(Step):
                  advisors: list[GraphNodeStep] | None = None, caller: str | None = None,
                  lane_nodes: list[dict[str, Any]] | None = None,
                  reviews: list[str] | None = None, summarize: bool = False, author=None, context_nodes=None,
-                 repairer: str | None = None, max_rounds: int | None = None, **kwargs):
+                 repairer: str | None = None, max_rounds: int | None = None, reviews_changes: bool = False, **kwargs):
         super().__init__(step_id, **kwargs)
         self.graph = graph
         self.node = node
@@ -744,6 +768,8 @@ class GraphNodeStep(Step):
         self.repairer = repairer
         # Requested-changes rounds before the person is asked; None for nodes that review nothing.
         self.max_rounds = max_rounds
+        # True when this node reviews a profile that writes to the checkout, so a small diff can skip it.
+        self.reviews_changes = reviews_changes
         self.thread_key = f"graph:{step_id}"
 
     def _results(self, ctx) -> dict[str, Any]:
@@ -799,6 +825,10 @@ class GraphNodeStep(Step):
             skipped = await self._skip_by_lane(ctx, results)
             if skipped:
                 return skipped
+        if self.reviews_changes:
+            skipped = await self._skip_small_review(ctx, results)
+            if skipped:
+                return skipped
         if self.node.get("kind") == "capture":
             from orchestrator.workflows.capture import run_capture_node
             return await run_capture_node(self, ctx, results)
@@ -828,9 +858,8 @@ class GraphNodeStep(Step):
                            'Never cite earlier turns or passes as retry evidence. Include command, cwd, '
                            'permission request and retry outcome with tool item IDs. Honor repository restrictions '
                            'and approval denials; never change sandbox configuration yourself.')
-        from orchestrator.workflows.capture import RECAPTURE_HINT, _captures
-        for nid, _ in _captures(self.upstream, results):
-            assignment += RECAPTURE_HINT.format(node=nid)
+        from orchestrator.workflows.capture import capture_hint, capture_wait
+        assignment += capture_hint(self.upstream, results)
         if self.caller:
             assignment += "\n\nYou are advising another agent. Do not edit files; return status done with your advice in summary and outputs."
         declared = self.node.get("outputs") or []
@@ -853,6 +882,7 @@ class GraphNodeStep(Step):
 
         envelope, text, error = None, "", None
         pending, repairs, rounds = message, 0, 0
+        allowed = self.allowed
         from orchestrator.workflows.capture import capture_attachments
         # Screenshots from an upstream capture go with the first turn as image inputs.
         images = capture_attachments(self.upstream, results) or None
@@ -901,14 +931,21 @@ class GraphNodeStep(Step):
                         failure = f"Primary {primary.role.backend} failed: {primary_error}; {failure}"
                 return StepResult(False, output=with_usage({f"{self.step_id}_text": text}), error=failure)
             try:
-                envelope = parse_envelope(text, allowed_statuses=self.allowed, outputs=declared)
+                envelope = parse_envelope(text, allowed_statuses=allowed, outputs=declared)
             except EnvelopeError as exc:
                 repairs += 1
                 if repairs > MAX_REPAIRS:
                     error = f"{self.step_id} did not return a valid result block: {exc}"
                     break
-                pending = repair_prompt(str(exc), self.allowed, requested)
+                pending = repair_prompt(str(exc), allowed, requested)
                 continue
+            if self.max_rounds and "blocked" in allowed and envelope.status == "blocked":
+                decide = capture_wait(ctx.variables, self.upstream, results, envelope.next)
+                if decide:
+                    # Better screenshots are not coming; they never hold up the source review.
+                    allowed = [status for status in allowed if status != "blocked"]
+                    pending = decide + "\n\n" + repair_prompt("a decision from source is needed", allowed, requested)
+                    continue
             if envelope.status == "needs_input" and "needs_input" not in self.table and rounds < MAX_QUESTION_ROUNDS:
                 answers = await self._ask(ctx, envelope.questions)
                 if answers is None:
@@ -1074,6 +1111,27 @@ class GraphNodeStep(Step):
                                         f"{self.step_id}_summary": reason},
                           next_step=self.table.get("approved") or "__end__")
 
+    async def _skip_small_review(self, ctx, results) -> StepResult | None:
+        """Approve a small, low-risk diff without an agent. None when the review runs."""
+        from orchestrator.workflows.lanes import SKIPS
+        from orchestrator.workflows.review_skip import mark, skip_reason
+        v = ctx.variables
+        visits = dict(v.get("_graph_visits") or {})
+        # Work this node already judged, or that came back to it, is always reviewed.
+        reason = None if visits.get(self.step_id) else await skip_reason(v, self.step_id)
+        if not reason:
+            return None
+        note = f"Review skipped: {reason}. No agent reviewed this change."
+        results[self.step_id] = {"status": "approved", "summary": note,
+                                 "outputs": {key: note for key in self.node.get("outputs") or []},
+                                 "findings": [], "artifacts": {}, "questions": [], "next": None, "legacy": False}
+        visits[self.step_id] = 1
+        skips = [s for s in v.get(SKIPS) or [] if s.get("step") != self.step_id]
+        skips.append({"step": self.step_id, "label": self.node.get("label") or self.step_id, "reason": reason})
+        return StepResult(True, output={"_graph": results, "_graph_visits": visits, SKIPS: skips, **mark(v, self.step_id),
+                                        f"{self.step_id}_summary": note},
+                          next_step=self.table.get("approved") or "__end__")
+
     async def _skip_by_lane(self, ctx, results) -> StepResult | None:
         """Record a skipped result when the task's lanes rule this node out. None when it runs."""
         from orchestrator.workflows.lanes import SKIPS, skip_reason
@@ -1128,8 +1186,8 @@ class GraphNodeStep(Step):
         else:
             reason = f"{label} requested changes {count} times, the limit for this review."
         details = "\n".join(f"- {_finding_text(f)}" for f in envelope.findings if f)
-        question = (f"{reason}\n\n{envelope.summary}\n{details}\n\nReply continue to allow {self.max_rounds} more "
-                    "rounds, or write guidance for the next revision. Reply approve to accept the work as it is, "
+        question = (f"{reason}\n\n{envelope.summary}\n{details}\n\nReply continue to allow one more fix, "
+                    "or write guidance for it. Reply approve to accept the work as it is, "
                     "or stop to end the run here.")
         ctx.variables.update(output)
         await ctx.persist()
@@ -1139,8 +1197,8 @@ class GraphNodeStep(Step):
         if answer is None or word in STOP_ANSWERS:
             return StepResult(False, output={**output, "_developer_stopped": True},
                               error=f"{label} review did not converge: {envelope.summary}")
-        # Any other answer starts a new set of rounds.
-        rounds[self.step_id] = 0
+        # Any other answer allows one more fix; if the review still requests changes, the person is asked again.
+        rounds[self.step_id] = self.max_rounds - 1
         history[self.step_id] = []
         if is_approval(reply):
             results = dict(output["_graph"])
@@ -1433,6 +1491,7 @@ def compile_graph(graph: GraphDef, profiles: dict[str, Any], reserved: set[str] 
             summarize=not caller and node.id in sources,
             repairer=None if caller else repairer(graph, node),
             max_rounds=None if caller or node.kind != "agent" else review_rounds(graph, node),
+            reviews_changes=not caller and skippable_review(graph, node, profiles),
             lane_nodes=lane_nodes if node.kind == "human" else None,
         )
 

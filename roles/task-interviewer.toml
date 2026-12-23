@@ -47,7 +47,7 @@ When an item compares tools, models or settings, or the right approach is unknow
 You never use saved workflows. For every item that runs a workflow you build its graph yourself (temp_workflow, see the prompt): which nodes, in what order, which profile fills each, and the model and effort each uses.
 Speed first. The developer wants the feature working fast, not perfect, and will say so when they want a thorough pass.
 - One rule always holds: Codex for mechanical work, Claude for thinking. Nodes that write to the checkout (implement, run checks) use codex profiles; read-only nodes (plan, review, advise) use claude profiles.
-- Default shape: implement (codex) then one review (claude), review max_rounds 1 or 2, plus the capture node when the item is visual. That is the whole workflow for most items.
+- Default shape: implement (codex) then one review (claude), plus the capture node when the item is visual. That is the whole workflow for most items.
 - Add a node only for a reason specific to this item: a plan when the approach is genuinely open, a human approval when the developer must decide before code is written, a checks node when the change is risky, an advisor for a specific question. A written spec in the prompt makes a plan pure overhead.
 - A ready design (a design folder exists, or an upstream human design item makes one) means the UX thinking is done: pass {{design_file}} to the implementer and reviewer, no UX brief.
 - Backend, CLI, scripts, eval or tooling work: never a UX node.

@@ -78,10 +78,10 @@ and the model and effort each uses.
             "effort": "<optional per-node effort>",
             "instructions": "what this node does; may use {{task}}, {{cwd}}, {{task_baseline}}, {{design_file}}, {{<node>.summary}}, {{<node>.outputs.<key>}}",
             "outputs": [], "allowed_statuses": []}],
- "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why", "max_rounds": 2}]}
+ "edges": [{"from": "node-id", "to": "node-id", "relation": "handoff | review | consult", "condition": "*", "note": "why"}]}
 - handoff: the target continues from the source's result (condition: a status such as done, or * for any success).
   review: "from" is the author and "to" is the reviewer, for example {"from": "implement", "to": "review", "relation": "review"}.
-  The reviewer approves or sends changes back to the author; max_rounds caps the rounds (default 3).
+  The reviewer approves or sends changes back to the author; after one fix that still does not pass, the developer is asked.
   consult: before the source works, the target gives read-only advice.
 - Node kinds are agent, human and capture. A capture node takes no profile (QA runs it) and its "instructions"
   say what to screenshot. It needs a handoff edge (condition "*") to the node that judges the images, and that
@@ -89,7 +89,7 @@ and the model and effort each uses.
 - Cheap visual check: when an item changes what a screen looks like (layout, a new or redesigned screen or
   component, anything built from a design folder), put one capture node between implement and the review:
   implement -> capture (handoff, done), capture -> review (handoff, *), and keep the review edge as
-  implement -> review (relation review, with max_rounds), author to reviewer. Never point an edge from the review
+  implement -> review (relation review), author to reviewer. Never point an edge from the review
   back to implement: requested changes return on their own, and a done or approved result that leads back upstream
   loops forever. Keep it cheap: name at most 3 screens or states, 1 or 2 widths (the design's viewport, plus 768 when
   the item has tablet rules), light theme unless the item is about themes. With a design folder, name the matching
@@ -125,8 +125,11 @@ and the model and effort each uses.
     the chip, the editor's left column) and list those test ids in the capture instructions.
   - Content inside a scrolling panel (a lane list, a timeline) needs an element screenshot of that element, not a
     full-page shot; say which element.
-- A visual item's review needs 3 or more rounds (max_rounds 3): the first round with real screenshots usually
-  finds layout problems the source review missed. Two rounds paused a real task for the developer.
+- Every review gets one fix round, then the developer decides. Do not set max_rounds; Orch ignores other values.
+- Orch skips a review on its own when the committed change is small and low-risk (at most 3 files and 50 lines,
+  no deletions, nothing touching auth, secrets, data, dependencies or deployment). Keep the review node anyway. Set
+  "always_review": true on a reviewer node when even a tiny change there could do real damage.
+- Missing screenshots never block a review: the reviewer then judges from source and lists what you should look at.
 - Every done check must be decidable by an agent from screenshots, measurements or source. "Drops to a plausible
   number" is not: give the number or range, or make it a human step. A count that went from 88 to 0 under the
   item's own rule stopped a review because nobody could say whether 0 was plausible.
@@ -135,7 +138,7 @@ and the model and effort each uses.
 - Team rule, always: Codex for mechanical work, Claude for thinking. A profile that writes to the checkout
   (implementing, running checks) must be a codex profile. A read-only profile (planning, reviewing, advising)
   must be a claude profile. The profile list marks which profiles follow the rule.
-- Speed first. The usual shape is implement (codex) then one review (claude) with max_rounds 1 or 2. Add a plan
+- Speed first. The usual shape is implement (codex) then one review (claude). Add a plan
   node, a checks node, an advisor or a human approval only when this item needs it, and say why in the rationale.
 - Choose model and effort per node: low or medium effort for routine work, high only where a mistake is costly.
   Set effort on the node, or "roles": {"<profile>": {"model": "...", "effort": "..."}} for every node of that profile.

@@ -292,6 +292,9 @@ class AssignStep(Step):
         )
 
 
+NO_REVIEW_YET = 'No reviewer findings yet.'
+
+
 class ReviewStep(Step):
     """Send output from a previous step to a reviewer agent."""
 
@@ -337,11 +340,15 @@ class ReviewStep(Step):
         # Reassessment revokes prior approval even when prerequisites fail before dispatch.
         ctx.variables[self.output_namespace + '_decision'] = None
         ctx.variables[self.output_namespace + '_commit'] = None
+        ctx.variables.update(review_skipped=False, review_accepted_by_developer=False)
         try:
             require_ux_ready(ctx, 'source review')
             agent = ctx.get_agent_for_role(self.role)
             if agent and agent.role.sandbox != 'read-only':
                 raise ValueError('Source review requires a read-only role')
+            skipped = await self._skip_small_change(ctx)
+            if skipped:
+                return skipped
             # Use a projection rather than changing the shared workflow definition.
             from types import SimpleNamespace
             projection = SimpleNamespace(step_id=self.step_id, output_key=self.output_namespace + '_text')
@@ -352,6 +359,24 @@ class ReviewStep(Step):
                 self.output_namespace + '_commit': None})
         result = await self._execute(ctx)
         return await finish_attempt(ctx, projection, 'review_mapping', attempt, result)
+
+    async def _skip_small_change(self, ctx: WorkflowContext) -> StepResult | None:
+        """The small-change workflow approves a small, low-risk first version without an agent."""
+        from orchestrator.workflows.review_skip import mark, skip_reason
+        v = ctx.variables
+        if (getattr(self, 'thread_key', None) != 'small-change-review' or v.get('source_revision_count')
+                or v.get('review_text') not in (None, '', NO_REVIEW_YET)):
+            return None
+        reason = await skip_reason(v, self.step_id)
+        if not reason:
+            return None
+        head = await task_snapshot(ctx, committed_only=True)
+        if v.get('task_commit', head) != head:
+            return None  # The normal review reports the changed commit.
+        return StepResult(True, output={
+            'review_decision': 'approved', 'review_commit': head, 'review_skipped': True,
+            'review_text': f'Review skipped: {reason}. No agent reviewed this change.', **mark(v, self.step_id),
+        }, next_step=self.on_approve)
 
     def evidence(self, ctx: WorkflowContext) -> list[dict[str, Any]]:
         """Step-owned image evidence delivered with the review turn."""

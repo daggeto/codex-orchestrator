@@ -37,6 +37,7 @@ from typing import Any
 from orchestrator.design_files import DESIGN_SLUG
 from orchestrator.workflows.capture import add_visual_review
 from orchestrator.roles.loader import RoleConfig
+from orchestrator.workflows.graph import DEFAULT_REVIEW_ROUNDS
 
 ITEM_KINDS = ("workflow", "chat", "human")
 DONE_WHEN = ("manual", "design_folder")
@@ -59,6 +60,13 @@ def expected_backend(profile) -> str:
     return THINKING_BACKEND if _value(profile, "sandbox") == "read-only" else MECHANICAL_BACKEND
 
 
+def _limit_rounds(graph: dict[str, Any]) -> None:
+    """One review and one fix, then the developer is asked: plan reviews never get more rounds."""
+    for edge in graph.get("edges") or []:
+        if isinstance(edge, dict) and type(edge.get("max_rounds")) is int and edge["max_rounds"] != DEFAULT_REVIEW_ROUNDS:
+            edge["max_rounds"] = DEFAULT_REVIEW_ROUNDS
+
+
 def _team_rule(graph: dict[str, Any], profiles: dict[str, Any], path: str, problems) -> None:
     for i, node in enumerate(graph.get("nodes") or []):
         if not isinstance(node, dict):
@@ -73,13 +81,6 @@ def _team_rule(graph: dict[str, Any], profiles: dict[str, Any], path: str, probl
                                          if isinstance(e, dict)):
             _problem(problems, f"{where}", "a capture node must hand its screenshots to the review "
                                            "or human node that judges them")
-        if kind == "capture":
-            # The first round with real screenshots finds layout problems; two rounds stopped a task for the developer.
-            for j, edge in enumerate(graph.get("edges") or []):
-                rounds = edge.get("max_rounds") if isinstance(edge, dict) and edge.get("relation") == "review" else None
-                if isinstance(rounds, int) and rounds < 3:
-                    _problem(problems, f"{path}.edges[{j}].max_rounds",
-                             "a workflow with screenshot review needs at least 3 review rounds")
         profile = profiles.get(node.get("profile")) if kind in ("agent", "capture") else None
         if profile is None:
             continue
@@ -362,6 +363,7 @@ async def validate_plan(orch, raw: Any) -> tuple[dict[str, Any] | None, list[dic
                 if proposal:
                     graph = {k: v for k, v in proposal["workflow"].items() if k != "name"}
                     add_visual_review(graph)
+                    _limit_rounds(graph)
                     clean["temp_workflow"] = graph
                     clean["temp_profiles"] = proposal["profiles"]
                     profiles = known_profiles(orch, [p for p in proposal["profiles"] if isinstance(p.get("name"), str) and p.get("backend")])

@@ -14,16 +14,17 @@ from orchestrator.workflows.ux_evidence import REPORT_FORMAT, UXCaptureStep, UXR
 from orchestrator.workflows.steps import (
     AssignStep,
     GateStep,
+    NO_REVIEW_YET,
     ReviewStep,
 )
 from orchestrator.workflows.small_change import (
     SMALL_CHANGE_INSTRUCTIONS, SmallChangeAssignment, SmallChangeCheckpoint, SmallChangeSummary,
-    MAX_SOURCE_REVISIONS, REVISION_REVIEW_INSTRUCTIONS, SmallChangeRevisionGate,
+    REVISION_REVIEW_INSTRUCTIONS, SmallChangeRevisionGate,
 )
 
 
 def _small_change_workflow() -> Workflow:
-    """Implement and review with up to ten revisions before a user checkpoint."""
+    """Implement, review, allow one fix, then ask the person."""
     review = (
         "Review the complete task diff with git diff {task_baseline}..HEAD in {cwd}.\n"
         "Request: {task_description}\nDeliverables: {source}\n"
@@ -35,8 +36,8 @@ def _small_change_workflow() -> Workflow:
     ) + REVISION_REVIEW_INSTRUCTIONS
     return Workflow(
         name="small-change",
-        description="Small local change → combined review → up to 10 revisions; unresolved findings include the reviewer's explanation",
-        max_iterations=MAX_SOURCE_REVISIONS * 3 + 10,
+        description="Small local change → combined review (skipped when small and low-risk) → one fix → asks you if the review still requests changes",
+        max_iterations=40,
         initial_variables={"source_revision_count": 0},
         role_overrides={
             "implementer": {"config_overrides": {"model_reasoning_effort": '"medium"'}},
@@ -271,7 +272,7 @@ def _final_checks(workflow):
     workflow.review_policy = "reviewer-v1"
     workflow.initial_variables.setdefault('ux_assessment', 'No separate UX plan supplied; use applicable request criteria.')
     workflow.initial_variables.setdefault('plan', 'No separate architecture plan supplied; preserve existing contracts.')
-    workflow.initial_variables.setdefault('review_text', 'No reviewer findings yet.')
+    workflow.initial_variables.setdefault('review_text', NO_REVIEW_YET)
     # Alternative review/verify steps share one decision and one approved commit.
     reviews = list({s.output_namespace: s for s in reversed(workflow.steps)
                     if isinstance(s, ReviewStep) and s.role == 'reviewer' and not s.advisory}.values())

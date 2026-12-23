@@ -12,7 +12,7 @@ from orchestrator.workflows.steps import AssignStep, Step, StepResult
 from orchestrator.workflows.merge_request import _run
 from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS
 from orchestrator.workflows.decisions import EXPAND, ask, guidance, is_stop
-from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS, decide_scope, source_revision_failure
+from orchestrator.workflows.small_change import APPROVE, MAX_SOURCE_REVISIONS, STOP, ask_after_fix, decide_scope, source_revision_failure, with_guidance
 
 DEFER_CHECKS = (
     "\n\nWorkflow validation policy: source stages must not run tests, typecheck, or lint. "
@@ -497,6 +497,7 @@ class FinalValidationStep(Step):
                     return await stop('no_progress', 'The repair produced no new committed changes.',
                                       ['Inspect the implementer response and failing checks; provide a concrete repair before continuing.'], checks)
                 for review in self.reviews:
+                    fixes = 0  # Each repair gets its own review and fix before the person is asked.
                     while True:
                         v[review.source_key] = v['implementation']
                         v[f'{review.source_key}_files'] = v.get('implementation_files', [])
@@ -518,11 +519,20 @@ class FinalValidationStep(Step):
                         if decision == 'approved':
                             break
                         count = v.get('source_revision_count', 0)
-                        if count >= MAX_SOURCE_REVISIONS:
-                            failure = source_revision_failure(ctx, [f'{review.output_namespace}_decision'])
-                            v.update(failure.output)
-                            return await stop('review', failure.error,
-                                              ['Inspect the remaining reviewer findings and clarify or split the task.'], checks)
+                        if fixes >= MAX_SOURCE_REVISIONS:
+                            text = f'{review.output_namespace}_text'
+                            choice, note = await ask_after_fix(ctx, v.get(text, ''))
+                            if choice == APPROVE:
+                                v.update({f'{review.output_namespace}_decision': 'approved', 'review_accepted_by_developer': True,
+                                          text: 'Accepted by the developer with these findings open:\n\n' + v.get(text, '')})
+                                break
+                            if choice == STOP:
+                                failure = source_revision_failure(ctx, [f'{review.output_namespace}_decision'])
+                                v.update(failure.output)
+                                return await stop('review', failure.error,
+                                                  ['Inspect the remaining reviewer findings and clarify or split the task.'], checks)
+                            v[text] = with_guidance(v.get(text, ''), note)
+                        fixes += 1
                         v['source_revision_count'] = count + 1
                         await ctx.persist()
                         revision = AssignStep(

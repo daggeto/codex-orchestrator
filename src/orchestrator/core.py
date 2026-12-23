@@ -206,6 +206,7 @@ class Orchestrator:
         await self.workflow_defs.adopt_baseline_checks()
         await self.workflow_defs.adopt_lanes()
         await self.workflow_defs.remove_visual_qa()
+        await self.workflow_defs.adopt_one_fix_review()
         from orchestrator.workflows.task_plan import restore_temp_workflows
         await restore_temp_workflows(self)
 

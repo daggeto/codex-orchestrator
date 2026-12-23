@@ -234,14 +234,43 @@ async def main_servers(root: str | None) -> tuple[Path | None, list[dict]]:
 
 DESIGN_SCREEN = re.compile(r"design/[\w.-]+/screens/([\w.-]+)\.html")
 MEASURE_WORDS = re.compile(r"\b(measure|measured|measurements?|bounding box(es)?)\b", re.I)
-RECAPTURE_LIMIT = 2
+RECAPTURE_LIMIT = 1
 # Told to every agent node that receives a capture, so bad screenshots go back to capture.
 RECAPTURE_HINT = (
     '\n\nIf the screenshots from {node} are missing, show the wrong state, or lack a design '
     'reference or measurement you need, and the code itself needs no change, return status blocked '
     'with "next": "{node}" in the result block and say exactly what to retake. That capture then runs '
-    'again on the same commit; the implementer is not involved.'
+    'again on the same commit, once; the implementer is not involved.'
 )
+NO_CAPTURE_HINT = (
+    '\n\nThere are no usable screenshots from {node}. That never blocks this step: do not return blocked or '
+    'request changes because of it. Judge from source and list the visual checks that remain for the developer.'
+)
+DECIDE_FROM_SOURCE = (
+    'No better screenshots will come from {node}. Missing or incomplete screenshots do not block this review. '
+    'Decide now from the source and the evidence you have, and list the visual checks that remain for the '
+    'developer. Request changes only for problems in the code.'
+)
+
+
+def recapture_available(variables: dict, node: str, capture: dict) -> bool:
+    """Whether a reviewer may still send this capture back: it took screenshots and has a retake left."""
+    used = (variables.get("_recaptures") or {}).get(f"{node}:{capture.get('commit') or ''}", 0)
+    return capture.get("status") == "captured" and used < RECAPTURE_LIMIT
+
+
+def capture_hint(upstream: list[str], results: dict[str, Any]) -> str:
+    return "".join((RECAPTURE_HINT if capture.get("status") == "captured" else NO_CAPTURE_HINT).format(node=nid)
+                   for nid, capture in _captures(upstream, results))
+
+
+def capture_wait(variables: dict, upstream: list[str], results: dict[str, Any], target: str | None) -> str | None:
+    """The follow-up for a reviewer blocked on a capture that cannot run again, or None."""
+    target = (target or "").strip()
+    capture = dict(_captures(upstream, results)).get(target)
+    if capture is None or recapture_available(variables, target, capture):
+        return None
+    return DECIDE_FROM_SOURCE.format(node=target)
 
 
 def request_recapture(variables: dict, source: str, target: str, reason: str, commit: str | None,

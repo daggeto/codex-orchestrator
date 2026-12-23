@@ -29,6 +29,7 @@ _APPROVED_BRIEF_MARKER = "workflow_approved_brief_skip"
 _BASELINE_CHECKS_MARKER = "workflow_baseline_checks"
 _CHECKS_SETUP_MARKER = "workflow_checks_prepare_dependencies"
 _LANES_MARKER = "workflow_lane_conditions"
+_ONE_FIX_MARKER = "workflow_small_change_one_fix_2026_12"
 _RETIRE_MARKER = "workflow_retire_unused_2026_12"
 _OLD_CHECKS_TEXT = "Do not edit source, install dependencies or perform browser acceptance."
 
@@ -342,6 +343,34 @@ class WorkflowDefService:
         from orchestrator.workflows.lanes import LANE_NODES, adopt
         await self._adopt_once(_LANES_MARKER, LANE_NODES, adopt, "now skips steps the task's lanes rule out")
 
+    async def adopt_one_fix_review(self) -> None:
+        """Once, update the stored small-change review text to the one-fix rule.
+
+        Only the wording this app wrote changes; the previous version stays in the
+        revision history. The limit itself is code (workflows/small_change.py)."""
+        if await self.store.one("SELECT value FROM meta WHERE key=?", (_ONE_FIX_MARKER,)):
+            return
+        from orchestrator.workflows.builtins import small_change_workflow
+        row = await self.store.one("SELECT * FROM workflow_defs WHERE name='small-change' AND deleted_at IS NULL")
+        if row:
+            old = json.dumps(row["definition"])
+            new = (old.replace("{source_revision_count} of 10 (0 is", "{source_revision_count} (0 is")
+                   .replace("On round 10, if you cannot approve", "From round 1 on, if you cannot approve"))
+            data = json.loads(new)
+            if "up to 10 revisions" in str(data.get("description")):
+                data["description"] = small_change_workflow().description
+            if data != row["definition"]:
+                errors = self.check(data, name="small-change", allow_fixed=True)[1]
+                if errors:
+                    logger.warning("Workflow small-change was left unchanged: %s", errors)
+                else:
+                    version = row["version"] + 1
+                    await self.store.write("UPDATE workflow_defs SET definition_json=?,version=?,updated_at=? WHERE name='small-change'",
+                                           (json.dumps(data), version, now()))
+                    await self._revision("small-change", version, data)
+        await self.store.write("INSERT OR REPLACE INTO meta VALUES (?, ?)", (_ONE_FIX_MARKER, now()))
+        await self.reload()
+
     async def _adopt_once(self, marker: str, names, adopt, done: str) -> None:
         """Apply ``adopt(name, definition)`` once to each named stored graph.
 
@@ -431,8 +460,7 @@ class WorkflowDefService:
             if 'final-validation' in types:
                 fixed_settings.append('Final automated checks by QA')
             if 'small-change-revision-gate' in types:
-                from orchestrator.workflows.small_change import MAX_SOURCE_REVISIONS
-                fixed_settings.append(f'Up to {MAX_SOURCE_REVISIONS} review revisions')
+                fixed_settings.append('Skips review of small, low-risk changes; one fix after a review, then asks you')
             if any(r.get('sandbox') == 'read-only' for r in settings.get('role_overrides', {}).values()):
                 fixed_settings.append('Read-only planner')
         return {"internal": settings.get('internal', False), 'fixed_settings': fixed_settings,

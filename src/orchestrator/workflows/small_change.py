@@ -7,13 +7,14 @@ from orchestrator.workflows.steps import AssignStep, Step, StepResult
 from orchestrator.workflows.scope import SCOPE_PROPOSAL_INSTRUCTIONS, extract_proposals
 
 
-MAX_SOURCE_REVISIONS = 10
+# Fixes the implementer makes after a review before the person is asked.
+MAX_SOURCE_REVISIONS = 1
 REVISION_REVIEW_INSTRUCTIONS = (
-    "\nSource revision round: {source_revision_count} of 10 (0 is the initial implementation). "
+    "\nSource revision round: {source_revision_count} (0 is the initial implementation). "
     "For any blocking finding, explain the concrete defect with file and line evidence, its root "
     "cause, whether this task introduced it or it already exists on the base commit {task_baseline} "
     "(pre-existing issues do not block unless the task makes them worse), the developer impact, "
-    "and the required fix. On round 10, if you cannot approve, include a concise "
+    "and the required fix. From round 1 on, if you cannot approve, include a concise "
     "explanation for the developer of why the issue remains unresolved after the revisions. "
     "Use the available revision history to distinguish recurring findings from newly found "
     "issues; do not invent causes when the evidence is insufficient. If the decision is "
@@ -44,16 +45,51 @@ def source_revision_failure(ctx, decision_keys):
             "No explanation was returned by this agent. Approval is missing; inspect its transcript.")
         )
     reason = (
-        f"Review remains unresolved after {MAX_SOURCE_REVISIONS} revision rounds. "
+        "Review still requests changes after the fix. "
         "The blocking agents reported:\n\n" + "\n\n".join(reports)
     )
     return StepResult(success=False, output={"summary": reason, "checkpoint_reason": reason}, error=reason)
 
 
+APPROVE, CONTINUE, STOP = "approve", "continue", "stop"
+
+
+async def ask_after_fix(ctx, findings: str) -> tuple[str, str]:
+    """Ask the person when a review still requests changes after the fix. Returns (choice, guidance).
+
+    STOP also covers a run where nobody can be asked."""
+    from orchestrator.workflows.decisions import ask, guidance, is_stop
+    from orchestrator.workflows.graph import is_approval
+    await ctx.persist()
+    answer = await ask(ctx, "**Review needs input**\n\nThe review still requests changes after the fix.\n\n" + findings.strip()
+                       + "\n\nReply continue to allow one more fix, or write guidance for it. Reply approve to accept "
+                         "the work as it is, or stop to end the run here.")
+    if is_stop(answer):
+        return STOP, ""
+    if is_approval(answer):
+        return APPROVE, ""
+    return CONTINUE, guidance(answer)
+
+
+def with_guidance(findings: str, note: str) -> str:
+    return findings + ("\n\nGuidance from the developer (follow it first):\n" + note if note else "")
+
+
 class SmallChangeRevisionGate(Step):
+    """Allow one fix after a review, then ask the person."""
+
     async def execute(self, ctx):
         count = ctx.variables.get("source_revision_count", 0)
         review = ctx.variables.get("review_text", "")
+        if count >= MAX_SOURCE_REVISIONS:
+            choice, note = await ask_after_fix(ctx, review)
+            if choice == APPROVE:
+                return StepResult(success=True, output={
+                    "review_decision": "approved", "review_accepted_by_developer": True,
+                    "review_text": "Accepted by the developer with these findings open:\n\n" + review}, next_step="validate")
+            if choice == CONTINUE:
+                return StepResult(success=True, output={"source_revision_count": count + 1,
+                                                        "review_text": with_guidance(review, note)}, next_step="revise")
         if count >= 3 and REVISION_CHURN_MARKER.search(review):
             reason = (
                 f"Review is not converging after {count} revision rounds: each fix introduced a new "
@@ -161,7 +197,10 @@ class SmallChangeSummary(Step):
     async def execute(self, ctx):
         report = ctx.variables["implementation"]
         report = report.removesuffix("SMALL_CHANGE_READY").rstrip()
+        review = (ctx.variables["review_text"] if ctx.variables.get("review_skipped")
+                  else "You accepted this change with review findings open." if ctx.variables.get("review_accepted_by_developer")
+                  else "Source review approved.")
         return StepResult(success=True, output={
-            "summary": report + "\n\nSource review approved. Publication disabled. "
+            "summary": report + "\n\n" + review + " Publication disabled. "
             "Browser acceptance remains pending.\nFinal validation: " + ctx.variables.get("validation_summary", "Not performed")
         }, next_step="__end__")

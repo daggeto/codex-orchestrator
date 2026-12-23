@@ -149,6 +149,11 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         design = patch("orchestrator.workflows.claude_design.run_design_node", fake_design)
         design.start()
         self.addCleanup(design.stop)
+        # The fake change is tiny, so its review would be skipped; only the skip tests want that.
+        skip = patch("orchestrator.workflows.review_skip.skip_reason", return_value=None)
+        self.no_skip = skip
+        skip.start()
+        self.addCleanup(patch.stopall)
         self.count = 0
         # Limit cooldowns are process-wide; no scenario may leak one into the next.
         fallback._cooldowns.clear()
@@ -364,16 +369,58 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, labels.count(checks))
         self.assertIn("checks", result.outputs["_environment_reports"])
 
-    async def test_review_with_the_same_findings_asks_at_round_three(self):
+    async def test_review_still_requesting_changes_after_one_fix_asks(self):
         graph, _ = compile_seed(FEATURE_GRAPH)
         review, implement = self.labels(graph, "review", "implement")
         same = FakeReply(status="changes_requested", findings=[ANALYZED_FINDING])
-        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={review: [same, same, same]})
-        # Rounds one and two go back to the implementer; round three asks the person, who approves.
+        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, script={review: [same, same]})
+        # The first result goes back to the implementer; the second asks the person, who approves.
         self.assertEqual(1, self.people.asked.count(review))
         labels = [turn.label for turn in self.registry.turns]
-        self.assertEqual((3, 3), (labels.count(review), labels.count(implement)))
+        self.assertEqual((2, 2), (labels.count(review), labels.count(implement)))
         self.assertEqual("approved", result.outputs["_graph"]["review"]["status"])
+
+    async def test_continue_allows_one_more_fix(self):
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        review, implement = self.labels(graph, "review", "implement")
+        same = FakeReply(status="changes_requested", findings=[ANALYZED_FINDING])
+        people = FakePeople(answers={review: ["continue", "approve"]})
+        await self.run_to_end(FEATURE_GRAPH, script={review: [same, same, same]}, people=people)
+        self.assertEqual(2, people.asked.count(review))
+        self.assertEqual(3, [turn.label for turn in self.registry.turns].count(implement))
+
+    async def test_small_low_risk_change_skips_review_once(self):
+        self.no_skip.stop()
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        review, acceptance = self.labels(graph, "review", "acceptance")
+        people = FakePeople(answers={acceptance: ["Please change the label."]})
+        graph, result, _ = await self.run_to_end(FEATURE_GRAPH, people=people)
+        # The first version skips review; the version you sent back is reviewed.
+        self.assertEqual(1, [turn.label for turn in self.registry.turns].count(review))
+        self.assertEqual(["review"], result.outputs["_skipped_reviews"])
+
+    async def test_sensitive_change_is_reviewed(self):
+        self.no_skip.stop()
+        graph, _ = compile_seed(FEATURE_GRAPH)
+        review, implement = self.labels(graph, "review", "implement")
+        await self.run_to_end(FEATURE_GRAPH, script={implement: [FakeReply(path="src/auth/login.py")]})
+        self.assertEqual(1, [turn.label for turn in self.registry.turns].count(review))
+
+    async def test_missing_screenshots_do_not_block_review(self):
+        legacy, script, implement, _ = self.capture_graph()
+        graph, _ = compile_seed(legacy)
+        review, = self.labels(graph, "review")
+        script[review] = [FakeReply(text='```orchestrator-result\n' + json.dumps({
+            "status": "blocked", "summary": "No screenshots.", "outputs": {"findings": "none"}, "next": "capture"}) + '\n```')]
+        legacy["nodes"] = [{**n, "allowed_statuses": ["approved", "changes_requested", "blocked"]} if n["id"] == "review" else n
+                           for n in legacy["nodes"]]
+        failed = (None, "npm is not on the orchestrator's PATH.")
+        with patch("orchestrator.workflows.playwright_tools.prepare", return_value=failed):
+            graph, result, _ = await self.run_to_end(legacy, script=script)
+        # The reviewer is told to decide from source in the same visit; nobody is asked and nothing reruns.
+        self.assertEqual("approved", result.outputs["_graph"]["review"]["status"])
+        self.assertEqual(1, [turn.label for turn in self.registry.turns].count(implement))
+        self.assertNotIn(review, self.people.asked)
 
     async def test_approved_design_skips_plan_approval(self):
         graph, workflow = compile_seed(FEATURE_DESIGNED_GRAPH)

@@ -48,7 +48,7 @@ class PrepareCompletionStep(PrepareMergeRequestStep):
             for name, default, minimum in (
                 ("poll_interval", 30, 20), ("monitor_timeout", 0, 0),
                 ("checks_grace_seconds", 120, 20), ("max_ci_repairs", 3, 0),
-                ("max_review_revisions", 3, 0),
+                ("max_review_revisions", 1, 0),
             ):
                 v[name] = int(v.get(name, default))
                 if v[name] < minimum:
@@ -427,7 +427,19 @@ class RepairCompletionStep(AssignStep):
             return gate_failure(ctx, self.step_id, exc)
         ci = v.get("completion_repair_reason") == "ci"
         count_key, limit_key = ("ci_repair_count", "max_ci_repairs") if ci else ("review_revision_count", "max_review_revisions")
-        if int(v[count_key]) >= v[limit_key]:
+        if not ci and int(v[count_key]) >= v[limit_key]:
+            from orchestrator.workflows.decisions import ask, guidance, is_stop
+            await ctx.persist()
+            answer = await ask(ctx, "**Review needs input**\n\nThe review still requests changes after the allowed fixes.\n\n"
+                               + str(v.get("review_text") or "").strip()
+                               + "\n\nReply continue to allow one more fix, or write guidance for it. Reply stop to end the run "
+                                 "here. Nothing is published until the review approves.")
+            if is_stop(answer):
+                return _blocked(f"Reached {limit_key}={v[limit_key]}; inspect review_text before resuming")
+            note = guidance(answer)
+            if note:
+                v["review_text"] = f"{v.get('review_text') or ''}\n\nGuidance from the developer (follow it first):\n{note}"
+        elif int(v[count_key]) >= v[limit_key]:
             return _blocked(f"Reached {limit_key}={v[limit_key]}; inspect mr_ci_report and review_text before resuming")
         try:
             root = v["mr_repo"]
