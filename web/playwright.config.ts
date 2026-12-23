@@ -10,8 +10,8 @@ export default defineConfig({
   testMatch: '*.e2e.ts',
   forbidOnly: true,
   reporter: 'list',
-  // Text renders a little differently between macOS versions, but not across this much of a page.
-  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.005 } },
+  // Small enough that a moved button or a changed label fails.
+  expect: { toHaveScreenshot: { maxDiffPixels: 100 } },
   use: { baseURL: `http://127.0.0.1:${port}`, locale: 'en-GB', timezoneId: 'Europe/Vilnius', trace: 'off' },
   projects: Object.entries(sizes).flatMap(([size, viewport]) => (['light', 'dark'] as const).map(colorScheme => ({
     name: `${size}-${colorScheme}`, use: { browserName: 'chromium' as const, viewport, colorScheme },
