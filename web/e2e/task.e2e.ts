@@ -1,4 +1,4 @@
-import { ago, expect, expectNoSidewaysScroll, fakeApi, progress, taskView, tasks, test } from './orch';
+import { ago, expect, expectNoSidewaysScroll, expectUsageAboveContent, fakeApi, progress, taskView, tasks, test } from './orch';
 
 test('a stopped task says why and what to do next', async ({ page }) => {
   await fakeApi(page, {
@@ -23,6 +23,7 @@ test('a stopped task says why and what to do next', async ({ page }) => {
   await expect(main.getByRole('heading', { name: 'Your next steps' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue from Review' })).toBeEnabled();
   await expectNoSidewaysScroll(page);
+  await expectUsageAboveContent(page);
   await expect(page).toHaveScreenshot('task-stopped.png');
 });
 

@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import io
+import json
+import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,6 +143,21 @@ class UiTests(unittest.IsolatedAsyncioTestCase):
             record = await ui_tests.check(self.ctx, AsyncMock(return_value="ok"))
         self.assertEqual("not_run", record["status"])
         self.assertIn("sandbox-exec", record["lines"][0])
+
+    @unittest.skipUnless(shutil.which("sandbox-exec"), "needs the macOS sandbox")
+    def test_sandbox_reaches_only_this_machine_and_not_orch(self):
+        # 192.0.2.1 is reserved for documentation, so nothing real is contacted if the sandbox fails.
+        code = ("import json, socket, sys\n"
+                "def reach(host, port):\n"
+                "    try: socket.create_connection((host, port), 2).close(); return 'connected'\n"
+                "    except PermissionError: return 'blocked'\n"
+                "    except OSError as exc: return type(exc).__name__\n"
+                "print(json.dumps([reach('127.0.0.1', int(sys.argv[1])), reach('127.0.0.1', int(sys.argv[2])), reach('192.0.2.1', 443)]))\n")
+        with socket.create_server(("127.0.0.1", 0)) as other, socket.create_server(("127.0.0.1", 0)) as orch:
+            ports = [str(server.getsockname()[1]) for server in (other, orch)]
+            command = ui_tests.sandboxed([sys.executable, "-c", code, *ports], [self.root], int(ports[1]))
+            result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        self.assertEqual(["connected", "blocked", "blocked"], json.loads(result.stdout or "null"), result.stderr)
 
     def test_report_lists_unexpected_results_only(self):
         def spec(title, status, **result):

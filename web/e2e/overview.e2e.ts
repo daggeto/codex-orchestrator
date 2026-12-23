@@ -1,4 +1,4 @@
-import { expect, expectNoSidewaysScroll, fakeApi, test } from './orch';
+import { expect, expectNoSidewaysScroll, expectUsageAboveContent, fakeApi, test } from './orch';
 
 test('overview groups tasks by what they need', async ({ page }) => {
   await fakeApi(page);
@@ -7,7 +7,9 @@ test('overview groups tasks by what they need', async ({ page }) => {
   await expect(main.getByRole('heading', { name: 'Your work' })).toBeVisible();
   await expect(main.getByText('1 task needs you. 1 running across 1 repository.')).toBeVisible();
   await expect(main.getByRole('link', { name: /Show lyrics next to the pitch lane/ }).first()).toBeVisible();
+  await expect(main.getByText('1 worktree, 1 needs you')).toBeVisible();
   await expectNoSidewaysScroll(page);
+  await expectUsageAboveContent(page);
   await expect(page).toHaveScreenshot('overview.png');
 });
 

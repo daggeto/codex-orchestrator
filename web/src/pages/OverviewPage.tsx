@@ -182,7 +182,8 @@ export function OverviewPage() {
             const waiting = counts.waiting.filter(task => workspaces.some(workspace => workspace.workspace_id === task.workspace_id)).length;
             const pulls = pullIndex[repository.repository_id] || [];
             const briefs = pulls.filter(pull => pull.brief).length;
-            const facts = [`${workspaces.filter(workspace => workspace.kind === 'worktree').length} worktrees`, pulls.length ? `${pulls.length} open ${pulls.length === 1 ? 'PR' : 'PRs'}` : '', waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(', ');
+            const worktrees = workspaces.filter(workspace => workspace.kind === 'worktree').length;
+            const facts = [`${worktrees} ${worktrees === 1 ? 'worktree' : 'worktrees'}`, pulls.length ? `${pulls.length} open ${pulls.length === 1 ? 'PR' : 'PRs'}` : '', waiting ? `${waiting} ${waiting === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(', ');
             return <li key={repository.repository_id}><FolderGit2 aria-hidden="true" /><Link to={`/repositories/${repository.repository_id}`}>{repository.name}</Link>
               <span className="muted">{facts}{briefs > 0 && <> · <Link to={`/repositories/${repository.repository_id}`} className="overview-briefs">{briefs} {briefs === 1 ? 'brief' : 'briefs'} to plan</Link></>}</span></li>;
           })}</ul> : <p className="muted">No repositories yet. <Link to="/repositories">Add one</Link></p>}

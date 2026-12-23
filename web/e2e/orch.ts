@@ -75,6 +75,14 @@ export const test = base.extend<{ quiet: void }>({
 });
 export { expect };
 
+/** The usage summary may float on wide screens, but on narrow ones it stays above the page content. */
+export async function expectUsageAboveContent(page: Page) {
+  if (page.viewportSize()!.width >= 1000) return;
+  const usage = await page.getByRole('button', { name: /^Claude .*Codex/ }).boundingBox();
+  const main = await page.getByRole('main').boundingBox();
+  expect(usage!.y + usage!.height).toBeLessThanOrEqual(main!.y);
+}
+
 /** Nothing may stick out sideways. */
 export async function expectNoSidewaysScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
