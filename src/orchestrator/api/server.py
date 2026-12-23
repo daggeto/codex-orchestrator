@@ -44,6 +44,8 @@ def create_app(orch: Orchestrator) -> web.Application:
     app["submitted_tasks"] = set()
     app["submitted_run_ids"] = set()
     app.on_startup.append(submissions.recover_submissions)
+    app["event_streams"] = set()
+    app.on_shutdown.append(_end_event_streams)
     app.on_shutdown.append(_stop_submitted_tasks)
     app.on_startup.append(change_feed.start_change_feed)
     app.on_cleanup.append(change_feed.stop_change_feed)
@@ -117,6 +119,14 @@ def create_app(orch: Orchestrator) -> web.Application:
     app.router.add_get("/api/workspaces/{wt_id}/log", workspace_log)
 
     return app
+
+
+async def _end_event_streams(app: web.Application):
+    """End open dashboard streams. They never finish by themselves, and aiohttp waits for them before it stops."""
+    streams = list(app["event_streams"])
+    for stream in streams:
+        stream.cancel()
+    await asyncio.gather(*streams, return_exceptions=True)
 
 
 async def _stop_submitted_tasks(app: web.Application):
@@ -476,13 +486,14 @@ async def event_stream(request: web.Request) -> web.StreamResponse:
             pass
 
     sub = await orch.bus.subscribe(pattern, handler)
-    if request.app.get('change_feed') and fnmatch.fnmatch('data.changed', pattern):
-        # Tells browsers they can rely on data.changed instead of fast polling.
-        ready = json.dumps({'topic': 'stream.ready', 'source': 'change-feed', 'payload': {'change_feed': True},
-                            'timestamp': datetime.now(timezone.utc).isoformat()})
-        await response.write(f"data: {ready}\n\n".encode())
-
+    stream = asyncio.current_task()
     try:
+        request.app["event_streams"].add(stream)
+        if request.app.get('change_feed') and fnmatch.fnmatch('data.changed', pattern):
+            # Tells browsers they can rely on data.changed instead of fast polling.
+            ready = json.dumps({'topic': 'stream.ready', 'source': 'change-feed', 'payload': {'change_feed': True},
+                                'timestamp': datetime.now(timezone.utc).isoformat()})
+            await response.write(f"data: {ready}\n\n".encode())
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=30)
@@ -498,6 +509,7 @@ async def event_stream(request: web.Request) -> web.StreamResponse:
     except (asyncio.CancelledError, ConnectionResetError):
         pass
     finally:
+        request.app["event_streams"].discard(stream)
         await orch.bus.unsubscribe(sub)
 
     return response
@@ -730,7 +742,9 @@ async def cleanup_workspace(request: web.Request) -> web.Response:
 async def run_api(orch: Orchestrator, host: str = "127.0.0.1", port: int = 8420):
     """Start the API server."""
     app = create_app(orch)
-    runner = web.AppRunner(app)
+    # Requests still running at a stop get this long, twice, before they are cancelled. The restart
+    # script allows 30 seconds for everything, and aiohttp's default is 60.
+    runner = web.AppRunner(app, shutdown_timeout=3)
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
