@@ -139,13 +139,16 @@ async def _browser(data_dir: Path, version: str) -> None:
 
 def sandbox_profile(writable: list[Path], blocked_port: int) -> str:
     allowed = " ".join(f"(subpath {json.dumps(str(p))})" for p in writable)
+    # "local ip" also matches outgoing connections, so it may only allow listening. The system's
+    # DNS socket is closed because lookups would reach the internet; "localhost" still resolves.
     return ("(version 1)(allow default)"
             "(deny file-write*)"
             f'(allow file-write* {allowed} (regex #"^/dev/"))'
             "(deny network*)"
-            '(allow network* (local ip "localhost:*"))'
+            '(allow network-bind network-inbound (local ip "localhost:*"))'
             '(allow network-outbound (remote ip "localhost:*"))'
             "(allow network* (remote unix-socket) (local unix-socket))"
+            '(deny network-outbound (literal "/private/var/run/mDNSResponder"))'
             f'(deny network-outbound (remote ip "localhost:{int(blocked_port)}"))')
 
 
