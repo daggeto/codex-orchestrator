@@ -59,9 +59,13 @@ def judge(numstat: str, name_status: str, patch: str) -> str | None:
 
 async def skip_reason(variables: dict[str, Any], step_id: str) -> str | None:
     """Why ``step_id`` can skip its review of the task's committed diff, or None when it must run."""
+    from orchestrator.workflows import ui_tests
     from orchestrator.workflows.merge_request import _run
     root, baseline = variables.get("task_worktree") or variables.get("cwd"), variables.get("task_baseline")
     if not root or not baseline or step_id in (variables.get(SKIPPED) or []):
+        return None
+    # Failing UI tests always need a reviewer, however small the change is.
+    if (variables.get(ui_tests.RECORD) or {}).get("status") == "failed":
         return None
     span = f"{baseline}..HEAD"
     try:

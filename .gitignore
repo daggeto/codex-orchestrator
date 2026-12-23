@@ -12,3 +12,4 @@ web/coverage/
 
 .worktrees/
 .backend.log
+web/test-results/

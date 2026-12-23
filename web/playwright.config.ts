@@ -17,7 +17,8 @@ export default defineConfig({
     name: `${size}-${colorScheme}`, use: { browserName: 'chromium' as const, viewport, colorScheme },
   }))),
   webServer: {
-    command: `npm run dev -- --port ${port} --strictPort`,
+    // What `npm run dev` runs, but always on this Node: npm can pick up an older one from a parent folder.
+    command: `"${process.execPath}" node_modules/vite/bin/vite.js --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: false,
   },

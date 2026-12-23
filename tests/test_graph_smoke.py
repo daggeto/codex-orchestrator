@@ -430,7 +430,8 @@ class GraphSmokeTests(unittest.IsolatedAsyncioTestCase):
             graph, result, _ = await self.run_to_end(legacy, script=script)
         # The reviewer is told to decide from source in the same visit; nobody is asked and nothing reruns.
         self.assertEqual("approved", result.outputs["_graph"]["review"]["status"])
-        self.assertEqual(1, [turn.label for turn in self.registry.turns].count(implement))
+        # The second implementer turn is the one request for a Playwright test (workflows/ui_tests.py).
+        self.assertEqual(2, [turn.label for turn in self.registry.turns].count(implement))
         self.assertNotIn(review, self.people.asked)
 
     async def test_approved_design_skips_plan_approval(self):

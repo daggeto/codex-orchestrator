@@ -61,6 +61,17 @@ class SkipTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.review("verify", source_revision_count=1))
 
 
+class FailingUiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failing_ui_tests_are_always_reviewed(self):
+        from orchestrator.workflows import review_skip, ui_tests
+        variables = {"cwd": "/repo", "task_baseline": "base"}
+        with patch.object(review_skip, "judge", return_value="small"), \
+                patch("orchestrator.workflows.merge_request._run", AsyncMock(return_value="")):
+            self.assertEqual("small", await review_skip.skip_reason(variables, "review"))
+            for status, reason in (("passed", "small"), ("failed", None)):
+                self.assertEqual(reason, await review_skip.skip_reason({**variables, ui_tests.RECORD: {"status": status}}, "review"))
+
+
 class StoredDefinitionTests(unittest.IsolatedAsyncioTestCase):
     async def test_old_limit_wording_is_updated_once(self):
         with tempfile.TemporaryDirectory() as folder:
